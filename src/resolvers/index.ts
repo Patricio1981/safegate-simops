@@ -1,9 +1,9 @@
 import Resolver from '@forge/resolver';
 import { FacilityPresetId, HazardClass } from '../core';
-import { getEngineHealth } from '../core/health';
 import {
   applySafeWindow,
   approveAndIssuePermit,
+  boundedString,
   cancelPermit,
   getControlRoomState,
   getIssuePermitState,
@@ -49,16 +49,6 @@ function resolveIssueContext(req: {
   return { issueKey, projectKey, accountId };
 }
 
-resolver.define('getSkeletonStatus', (req) => {
-  const { issueKey, projectKey } = resolveIssueContext(req);
-  return {
-    ...getEngineHealth(),
-    issueKey: issueKey || null,
-    projectKey: projectKey || null,
-    timestampUtc: new Date().toISOString(),
-  };
-});
-
 resolver.define('getIssuePermitState', async (req) => {
   const { issueKey, projectKey } = resolveIssueContext(req);
   if (!issueKey) {
@@ -74,33 +64,35 @@ resolver.define('savePermitParameters', async (req) => {
   }
 
   const p = (req.payload ?? {}) as {
-    title?: string;
-    zoneId?: string;
-    hazards?: HazardClass[];
-    startTime?: string;
-    endTime?: string;
-    team?: string;
-    completedChecklistIds?: string[];
-    supervisorSignOff?: boolean;
-    supervisorName?: string;
-    mitigationNotes?: string;
+    title?: unknown;
+    zoneId?: unknown;
+    hazards?: unknown;
+    startTime?: unknown;
+    endTime?: unknown;
+    team?: unknown;
+    completedChecklistIds?: unknown;
+    supervisorSignOff?: unknown;
+    supervisorName?: unknown;
+    mitigationNotes?: unknown;
   };
 
   return savePermitParameters({
     issueKey,
     projectKey,
-    title: p.title,
-    zoneId: p.zoneId ?? '',
-    hazards: Array.isArray(p.hazards) ? p.hazards : [],
-    startTime: p.startTime ?? '',
-    endTime: p.endTime ?? '',
-    team: p.team,
+    title: typeof p.title === 'string' ? boundedString(p.title, 200) : undefined,
+    zoneId: boundedString(p.zoneId, 64),
+    hazards: Array.isArray(p.hazards) ? (p.hazards as HazardClass[]) : [],
+    startTime: boundedString(p.startTime, 64),
+    endTime: boundedString(p.endTime, 64),
+    team: typeof p.team === 'string' ? boundedString(p.team, 100) : undefined,
     completedChecklistIds: Array.isArray(p.completedChecklistIds)
-      ? p.completedChecklistIds
+      ? p.completedChecklistIds.filter((id): id is string => typeof id === 'string')
       : undefined,
-    supervisorSignOff: p.supervisorSignOff,
-    supervisorName: p.supervisorName,
-    mitigationNotes: p.mitigationNotes,
+    supervisorSignOff: typeof p.supervisorSignOff === 'boolean' ? p.supervisorSignOff : undefined,
+    supervisorName:
+      typeof p.supervisorName === 'string' ? boundedString(p.supervisorName, 120) : undefined,
+    mitigationNotes:
+      typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
   });
 });
 
@@ -111,21 +103,25 @@ resolver.define('approveAndIssuePermit', async (req) => {
   }
 
   const p = (req.payload ?? {}) as {
-    completedChecklistIds?: string[];
-    supervisorSignOff?: boolean;
-    supervisorName?: string;
-    mitigationNotes?: string;
-    actorName?: string;
+    completedChecklistIds?: unknown;
+    supervisorSignOff?: unknown;
+    supervisorName?: unknown;
+    mitigationNotes?: unknown;
   };
 
+  // Security invariant (CWE-290): actorName is always derived server-side from Forge req.context.accountId
   return approveAndIssuePermit({
     issueKey,
     projectKey,
-    completedChecklistIds: Array.isArray(p.completedChecklistIds) ? p.completedChecklistIds : [],
+    completedChecklistIds: Array.isArray(p.completedChecklistIds)
+      ? p.completedChecklistIds.filter((id): id is string => typeof id === 'string')
+      : [],
     supervisorSignOff: Boolean(p.supervisorSignOff),
-    supervisorName: p.supervisorName,
-    mitigationNotes: p.mitigationNotes,
-    actorName: p.actorName?.trim() || (accountId ? `Jira Account ${accountId}` : undefined),
+    supervisorName:
+      typeof p.supervisorName === 'string' ? boundedString(p.supervisorName, 120) : undefined,
+    mitigationNotes:
+      typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
+    actorName: accountId ? `Jira Account ${accountId}` : undefined,
   });
 });
 
@@ -136,21 +132,22 @@ resolver.define('applySafeWindow', async (req) => {
   }
 
   const p = (req.payload ?? {}) as {
-    startTime?: string;
-    endTime?: string;
-    actorName?: string;
+    startTime?: unknown;
+    endTime?: unknown;
   };
 
-  if (!p.startTime || !p.endTime) {
+  const startTime = boundedString(p.startTime, 64);
+  const endTime = boundedString(p.endTime, 64);
+  if (!startTime || !endTime) {
     throw new Error('Both startTime and endTime are required to apply a safe window.');
   }
 
   return applySafeWindow({
     issueKey,
     projectKey,
-    startTime: p.startTime,
-    endTime: p.endTime,
-    actorName: p.actorName?.trim() || (accountId ? `Jira Account ${accountId}` : undefined),
+    startTime,
+    endTime,
+    actorName: accountId ? `Jira Account ${accountId}` : undefined,
   });
 });
 
@@ -160,12 +157,12 @@ resolver.define('cancelPermit', async (req) => {
     throw new Error('Missing Jira issueKey or projectKey.');
   }
 
-  const p = (req.payload ?? {}) as { reason?: string; actorName?: string };
+  const p = (req.payload ?? {}) as { reason?: unknown };
   return cancelPermit({
     issueKey,
     projectKey,
-    reason: p.reason,
-    actorName: p.actorName?.trim() || (accountId ? `Jira Account ${accountId}` : undefined),
+    reason: typeof p.reason === 'string' ? boundedString(p.reason, 500) : undefined,
+    actorName: accountId ? `Jira Account ${accountId}` : undefined,
   });
 });
 

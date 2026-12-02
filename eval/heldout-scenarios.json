@@ -54,7 +54,7 @@
           "startTime": "2026-12-12T10:00:00Z",
           "endTime": "2026-12-12T12:00:00Z",
           "status": "ISSUED",
-          "completedChecklistIds": ["el_zero_energy", "el_loto_applied"]
+          "completedChecklistIds": ["el_loto_applied", "el_stored_energy_ppe", "el_zero_energy"]
         }
       ],
       "candidate": {
@@ -66,7 +66,7 @@
         "startTime": "2026-12-12T10:00:00Z",
         "endTime": "2026-12-12T12:00:00Z",
         "status": "PENDING",
-        "completedChecklistIds": ["el_zero_energy", "el_loto_applied"]
+        "completedChecklistIds": ["el_loto_applied", "el_stored_energy_ppe", "el_zero_energy"]
       },
       "expected": {
         "decision": "CLEAR",

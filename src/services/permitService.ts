@@ -16,6 +16,7 @@ import {
 import {
   forgeJiraSyncAdapter,
   JiraIssueSnapshot,
+  JiraProjectPermission,
   JiraSyncAdapter,
   JiraSyncResult,
 } from './jiraSync';
@@ -373,19 +374,43 @@ function buildIssueState(params: {
   };
 }
 
+export function boundedString(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLength);
+}
+
+async function assertProjectPermission(
+  jira: JiraSyncAdapter,
+  projectKey: string,
+  permission: JiraProjectPermission,
+): Promise<void> {
+  const allowed = await jira.checkProjectPermission(projectKey, permission);
+  if (!allowed) {
+    throw new Error(
+      `Access denied: missing Jira "${permission}" permission on project "${projectKey}".`,
+    );
+  }
+}
+
 export async function getIssuePermitState(
-  input: { issueKey: string; projectKey?: string; authMode?: 'user' | 'app' },
+  input: { issueKey: string; projectKey?: string },
   deps: ServiceDeps = {},
 ): Promise<IssuePermitState> {
   const storage = deps.storage ?? forgeKvsAdapter;
   const jira = deps.jira ?? forgeJiraSyncAdapter;
   const now = deps.now ? deps.now() : new Date();
 
-  const normalizedIssueKey = input.issueKey.trim().toUpperCase();
-  const jiraIssue = await jira.fetchIssue(normalizedIssueKey, input.authMode ?? 'user');
+  const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
+  const jiraIssue = await jira.fetchIssue(normalizedIssueKey);
+  if (!jiraIssue) {
+    throw new Error(
+      `Access denied or issue not found: unable to read Jira issue "${normalizedIssueKey}".`,
+    );
+  }
+
   const projectKey = (
     input.projectKey ||
-    jiraIssue?.projectKey ||
+    jiraIssue.projectKey ||
     deriveProjectKeyFromIssueKey(normalizedIssueKey) ||
     ''
   )
@@ -395,6 +420,8 @@ export async function getIssuePermitState(
   if (!projectKey) {
     throw new Error(`Unable to determine Jira project key for issue "${normalizedIssueKey}".`);
   }
+
+  await assertProjectPermission(jira, projectKey, 'BROWSE_PROJECTS');
 
   const [settings, allPermits] = await Promise.all([
     getProjectSettings(projectKey, storage),
@@ -423,12 +450,21 @@ export async function savePermitParameters(
   const jira = deps.jira ?? forgeJiraSyncAdapter;
   const now = deps.now ? deps.now() : new Date();
 
-  const normalizedIssueKey = input.issueKey.trim().toUpperCase();
-  const normalizedProjectKey = input.projectKey.trim().toUpperCase();
-  const [settings, existingPermits, jiraIssue] = await Promise.all([
+  const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
+  const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
+  const [canEdit, jiraIssue] = await Promise.all([
+    jira.checkProjectPermission(normalizedProjectKey, 'EDIT_ISSUES'),
+    jira.fetchIssue(normalizedIssueKey),
+  ]);
+  if (!canEdit || !jiraIssue) {
+    throw new Error(
+      `Access denied: Jira "EDIT_ISSUES" permission and accessible issue "${normalizedIssueKey}" are required to save permit parameters.`,
+    );
+  }
+
+  const [settings, existingPermits] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
     listProjectPermits(normalizedProjectKey, storage),
-    jira.fetchIssue(normalizedIssueKey),
   ]);
 
   const facility = getEffectiveFacility(settings);
@@ -457,11 +493,15 @@ export async function savePermitParameters(
   const updatedPermit: PermitRecord = {
     id: normalizedIssueKey,
     issueKey: normalizedIssueKey,
-    title: input.title?.trim() || jiraIssue?.summary || existing?.title || normalizedIssueKey,
-    zoneId: input.zoneId,
+    title:
+      boundedString(input.title, 200) ||
+      boundedString(jiraIssue.summary, 200) ||
+      existing?.title ||
+      normalizedIssueKey,
+    zoneId: boundedString(input.zoneId, 64),
     hazards: Array.from(new Set(input.hazards)),
-    startTime: input.startTime,
-    endTime: input.endTime,
+    startTime: boundedString(input.startTime, 64),
+    endTime: boundedString(input.endTime, 64),
     status: nextStatus,
     completedChecklistIds: filteredCompleted,
     supervisorSignOff: invalidatePhysicalVerifications
@@ -469,13 +509,15 @@ export async function savePermitParameters(
       : (input.supervisorSignOff ?? existing?.supervisorSignOff ?? false),
     supervisorName: invalidatePhysicalVerifications
       ? undefined
-      : (input.supervisorName?.trim() || existing?.supervisorName),
+      : (boundedString(input.supervisorName, 120) || existing?.supervisorName),
     issuedBy: nextStatus === 'ISSUED' ? existing?.issuedBy : undefined,
     mitigationNotes: invalidatePhysicalVerifications
       ? ''
-      : (input.mitigationNotes ?? existing?.mitigationNotes ?? ''),
-    assignee: jiraIssue?.assigneeDisplayName ?? existing?.assignee,
-    team: input.team?.trim() || existing?.team || 'Operations Crew',
+      : (input.mitigationNotes !== undefined
+          ? boundedString(input.mitigationNotes, 2000)
+          : (existing?.mitigationNotes ?? '')),
+    assignee: jiraIssue.assigneeDisplayName ?? existing?.assignee,
+    team: boundedString(input.team, 100) || existing?.team || 'Operations Crew',
   };
 
   const allPermits = await upsertProjectPermit(normalizedProjectKey, updatedPermit, storage);
@@ -506,12 +548,21 @@ export async function approveAndIssuePermit(
   const jira = deps.jira ?? forgeJiraSyncAdapter;
   const now = deps.now ? deps.now() : new Date();
 
-  const normalizedIssueKey = input.issueKey.trim().toUpperCase();
-  const normalizedProjectKey = input.projectKey.trim().toUpperCase();
-  const [settings, existingPermits, jiraIssue] = await Promise.all([
+  const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
+  const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
+  const [canEdit, jiraIssue] = await Promise.all([
+    jira.checkProjectPermission(normalizedProjectKey, 'EDIT_ISSUES'),
+    jira.fetchIssue(normalizedIssueKey),
+  ]);
+  if (!canEdit || !jiraIssue) {
+    throw new Error(
+      `Access denied: Jira "EDIT_ISSUES" permission and accessible issue "${normalizedIssueKey}" are required to issue a permit.`,
+    );
+  }
+
+  const [settings, existingPermits] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
     listProjectPermits(normalizedProjectKey, storage),
-    jira.fetchIssue(normalizedIssueKey),
   ]);
 
   const facility = getEffectiveFacility(settings);
@@ -524,8 +575,11 @@ export async function approveAndIssuePermit(
     ...existing,
     completedChecklistIds: Array.from(new Set(input.completedChecklistIds)),
     supervisorSignOff: Boolean(input.supervisorSignOff),
-    supervisorName: input.supervisorName?.trim() || existing.supervisorName,
-    mitigationNotes: input.mitigationNotes?.trim() ?? existing.mitigationNotes ?? '',
+    supervisorName: boundedString(input.supervisorName, 120) || existing.supervisorName,
+    mitigationNotes:
+      input.mitigationNotes !== undefined
+        ? boundedString(input.mitigationNotes, 2000)
+        : (existing.mitigationNotes ?? ''),
   };
 
   // Deterministic safety invariant: ONLY src/core/evaluatePermit can authorize issuance
@@ -613,12 +667,21 @@ export async function applySafeWindow(
   const jira = deps.jira ?? forgeJiraSyncAdapter;
   const now = deps.now ? deps.now() : new Date();
 
-  const normalizedIssueKey = input.issueKey.trim().toUpperCase();
-  const normalizedProjectKey = input.projectKey.trim().toUpperCase();
-  const [settings, existingPermits, jiraIssue] = await Promise.all([
+  const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
+  const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
+  const [canEdit, jiraIssue] = await Promise.all([
+    jira.checkProjectPermission(normalizedProjectKey, 'EDIT_ISSUES'),
+    jira.fetchIssue(normalizedIssueKey),
+  ]);
+  if (!canEdit || !jiraIssue) {
+    throw new Error(
+      `Access denied: Jira "EDIT_ISSUES" permission and accessible issue "${normalizedIssueKey}" are required to reschedule a permit.`,
+    );
+  }
+
+  const [settings, existingPermits] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
     listProjectPermits(normalizedProjectKey, storage),
-    jira.fetchIssue(normalizedIssueKey),
   ]);
 
   const facility = getEffectiveFacility(settings);
@@ -631,8 +694,8 @@ export async function applySafeWindow(
   // rescheduling to a new time window resets physical pre-work verifications & supervisor sign-off (HSG250).
   const proposed: PermitRecord = {
     ...existing,
-    startTime: input.startTime,
-    endTime: input.endTime,
+    startTime: boundedString(input.startTime, 64),
+    endTime: boundedString(input.endTime, 64),
     status: 'PENDING',
     completedChecklistIds: [],
     supervisorSignOff: false,
@@ -645,10 +708,20 @@ export async function applySafeWindow(
     bufferMinutes: settings.bufferMinutes,
   });
 
-  if (preCheck.simopsStatus === 'PROHIBITED' || preCheck.simopsStatus === 'INVALID') {
+  const endMs = Date.parse(proposed.endTime);
+  const isExpiredWindow = Number.isNaN(endMs) || endMs <= now.getTime();
+  if (
+    preCheck.simopsStatus === 'PROHIBITED' ||
+    preCheck.simopsStatus === 'INVALID' ||
+    isExpiredWindow
+  ) {
+    const expiryReason = isExpiredWindow
+      ? 'Proposed shift window has already expired (endTime <= current UTC time).'
+      : '';
+    const combinedReasons = [expiryReason, ...preCheck.blockReasons].filter(Boolean).join(' ');
     return {
       rescheduled: false,
-      rejectionReason: `Proposed window is not safe (${preCheck.simopsStatus}): ${preCheck.blockReasons.join(' ')}`,
+      rejectionReason: `Proposed window is not safe (${isExpiredWindow ? 'EXPIRED' : preCheck.simopsStatus}): ${combinedReasons}`,
       ...buildIssueState({
         issueKey: normalizedIssueKey,
         projectKey: normalizedProjectKey,
@@ -697,12 +770,21 @@ export async function cancelPermit(
   const jira = deps.jira ?? forgeJiraSyncAdapter;
   const now = deps.now ? deps.now() : new Date();
 
-  const normalizedIssueKey = input.issueKey.trim().toUpperCase();
-  const normalizedProjectKey = input.projectKey.trim().toUpperCase();
-  const [settings, existingPermits, jiraIssue] = await Promise.all([
+  const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
+  const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
+  const [canEdit, jiraIssue] = await Promise.all([
+    jira.checkProjectPermission(normalizedProjectKey, 'EDIT_ISSUES'),
+    jira.fetchIssue(normalizedIssueKey),
+  ]);
+  if (!canEdit || !jiraIssue) {
+    throw new Error(
+      `Access denied: Jira "EDIT_ISSUES" permission and accessible issue "${normalizedIssueKey}" are required to cancel a permit.`,
+    );
+  }
+
+  const [settings, existingPermits] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
     listProjectPermits(normalizedProjectKey, storage),
-    jira.fetchIssue(normalizedIssueKey),
   ]);
 
   const facility = getEffectiveFacility(settings);
@@ -720,7 +802,7 @@ export async function cancelPermit(
   const lastSync = await jira.syncPermitState(normalizedIssueKey, cancelled, evaluation, {
     auditEvent: 'CANCELLED',
     actorName: input.actorName,
-    note: input.reason || 'Permit revoked from SafeGate panel.',
+    note: boundedString(input.reason, 500) || 'Permit revoked from SafeGate panel.',
   });
 
   return buildIssueState({
@@ -743,7 +825,8 @@ export async function getControlRoomState(
   const storage = deps.storage ?? forgeKvsAdapter;
   const jira = deps.jira ?? forgeJiraSyncAdapter;
   const now = deps.now ? deps.now() : new Date();
-  const normalizedProjectKey = input.projectKey.trim().toUpperCase();
+  const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
+  await assertProjectPermission(jira, normalizedProjectKey, 'BROWSE_PROJECTS');
 
   const [settings, permits] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
@@ -758,7 +841,12 @@ export async function getControlRoomState(
     });
   }
 
-  const trackedIssueKeys = permits.map((p) => p.issueKey);
+  // Prioritize active ISSUED/PENDING permits first so Jira's 100-key JQL cap always covers live permits
+  const prioritizedPermits = [
+    ...permits.filter((p) => p.status === 'ISSUED' || p.status === 'PENDING'),
+    ...permits.filter((p) => p.status !== 'ISSUED' && p.status !== 'PENDING'),
+  ];
+  const trackedIssueKeys = prioritizedPermits.map((p) => p.issueKey);
   const jiraStatusMap = await jira.fetchIssuesStatusMap(trackedIssueKeys);
 
   const governanceAlerts: ControlRoomState['governanceAlerts'] = [];
@@ -811,13 +899,17 @@ export async function updateFacilityConfig(
   deps: ServiceDeps = {},
 ): Promise<ControlRoomState> {
   const storage = deps.storage ?? forgeKvsAdapter;
+  const jira = deps.jira ?? forgeJiraSyncAdapter;
+  const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
+  await assertProjectPermission(jira, normalizedProjectKey, 'EDIT_ISSUES');
+
   await saveProjectSettings(
-    input.projectKey,
+    normalizedProjectKey,
     input.presetId,
     input.bufferMinutes ?? 30,
     storage,
   );
-  return getControlRoomState({ projectKey: input.projectKey }, deps);
+  return getControlRoomState({ projectKey: normalizedProjectKey }, deps);
 }
 
 interface DemoPermitBlueprint {
@@ -991,27 +1083,36 @@ export async function seedDemoFacility(
   const storage = deps.storage ?? forgeKvsAdapter;
   const jira = deps.jira ?? forgeJiraSyncAdapter;
   const now = deps.now ? deps.now() : new Date();
-  const normalizedProjectKey = input.projectKey.trim().toUpperCase();
+  const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
 
-  await saveProjectSettings(normalizedProjectKey, input.presetId, 30, storage);
+  await assertProjectPermission(jira, normalizedProjectKey, 'EDIT_ISSUES');
+
+  const [, defaultIssueTypeId] = await Promise.all([
+    saveProjectSettings(normalizedProjectKey, input.presetId, 30, storage),
+    jira.resolveDefaultIssueTypeId(normalizedProjectKey),
+  ]);
   const facility = getFacilityPreset(input.presetId);
   const blueprints = DEMO_BLUEPRINTS[input.presetId];
   const baseShift = roundToNextHourUtc(now);
 
-  const createdPermits: PermitRecord[] = [];
-  let usedRealJiraIssues = true;
+  // Create demo Jira issues concurrently using the pre-resolved issueTypeId (avoids 12 sequential round-trips)
+  const creationResults = await Promise.all(
+    blueprints.map((bp) =>
+      jira.createIssue({
+        projectKey: normalizedProjectKey,
+        summary: bp.summary,
+        description: bp.description,
+        labels: ['safegate-demo'],
+        issueTypeId: defaultIssueTypeId,
+      }),
+    ),
+  );
 
-  for (let i = 0; i < blueprints.length; i += 1) {
-    const bp = blueprints[i];
+  let usedRealJiraIssues = true;
+  const createdPermits: PermitRecord[] = blueprints.map((bp, i) => {
     const startMs = baseShift.getTime() + bp.offsetStartHours * 60 * 60 * 1000;
     const endMs = startMs + bp.durationHours * 60 * 60 * 1000;
-
-    const created = await jira.createIssue({
-      projectKey: normalizedProjectKey,
-      summary: bp.summary,
-      description: bp.description,
-      labels: ['safegate-demo'],
-    });
+    const created = creationResults[i];
 
     let issueKey: string;
     if (created?.issueKey) {
@@ -1025,7 +1126,7 @@ export async function seedDemoFacility(
       ? getRequiredChecklist(bp.hazards).map((item) => item.id)
       : [];
 
-    createdPermits.push({
+    return {
       id: issueKey,
       issueKey,
       title: bp.summary,
@@ -1038,17 +1139,19 @@ export async function seedDemoFacility(
       supervisorSignOff: bp.supervisorSignOff ?? false,
       mitigationNotes: bp.mitigationNotes ?? '',
       team: bp.team,
-    });
-  }
+    };
+  });
 
   await replaceProjectPermits(normalizedProjectKey, createdPermits, storage);
 
-  // Sync labels + tamper-resistant issue properties on created real Jira issues
+  // Sync labels + tamper-resistant issue properties concurrently on created real Jira issues
   if (usedRealJiraIssues) {
-    for (const permit of createdPermits) {
-      const evaluation = evaluatePermit(permit, createdPermits, facility);
-      await jira.syncPermitState(permit.issueKey, permit, evaluation);
-    }
+    await Promise.all(
+      createdPermits.map((permit) => {
+        const evaluation = evaluatePermit(permit, createdPermits, facility);
+        return jira.syncPermitState(permit.issueKey, permit, evaluation);
+      }),
+    );
   }
 
   const controlRoom = await getControlRoomState({ projectKey: normalizedProjectKey }, deps);

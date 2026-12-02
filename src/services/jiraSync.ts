@@ -27,7 +27,6 @@ export interface JiraSyncOptions {
   auditEvent?: 'ISSUED' | 'BLOCKED' | 'RESCHEDULED' | 'CANCELLED';
   actorName?: string;
   note?: string;
-  authMode?: 'user' | 'app';
 }
 
 export interface JiraSyncResult {
@@ -43,13 +42,19 @@ export interface CreateJiraIssueInput {
   summary: string;
   description: string;
   labels: string[];
+  issueTypeId?: string | null;
 }
 
+export type JiraProjectPermission = 'BROWSE_PROJECTS' | 'EDIT_ISSUES';
+
 export interface JiraSyncAdapter {
-  fetchIssue(issueKey: string, authMode?: 'user' | 'app'): Promise<JiraIssueSnapshot | null>;
+  checkProjectPermission(
+    projectKey: string,
+    permission: JiraProjectPermission,
+  ): Promise<boolean>;
+  fetchIssue(issueKey: string): Promise<JiraIssueSnapshot | null>;
   fetchIssuesStatusMap(
     issueKeys: string[],
-    authMode?: 'user' | 'app',
   ): Promise<Record<string, { statusName: string; statusCategoryKey: string }>>;
   syncPermitState(
     issueKey: string,
@@ -57,11 +62,8 @@ export interface JiraSyncAdapter {
     evaluation: PermitEvaluationResult,
     options?: JiraSyncOptions,
   ): Promise<JiraSyncResult>;
+  resolveDefaultIssueTypeId(projectKey: string): Promise<string | null>;
   createIssue(input: CreateJiraIssueInput): Promise<{ issueKey: string } | null>;
-}
-
-function getRequester(authMode: 'user' | 'app' = 'user') {
-  return authMode === 'app' ? api.asApp() : api.asUser();
 }
 
 export function computeDesiredLabels(
@@ -179,12 +181,38 @@ function buildPlainTextAdf(text: string) {
 }
 
 export const forgeJiraSyncAdapter: JiraSyncAdapter = {
-  async fetchIssue(
-    issueKey: string,
-    authMode: 'user' | 'app' = 'user',
-  ): Promise<JiraIssueSnapshot | null> {
+  async checkProjectPermission(
+    projectKey: string,
+    permission: JiraProjectPermission,
+  ): Promise<boolean> {
+    const normalized = projectKey.trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9_]*$/.test(normalized)) {
+      return false;
+    }
+
     try {
-      const response = await getRequester(authMode).requestJira(
+      const response = await api
+        .asUser()
+        .requestJira(
+          route`/rest/api/3/mypermissions?projectKey=${normalized}&permissions=${permission}`,
+          { headers: { Accept: 'application/json' } },
+        );
+      if (!response.ok) {
+        return false;
+      }
+
+      const data = (await response.json()) as {
+        permissions?: Record<string, { havePermission?: boolean }>;
+      };
+      return Boolean(data.permissions?.[permission]?.havePermission);
+    } catch {
+      return false;
+    }
+  },
+
+  async fetchIssue(issueKey: string): Promise<JiraIssueSnapshot | null> {
+    try {
+      const response = await api.asUser().requestJira(
         route`/rest/api/3/issue/${issueKey}?fields=summary,status,labels,project,assignee`,
         { headers: { Accept: 'application/json' } },
       );
@@ -221,7 +249,6 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
 
   async fetchIssuesStatusMap(
     issueKeys: string[],
-    authMode: 'user' | 'app' = 'user',
   ): Promise<Record<string, { statusName: string; statusCategoryKey: string }>> {
     const validKeys = issueKeys
       .map((k) => k.trim().toUpperCase())
@@ -231,7 +258,7 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
 
     try {
       const jql = `key in (${validKeys.join(',')})`;
-      const response = await getRequester(authMode).requestJira(
+      const response = await api.asUser().requestJira(
         route`/rest/api/3/search/jql?jql=${jql}&fields=status&maxResults=100`,
         { headers: { Accept: 'application/json' } },
       );
@@ -267,101 +294,105 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     options: JiraSyncOptions = {},
   ): Promise<JiraSyncResult> {
     const desiredLabels = computeDesiredLabels(permit, evaluation);
-    const requester = getRequester(options.authMode ?? 'user');
+    const requester = api.asUser();
     const warnings: string[] = [];
-    let labelsSynced = false;
-    let propertySynced = false;
-    let commentPosted = false;
 
     // 1. Atomic label update preserving unrelated labels
-    try {
-      const labelOps: Array<{ add?: string; remove?: string }> = [];
-      for (const managed of SAFEGATE_MANAGED_LABELS) {
-        if (!desiredLabels.includes(managed)) {
-          labelOps.push({ remove: managed });
-        }
+    const labelOps: Array<{ add?: string; remove?: string }> = [];
+    for (const managed of SAFEGATE_MANAGED_LABELS) {
+      if (!desiredLabels.includes(managed)) {
+        labelOps.push({ remove: managed });
       }
-      for (const desired of desiredLabels) {
-        labelOps.push({ add: desired });
-      }
-
-      const labelRes = await requester.requestJira(route`/rest/api/3/issue/${issueKey}`, {
-        method: 'PUT',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ update: { labels: labelOps } }),
-      });
-
-      if (labelRes.ok) {
-        labelsSynced = true;
-      } else {
-        warnings.push(`Label sync returned HTTP ${labelRes.status}.`);
-      }
-    } catch (err) {
-      warnings.push(`Label sync skipped: ${String(err)}`);
+    }
+    for (const desired of desiredLabels) {
+      labelOps.push({ add: desired });
     }
 
-    // 2. Tamper-resistant Jira Issue Property for optional jira:workflowValidator
-    try {
-      // Governance invariant (UK HSE HSG250): ONLY an active ISSUED permit without PROHIBITED collisions can authorize workflow execution
-      const canTransition =
-        permit.status === 'ISSUED' && evaluation.simopsStatus !== 'PROHIBITED';
-
-      const propRes = await requester.requestJira(
-        route`/rest/api/3/issue/${issueKey}/properties/${SAFEGATE_ISSUE_PROPERTY_KEY}`,
-        {
+    const labelTask = (async () => {
+      try {
+        const labelRes = await requester.requestJira(route`/rest/api/3/issue/${issueKey}`, {
           method: 'PUT',
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            status: permit.status,
-            simopsStatus: evaluation.simopsStatus,
-            decision: evaluation.decision,
-            canTransition,
-            zoneId: permit.zoneId,
-            updatedAt: new Date().toISOString(),
-          }),
-        },
-      );
-
-      if (propRes.ok) {
-        propertySynced = true;
-      } else {
-        warnings.push(`Property sync returned HTTP ${propRes.status}.`);
+          body: JSON.stringify({ update: { labels: labelOps } }),
+        });
+        if (labelRes.ok) return true;
+        warnings.push(`Label sync returned HTTP ${labelRes.status}.`);
+        return false;
+      } catch (err) {
+        warnings.push(`Label sync skipped: ${String(err)}`);
+        return false;
       }
-    } catch (err) {
-      warnings.push(`Issue property sync skipped: ${String(err)}`);
-    }
+    })();
 
-    // 3. Immutable audit comment on milestone events only (never spam drafts)
-    if (options.auditEvent) {
+    // 2. Tamper-resistant Jira Issue Property for optional jira:workflowValidator
+    // Governance invariant (UK HSE HSG250): ONLY an active ISSUED permit without PROHIBITED collisions can authorize workflow execution
+    const canTransition =
+      permit.status === 'ISSUED' && evaluation.simopsStatus !== 'PROHIBITED';
+
+    const propertyTask = (async () => {
       try {
-        const commentRes = await requester.requestJira(
-          route`/rest/api/3/issue/${issueKey}/comment`,
+        const propRes = await requester.requestJira(
+          route`/rest/api/3/issue/${issueKey}/properties/${SAFEGATE_ISSUE_PROPERTY_KEY}`,
           {
-            method: 'POST',
+            method: 'PUT',
             headers: {
               Accept: 'application/json',
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              body: buildAuditAdfComment(permit, evaluation, options),
+              status: permit.status,
+              simopsStatus: evaluation.simopsStatus,
+              decision: evaluation.decision,
+              canTransition,
+              zoneId: permit.zoneId,
+              updatedAt: new Date().toISOString(),
             }),
           },
         );
-        if (commentRes.ok) {
-          commentPosted = true;
-        } else {
-          warnings.push(`Audit comment returned HTTP ${commentRes.status}.`);
-        }
+        if (propRes.ok) return true;
+        warnings.push(`Property sync returned HTTP ${propRes.status}.`);
+        return false;
       } catch (err) {
-        warnings.push(`Audit comment skipped: ${String(err)}`);
+        warnings.push(`Issue property sync skipped: ${String(err)}`);
+        return false;
       }
-    }
+    })();
+
+    // 3. Immutable audit comment on milestone events only (never spam drafts)
+    const commentTask = options.auditEvent
+      ? (async () => {
+          try {
+            const commentRes = await requester.requestJira(
+              route`/rest/api/3/issue/${issueKey}/comment`,
+              {
+                method: 'POST',
+                headers: {
+                  Accept: 'application/json',
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  body: buildAuditAdfComment(permit, evaluation, options),
+                }),
+              },
+            );
+            if (commentRes.ok) return true;
+            warnings.push(`Audit comment returned HTTP ${commentRes.status}.`);
+            return false;
+          } catch (err) {
+            warnings.push(`Audit comment skipped: ${String(err)}`);
+            return false;
+          }
+        })()
+      : Promise.resolve(false);
+
+    const [labelsSynced, propertySynced, commentPosted] = await Promise.all([
+      labelTask,
+      propertyTask,
+      commentTask,
+    ]);
 
     return {
       synced: labelsSynced || propertySynced,
@@ -372,27 +403,35 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     };
   },
 
-  async createIssue(input: CreateJiraIssueInput): Promise<{ issueKey: string } | null> {
+  async resolveDefaultIssueTypeId(projectKey: string): Promise<string | null> {
     try {
-      // Discover valid standard issue type for the target project (zero-config across Jira templates)
-      let issueTypeId: string | null = null;
       const metaRes = await api
         .asUser()
-        .requestJira(route`/rest/api/3/issue/createmeta/${input.projectKey}/issuetypes`, {
+        .requestJira(route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes`, {
           headers: { Accept: 'application/json' },
         });
+      if (!metaRes.ok) return null;
 
-      if (metaRes.ok) {
-        const meta = (await metaRes.json()) as {
-          issueTypes?: Array<{ id: string; name: string; subtask?: boolean }>;
-          values?: Array<{ id: string; name: string; subtask?: boolean }>;
-        };
-        const types = meta.issueTypes ?? meta.values ?? [];
-        const nonSubtasks = types.filter((t) => !t.subtask);
-        const preferred =
-          nonSubtasks.find((t) => t.name.toLowerCase() === 'task') ?? nonSubtasks[0];
-        issueTypeId = preferred?.id ?? null;
-      }
+      const meta = (await metaRes.json()) as {
+        issueTypes?: Array<{ id: string; name: string; subtask?: boolean }>;
+        values?: Array<{ id: string; name: string; subtask?: boolean }>;
+      };
+      const types = meta.issueTypes ?? meta.values ?? [];
+      const nonSubtasks = types.filter((t) => !t.subtask);
+      const preferred =
+        nonSubtasks.find((t) => t.name.toLowerCase() === 'task') ?? nonSubtasks[0];
+      return preferred?.id ?? null;
+    } catch {
+      return null;
+    }
+  },
+
+  async createIssue(input: CreateJiraIssueInput): Promise<{ issueKey: string } | null> {
+    try {
+      const issueTypeId =
+        input.issueTypeId !== undefined
+          ? input.issueTypeId
+          : await forgeJiraSyncAdapter.resolveDefaultIssueTypeId(input.projectKey);
 
       const body = {
         fields: {
@@ -428,6 +467,9 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
 export function createNoopJiraSyncAdapter(): JiraSyncAdapter {
   let seq = 100;
   return {
+    async checkProjectPermission(): Promise<boolean> {
+      return true;
+    },
     async fetchIssue(issueKey: string): Promise<JiraIssueSnapshot | null> {
       const projectKey = issueKey.split('-')[0] || 'OPS';
       return {
@@ -457,6 +499,9 @@ export function createNoopJiraSyncAdapter(): JiraSyncAdapter {
         propertySynced: true,
         commentPosted: Boolean(options?.auditEvent),
       };
+    },
+    async resolveDefaultIssueTypeId(): Promise<string | null> {
+      return '10001';
     },
     async createIssue(input: CreateJiraIssueInput): Promise<{ issueKey: string } | null> {
       seq += 1;

@@ -20,6 +20,7 @@ Audit **strictly** within these five professional competencies and anchor every 
 - **Verified Standards & Bibliography:**
   - **IOGP Report 577** — *Fabrication site construction safety recommended practice* (PTW authorization chains, SIMOPS matrix governance, work-scope validity).
   - **UK HSE HSG250** — *Guidance on permit-to-work systems* (issuing authority vs. performing authority separation, hand-back/cancellation, display & communication).
+  - **ISO 45001:2018 (Clauses 6.1.2 & 8.1)** — *Occupational health and safety management systems* (corporate framing for hazard identification, operational planning & control, and multi-employer SIMOPS coordination).
   - **API RP 2201** — *Safe Hot Tapping Practices in the Petroleum & Petrochemical Industries* (PTW pre-work authorization discipline).
 
 ### Discipline 2 — HSE Safety Engineer (Hot Work, Confined Spaces, Lifting/Rigging)

@@ -211,7 +211,10 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
       dc.controlRoom.briefing.activeConflicts.some((c) => c.relation === 'VERTICAL_ABOVE' || c.relation === 'VERTICAL_BELOW'),
     ).toBe(true);
 
-    const room = await getControlRoomState({ projectKey: 'DCX' }, { storage: storageB, now: FIXED_NOW });
+    const room = await getControlRoomState(
+      { projectKey: 'DCX' },
+      { storage: storageB, jira: jiraB, now: FIXED_NOW },
+    );
     expect(room.permits).toHaveLength(6);
     expect(
       room.briefing.activeConflicts.some((c) => c.relation === 'ADJACENT_ZONE'),
@@ -350,5 +353,63 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     liveStatusName = 'In Progress';
     const cancelledState = await cancelPermit({ issueKey: 'PLAT-52', projectKey: 'PLAT' }, deps);
     expect(cancelledState.governanceWarning).toContain('CANCELLED');
+  });
+
+  it('fails closed on missing Jira project permissions and rejects expired reschedule windows', async () => {
+    const storage = createMemoryStorageAdapter();
+    const denyingJira = {
+      ...createNoopJiraSyncAdapter(),
+      async checkProjectPermission() {
+        return false;
+      },
+    };
+    const deniedDeps = { storage, jira: denyingJira, now: FIXED_NOW };
+
+    await expect(
+      getControlRoomState({ projectKey: 'SECRET' }, deniedDeps),
+    ).rejects.toThrow(/Access denied/);
+
+    await expect(
+      savePermitParameters(
+        {
+          issueKey: 'SECRET-1',
+          projectKey: 'SECRET',
+          zoneId: 'ZONE_E',
+          hazards: ['HOT_WORK'],
+          startTime: '2026-12-10T10:00:00.000Z',
+          endTime: '2026-12-10T12:00:00.000Z',
+        },
+        deniedDeps,
+      ),
+    ).rejects.toThrow(/Access denied/);
+
+    await expect(
+      seedDemoFacility({ projectKey: 'SECRET', presetId: 'ENERGY_PLANT' }, deniedDeps),
+    ).rejects.toThrow(/Access denied/);
+
+    // Verify applySafeWindow rejects past windows (endTime <= now)
+    const okDeps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-99',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T10:00:00.000Z',
+        endTime: '2026-12-10T12:00:00.000Z',
+      },
+      okDeps,
+    );
+    const pastMove = await applySafeWindow(
+      {
+        issueKey: 'PLAT-99',
+        projectKey: 'PLAT',
+        startTime: '2026-12-10T06:00:00.000Z',
+        endTime: '2026-12-10T08:00:00.000Z', // <= FIXED_NOW (09:15Z)
+      },
+      okDeps,
+    );
+    expect(pastMove.rescheduled).toBe(false);
+    expect(pastMove.rejectionReason).toContain('EXPIRED');
   });
 });

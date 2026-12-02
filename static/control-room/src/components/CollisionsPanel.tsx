@@ -11,7 +11,7 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
   briefing,
   onSelectPermit,
 }) => {
-  const { activeConflicts, expiringWithinTwoHours } = briefing;
+  const { activeConflicts, expiringWithinTwoHours, overduePermits = [] } = briefing;
 
   return (
     <section
@@ -131,6 +131,31 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
           </h3>
           <div className="sg-expiring-list">
             {expiringWithinTwoHours.map((p) => (
+              <div key={p.issueKey} className="sg-expiring-chip">
+                <button
+                  type="button"
+                  className="sg-issue-link"
+                  onClick={() => openJiraIssue(p.issueKey)}
+                >
+                  {p.issueKey} ↗
+                </button>
+                <span className="sg-expiring-name">{p.title}</span>
+                <span className="sg-expiring-time">
+                  {formatUtcWindow(p.startTime, p.endTime)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {overduePermits.length > 0 && (
+        <div className="sg-expiring-block">
+          <h3 className="sg-expiring-title">
+            Overdue / Pending Hand-Back ({overduePermits.length})
+          </h3>
+          <div className="sg-expiring-list">
+            {overduePermits.map((p) => (
               <div key={p.issueKey} className="sg-expiring-chip">
                 <button
                   type="button"

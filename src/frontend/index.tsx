@@ -29,7 +29,7 @@ const HAZARD_LABELS: Record<HazardClass, string> = {
   HOT_WORK: 'Hot Work (Welding / Cutting / Sparks)',
   FLAMMABLE_LINE: 'Flammable Line (Purge / Hydrocarbon Opening)',
   CONFINED_SPACE: 'Confined Space Entry',
-  ELECTRICAL_LOTO: 'Electrical LOTO (High/Medium Voltage)',
+  ELECTRICAL_LOTO: 'Electrical LOTO (LV/MV/HV & Stored Energy)',
   OVERHEAD_CRANE: 'Overhead Crane / Suspended Load',
   PRESSURE_NDT: 'Pressure Testing / Radiography NDT',
 };
@@ -402,10 +402,16 @@ const App = () => {
     (supervisorSignOff &&
       supervisorName.trim().length > 0 &&
       mitigationNotes.trim().length > 0);
+  const isPermitExpired =
+    Boolean(permit?.endTime) &&
+    Number.isFinite(Date.parse(permit!.endTime)) &&
+    Date.parse(permit!.endTime) <= Date.now();
   const canClickApprove =
     Boolean(permit) &&
     permit?.status !== 'ISSUED' &&
     permit?.status !== 'CANCELLED' &&
+    permit?.status !== 'EXPIRED' &&
+    !isPermitExpired &&
     evaluation?.simopsStatus !== 'PROHIBITED' &&
     evaluation?.simopsStatus !== 'INVALID' &&
     allChecklistDone &&
@@ -858,11 +864,13 @@ const App = () => {
 
             {!canClickApprove && permit.status !== 'ISSUED' && (
               <Text size="small" color="color.text.subtlest">
-                {evaluation.simopsStatus === 'PROHIBITED'
-                  ? 'Hard safety block: PROHIBITED collisions cannot be overridden. Apply a safe window first.'
-                  : !allChecklistDone
-                    ? 'Complete every mandatory pre-work checklist item to enable permit issuance.'
-                    : 'Document mitigation controls, enter the authorizing Shift Supervisor name, and confirm sign-off to enable issuance.'}
+                {permit.status === 'EXPIRED' || isPermitExpired
+                  ? 'This permit window has expired. Update the schedule to a future UTC window and re-save before issuing.'
+                  : evaluation.simopsStatus === 'PROHIBITED'
+                    ? 'Hard safety block: PROHIBITED collisions cannot be overridden. Apply a safe window first.'
+                    : !allChecklistDone
+                      ? 'Complete every mandatory pre-work checklist item to enable permit issuance.'
+                      : 'Document mitigation controls, enter the authorizing Shift Supervisor name, and confirm sign-off to enable issuance.'}
               </Text>
             )}
           </Stack>
@@ -871,7 +879,7 @@ const App = () => {
 
       {/* Decision-Support Disclaimer */}
       <Text size="small" color="color.text.subtlest">
-        SafeGate SIMOPS is a deterministic decision-support conflict checker (demonstration rules inspired by OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147, NFPA 51B & IOGP Report 577; default 30-min OSHA baseline buffer, configurable to 60 min for NFPA 51B in Control Room). It complements, and does not replace, certified physical LOTO and on-site gas testing.
+        SafeGate SIMOPS is a deterministic decision-support conflict checker (demonstration rules inspired by OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147, NFPA 51B, IOGP Report 577 &amp; ISO 45001:2018 Clauses 6.1.2/8.1 operational control framing; default 30-min OSHA baseline buffer, configurable to 60 min for NFPA 51B in Control Room). It complements, and does not replace, certified physical LOTO and on-site gas testing.
       </Text>
     </Stack>
   );

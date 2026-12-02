@@ -8,7 +8,9 @@ import {
 } from '../core';
 import {
   applySafeWindow,
+  boundedString,
   deriveProjectKeyFromIssueKey,
+  forgeJiraSyncAdapter,
   getControlRoomState,
   getIssuePermitState,
   getProjectSettings,
@@ -77,8 +79,8 @@ export async function checkPermitSafetyAction(
   payload: CheckPermitSafetyInput,
   deps: ServiceDeps = {},
 ) {
-  const issueKey = payload?.issueKey?.trim().toUpperCase();
-  const explicitProject = payload?.projectKey?.trim().toUpperCase();
+  const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
+  const explicitProject = boundedString(payload?.projectKey, 32).toUpperCase();
   const hasHypotheticalParams = Boolean(
     payload?.zoneId || payload?.hazards || payload?.startTime || payload?.endTime,
   );
@@ -95,7 +97,7 @@ export async function checkPermitSafetyAction(
       };
     }
 
-    const state = await getIssuePermitState({ issueKey, projectKey, authMode: 'user' }, deps);
+    const state = await getIssuePermitState({ issueKey, projectKey }, deps);
     if (!state.isConfigured || !state.permit || !state.evaluation) {
       return {
         ok: true,
@@ -143,7 +145,7 @@ export async function checkPermitSafetyAction(
       governanceWarning: state.governanceWarning,
       suggestedSafeWindows: state.safeWindows,
       disclaimer:
-        'Deterministic decision-support check (demonstration rules inspired by OSHA 1910.252/146/147, NFPA 51B & IOGP Report 577). Verify physical LOTO and gas tests on site.',
+        'Deterministic decision-support check (demonstration rules inspired by OSHA 1910.252/146/147, NFPA 51B, IOGP Report 577 & ISO 45001:2018 Clauses 6.1.2/8.1). Verify physical LOTO and gas tests on site.',
     };
   }
 
@@ -156,6 +158,19 @@ export async function checkPermitSafetyAction(
       verdict: 'INCOMPLETE',
       deterministic: true,
       error: 'Provide either an existing issueKey (e.g. PLAT-2) or projectKey + zoneId + hazards + startTime + endTime.',
+    };
+  }
+
+  const jira = deps.jira ?? forgeJiraSyncAdapter;
+  const canBrowse = await jira.checkProjectPermission(projectKey, 'BROWSE_PROJECTS');
+  if (!canBrowse) {
+    return {
+      ok: false,
+      mode: 'PRE_FLIGHT',
+      projectKey,
+      verdict: 'INCOMPLETE',
+      deterministic: true,
+      error: `Access denied: missing Jira BROWSE_PROJECTS permission on project "${projectKey}".`,
     };
   }
 
@@ -253,8 +268,8 @@ export async function findSafeWindowAction(
   payload: FindSafeWindowInput,
   deps: ServiceDeps = {},
 ) {
-  const issueKey = payload?.issueKey?.trim().toUpperCase();
-  const explicitProject = payload?.projectKey?.trim().toUpperCase();
+  const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
+  const explicitProject = boundedString(payload?.projectKey, 32).toUpperCase();
   const projectKey =
     explicitProject || (issueKey ? deriveProjectKeyFromIssueKey(issueKey) : null) || '';
 
@@ -267,6 +282,17 @@ export async function findSafeWindowAction(
     };
   }
 
+  const jira = deps.jira ?? forgeJiraSyncAdapter;
+  const canBrowse = await jira.checkProjectPermission(projectKey, 'BROWSE_PROJECTS');
+  if (!canBrowse) {
+    return {
+      ok: false,
+      deterministic: true,
+      error: `Access denied: missing Jira BROWSE_PROJECTS permission on project "${projectKey}".`,
+      windows: [],
+    };
+  }
+
   const [settings, existingPermits] = await Promise.all([
     getProjectSettings(projectKey, deps.storage),
     listProjectPermits(projectKey, deps.storage),
@@ -275,7 +301,7 @@ export async function findSafeWindowAction(
   const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
   const existing = issueKey ? existingPermits.find((p) => p.issueKey === issueKey) : undefined;
 
-  const zoneId = payload?.zoneId?.trim().toUpperCase() || existing?.zoneId || '';
+  const zoneId = boundedString(payload?.zoneId, 64).toUpperCase() || existing?.zoneId || '';
   const parsedInputHazards = payload?.hazards ? parseHazardsCsv(payload.hazards) : null;
   if (parsedInputHazards && parsedInputHazards.unknownHazards.length > 0) {
     return {
@@ -287,7 +313,7 @@ export async function findSafeWindowAction(
   }
   const hazards = parsedInputHazards ? parsedInputHazards.validHazards : (existing?.hazards ?? []);
   const earliestStart =
-    payload?.earliestStart?.trim() ||
+    boundedString(payload?.earliestStart, 64) ||
     existing?.startTime ||
     (deps.now ? deps.now() : new Date()).toISOString();
 
@@ -348,7 +374,7 @@ export async function getSiteSafetyBriefingAction(
   payload: GetSiteSafetyBriefingInput,
   deps: ServiceDeps = {},
 ) {
-  const projectKey = payload?.projectKey?.trim().toUpperCase();
+  const projectKey = boundedString(payload?.projectKey, 32).toUpperCase();
   if (!projectKey) {
     return {
       ok: false,
@@ -398,9 +424,9 @@ export async function reschedulePermitWindowAction(
   payload: ReschedulePermitWindowInput,
   deps: ServiceDeps = {},
 ) {
-  const issueKey = payload?.issueKey?.trim().toUpperCase();
-  const startTime = payload?.startTime?.trim();
-  const endTime = payload?.endTime?.trim();
+  const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
+  const startTime = boundedString(payload?.startTime, 64);
+  const endTime = boundedString(payload?.endTime, 64);
 
   if (!issueKey || !startTime || !endTime) {
     return {
