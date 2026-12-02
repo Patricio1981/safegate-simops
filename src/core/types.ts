@@ -1,0 +1,148 @@
+export const HAZARD_CLASSES = [
+  'HOT_WORK',
+  'FLAMMABLE_LINE',
+  'CONFINED_SPACE',
+  'ELECTRICAL_LOTO',
+  'OVERHEAD_CRANE',
+  'PRESSURE_NDT',
+] as const;
+
+export type HazardClass = (typeof HAZARD_CLASSES)[number];
+
+export type SimopsCompatibility = 'ALLOWED' | 'RESTRICTED' | 'PROHIBITED';
+
+export type SimopsStatus = 'CLEAR' | 'RESTRICTED' | 'PROHIBITED' | 'INVALID';
+
+export type PermitDecision = 'CLEAR' | 'RESTRICTED' | 'PROHIBITED' | 'INCOMPLETE';
+
+export type PermitLifecycleStatus = 'DRAFT' | 'PENDING' | 'ISSUED' | 'CANCELLED' | 'EXPIRED';
+
+export type ZoneRelation =
+  | 'SAME_ZONE'
+  | 'ADJACENT_ZONE'
+  | 'VERTICAL_ABOVE'
+  | 'VERTICAL_BELOW'
+  | 'NONE';
+
+export type ValidationErrorCode =
+  | 'INVALID_ZONE'
+  | 'INVALID_TIME_WINDOW'
+  | 'MISSING_HAZARDS'
+  | 'INVALID_HAZARD';
+
+export interface ValidationError {
+  code: ValidationErrorCode;
+  field: string;
+  message: string;
+}
+
+export interface ZoneNode {
+  id: string;
+  name: string;
+  level: 'GROUND' | 'ELEVATED' | 'ROOF' | 'ISOLATED';
+  adjacentZones: string[];
+  zonesBelow: string[];
+  zonesAbove: string[];
+}
+
+export type FacilityPresetId = 'ENERGY_PLANT' | 'DATA_CENTER';
+
+export interface FacilityConfig {
+  id: string;
+  name: string;
+  defaultBufferMinutes: number;
+  zones: ZoneNode[];
+}
+
+export interface ChecklistItem {
+  id: string;
+  hazard: HazardClass;
+  label: string;
+  mandatory: true;
+}
+
+export interface PermitRecord {
+  id: string;
+  issueKey: string;
+  title: string;
+  zoneId: string;
+  hazards: HazardClass[];
+  startTime: string;
+  endTime: string;
+  status: PermitLifecycleStatus;
+  completedChecklistIds: string[];
+  supervisorSignOff?: boolean;
+  mitigationNotes?: string;
+  assignee?: string;
+  team?: string;
+}
+
+export interface ConflictDetail {
+  conflictingPermitId: string;
+  conflictingIssueKey: string;
+  conflictingTitle: string;
+  conflictingZoneId: string;
+  severity: 'RESTRICTED' | 'PROHIBITED';
+  relation: Exclude<ZoneRelation, 'NONE'>;
+  candidateHazard: HazardClass;
+  existingHazard: HazardClass;
+  reason: string;
+  overlapStart: string;
+  overlapEnd: string;
+}
+
+export interface PermitEvaluationOptions {
+  bufferMinutes?: number;
+}
+
+export interface PermitEvaluationResult {
+  permitId: string;
+  issueKey: string;
+  decision: PermitDecision;
+  simopsStatus: SimopsStatus;
+  canApprove: boolean;
+  conflicts: ConflictDetail[];
+  validationErrors: ValidationError[];
+  requiredChecklist: ChecklistItem[];
+  missingChecklistIds: string[];
+  requiresSupervisorSignOff: boolean;
+  blockReasons: string[];
+  bufferMinutesApplied: number;
+}
+
+export interface SafeWindowRequest {
+  zoneId: string;
+  hazards: HazardClass[];
+  durationMinutes: number;
+  earliestStart: string;
+  searchHorizonHours?: number;
+  bufferMinutes?: number;
+  allowRestricted?: boolean;
+  maxSuggestions?: number;
+  excludePermitId?: string;
+}
+
+export interface SafeWindowSlot {
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
+  simopsStatus: 'CLEAR' | 'RESTRICTED';
+}
+
+export interface SiteSafetyBriefing {
+  facilityId: string;
+  facilityName: string;
+  generatedAt: string;
+  activePermitsCount: number;
+  prohibitedPairsCount: number;
+  restrictedPairsCount: number;
+  expiringWithinTwoHours: PermitRecord[];
+  redZones: string[];
+  activeConflicts: Array<{
+    permitA: string;
+    permitB: string;
+    severity: 'RESTRICTED' | 'PROHIBITED';
+    relation: Exclude<ZoneRelation, 'NONE'>;
+    reason: string;
+  }>;
+}

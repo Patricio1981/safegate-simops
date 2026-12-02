@@ -1,0 +1,289 @@
+import React, { useMemo } from 'react';
+import type {
+  FacilityConfig,
+  PermitEvaluationResult,
+  PermitRecord,
+  ZoneNode,
+} from '../types';
+import {
+  computeTimelineOriginMs,
+  formatUtcDateLabel,
+  formatUtcTime,
+  getPermitVisualVariant,
+  HAZARD_SHORT_LABELS,
+  packZoneLanes,
+  placePermitOnTimeline,
+  SLOT_DURATION_MS,
+  TIMELINE_SLOTS,
+} from '../utils';
+
+interface SimopsMatrixProps {
+  facility: FacilityConfig;
+  permits: PermitRecord[];
+  evaluations: Record<string, PermitEvaluationResult>;
+  redZones: string[];
+  selectedIssueKey: string | null;
+  timelineOffsetHours: number;
+  onShiftTimeline: (deltaHours: number) => void;
+  onResetTimeline: () => void;
+  onSelectPermit: (issueKey: string) => void;
+}
+
+function formatSpatialLinks(zone: ZoneNode): string[] {
+  const parts: string[] = [];
+  if (zone.zonesBelow.length > 0) {
+    parts.push(`Above: ${zone.zonesBelow.join(', ')}`);
+  }
+  if (zone.zonesAbove.length > 0) {
+    parts.push(`Below: ${zone.zonesAbove.join(', ')}`);
+  }
+  if (zone.adjacentZones.length > 0) {
+    parts.push(`Adjacent: ${zone.adjacentZones.join(', ')}`);
+  }
+  return parts;
+}
+
+export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
+  facility,
+  permits,
+  evaluations,
+  redZones,
+  selectedIssueKey,
+  timelineOffsetHours,
+  onShiftTimeline,
+  onResetTimeline,
+  onSelectPermit,
+}) => {
+  const redZoneSet = useMemo(() => new Set(redZones), [redZones]);
+
+  const originMs = useMemo(
+    () => computeTimelineOriginMs(permits, timelineOffsetHours),
+    [permits, timelineOffsetHours],
+  );
+
+  const slotHeaders = useMemo(() => {
+    const slots: Array<{ index: number; label: string; isHour: boolean }> = [];
+    for (let i = 0; i < TIMELINE_SLOTS; i++) {
+      const ms = originMs + i * SLOT_DURATION_MS;
+      const d = new Date(ms);
+      slots.push({
+        index: i,
+        label: formatUtcTime(d.toISOString()),
+        isHour: d.getUTCMinutes() === 0,
+      });
+    }
+    return slots;
+  }, [originMs]);
+
+  const activePermits = useMemo(
+    () => permits.filter((p) => p.status !== 'CANCELLED' && p.status !== 'EXPIRED'),
+    [permits],
+  );
+
+  const zoneRows = useMemo(() => {
+    return facility.zones.map((zone) => {
+      const zonePermits = activePermits.filter((p) => p.zoneId === zone.id);
+      const placements = zonePermits
+        .map((permit) => placePermitOnTimeline(permit, evaluations[permit.issueKey], originMs))
+        .filter((p): p is NonNullable<typeof p> => p !== null);
+      const lanes = packZoneLanes(placements);
+      const offWindowCount = zonePermits.length - placements.length;
+      return { zone, lanes, totalCount: zonePermits.length, offWindowCount };
+    });
+  }, [facility.zones, activePermits, evaluations, originMs]);
+
+  const totalOffWindow = zoneRows.reduce((acc, r) => acc + r.offWindowCount, 0);
+
+  return (
+    <section className="sg-panel sg-matrix-panel" aria-label="Zone by Time SIMOPS Matrix">
+      <div className="sg-panel-header">
+        <div>
+          <h2 className="sg-panel-title">Zone × Time SIMOPS Matrix</h2>
+          <p className="sg-panel-subtitle">
+            Shift Window: <strong>{formatUtcDateLabel(originMs)}</strong> · 30-min UTC slots ·
+            Safety Buffer: <strong>{facility.defaultBufferMinutes} min</strong> · Click any permit
+            bar to inspect conflicts
+          </p>
+        </div>
+
+        <div className="sg-matrix-toolbar">
+          <div className="sg-legend" aria-label="Permit Status Legend">
+            <span className="sg-legend-item">
+              <span className="sg-legend-dot sg-dot-prohibited" />
+              Prohibited
+            </span>
+            <span className="sg-legend-item">
+              <span className="sg-legend-dot sg-dot-restricted" />
+              Restricted
+            </span>
+            <span className="sg-legend-item">
+              <span className="sg-legend-dot sg-dot-issued" />
+              Issued (Clear)
+            </span>
+            <span className="sg-legend-item">
+              <span className="sg-legend-dot sg-dot-pending" />
+              Pending (Clear)
+            </span>
+          </div>
+
+          <div className="sg-time-nav" role="group" aria-label="Timeline Shift Navigation">
+            <button
+              type="button"
+              className="sg-btn sg-btn-xs sg-btn-secondary"
+              onClick={() => onShiftTimeline(-2)}
+            >
+              ◀ -2h
+            </button>
+            <button
+              type="button"
+              className="sg-btn sg-btn-xs sg-btn-secondary"
+              onClick={onResetTimeline}
+              disabled={timelineOffsetHours === 0}
+            >
+              Shift Start
+            </button>
+            <button
+              type="button"
+              className="sg-btn sg-btn-xs sg-btn-secondary"
+              onClick={() => onShiftTimeline(2)}
+            >
+              +2h ▶
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {totalOffWindow > 0 && (
+        <div className="sg-matrix-hint">
+          {totalOffWindow} active {totalOffWindow === 1 ? 'permit falls' : 'permits fall'} outside
+          the current 8-hour view. Use <strong>-2h / +2h</strong> to pan the shift timeline.
+        </div>
+      )}
+
+      <div className="sg-matrix-scroll">
+        <div className="sg-matrix-table">
+          {/* Header row */}
+          <div className="sg-matrix-head-row">
+            <div className="sg-zone-col sg-matrix-head-zone">Facility Zone &amp; Topology</div>
+            <div className="sg-timeline-grid sg-timeline-head">
+              {slotHeaders.map((slot) => (
+                <div
+                  key={slot.index}
+                  className={`sg-time-cell ${slot.isHour ? 'sg-time-cell-hour' : ''}`}
+                >
+                  {slot.isHour ? slot.label : ''}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Zone rows */}
+          {zoneRows.map(({ zone, lanes }) => {
+            const isRedZone = redZoneSet.has(zone.id);
+            const links = formatSpatialLinks(zone);
+            return (
+              <div
+                key={zone.id}
+                className={`sg-matrix-row ${isRedZone ? 'sg-matrix-row-red' : ''}`}
+              >
+                <div className="sg-zone-col sg-zone-cell">
+                  <div className="sg-zone-title-row">
+                    <span className="sg-zone-name">{zone.name}</span>
+                    <span className={`sg-level-badge sg-level-${zone.level.toLowerCase()}`}>
+                      {zone.level}
+                    </span>
+                  </div>
+                  <div className="sg-zone-id-row">
+                    <span className="sg-zone-id">{zone.id}</span>
+                    {isRedZone && <span className="sg-redzone-pill">RED ZONE</span>}
+                  </div>
+                  {links.length > 0 && (
+                    <div className="sg-zone-links">
+                      {links.map((l) => (
+                        <span key={l} className="sg-zone-link-chip">
+                          {l}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="sg-timeline-body">
+                  {/* Background 16-slot grid lines */}
+                  <div className="sg-timeline-grid sg-timeline-bg" aria-hidden="true">
+                    {slotHeaders.map((slot) => (
+                      <div
+                        key={slot.index}
+                        className={`sg-bg-slot ${slot.isHour ? 'sg-bg-slot-hour' : ''}`}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Permit lanes */}
+                  <div className="sg-timeline-lanes">
+                    {lanes.length === 0 ? (
+                      <div className="sg-empty-lane">No active permits in window</div>
+                    ) : (
+                      lanes.map((lane, laneIdx) => (
+                        <div key={laneIdx} className="sg-timeline-grid sg-lane-row">
+                          {lane.map((item) => {
+                            const { variant, badge } = getPermitVisualVariant(
+                              item.permit,
+                              item.evaluation,
+                            );
+                            const isSelected = selectedIssueKey === item.permit.issueKey;
+                            const colStartClass = `sg-col-start-${item.startSlot}`;
+                            const colSpanClass = `sg-col-span-${item.spanSlots}`;
+
+                            return (
+                              <button
+                                key={item.permit.issueKey}
+                                type="button"
+                                onClick={() => onSelectPermit(item.permit.issueKey)}
+                                className={[
+                                  'sg-permit-bar',
+                                  `sg-bar-${variant}`,
+                                  colStartClass,
+                                  colSpanClass,
+                                  isSelected ? 'sg-bar-selected' : '',
+                                  item.clippedLeft ? 'sg-bar-clip-left' : '',
+                                  item.clippedRight ? 'sg-bar-clip-right' : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' ')}
+                                title={`${item.permit.issueKey}: ${item.permit.title} (${formatUtcTime(
+                                  item.permit.startTime,
+                                )}–${formatUtcTime(item.permit.endTime)} UTC)`}
+                              >
+                                <div className="sg-bar-top">
+                                  <span className="sg-bar-key">{item.permit.issueKey}</span>
+                                  <span className="sg-bar-badge">{badge}</span>
+                                </div>
+                                <div className="sg-bar-title">{item.permit.title}</div>
+                                <div className="sg-bar-meta">
+                                  <span className="sg-bar-time">
+                                    {formatUtcTime(item.permit.startTime)}–
+                                    {formatUtcTime(item.permit.endTime)}
+                                  </span>
+                                  <span className="sg-bar-hazards">
+                                    {item.permit.hazards
+                                      .map((h) => HAZARD_SHORT_LABELS[h] ?? h)
+                                      .join(' · ')}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+};

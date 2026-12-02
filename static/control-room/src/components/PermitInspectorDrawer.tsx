@@ -1,0 +1,283 @@
+import React from 'react';
+import type {
+  FacilityConfig,
+  PermitEvaluationResult,
+  PermitRecord,
+} from '../types';
+import {
+  formatRelationBadge,
+  formatUtcWindow,
+  getPermitVisualVariant,
+  HAZARD_LABELS,
+  openJiraIssue,
+} from '../utils';
+
+interface PermitInspectorDrawerProps {
+  permit: PermitRecord | null;
+  evaluation: PermitEvaluationResult | undefined;
+  facility: FacilityConfig;
+  onClose: () => void;
+  onSelectPermit: (issueKey: string) => void;
+}
+
+export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
+  permit,
+  evaluation,
+  facility,
+  onClose,
+  onSelectPermit,
+}) => {
+  if (!permit) {
+    return null;
+  }
+
+  const zone = facility.zones.find((z) => z.id === permit.zoneId);
+  const { variant, badge } = getPermitVisualVariant(permit, evaluation);
+  const requiredChecklist = evaluation?.requiredChecklist ?? [];
+  const completedSet = new Set(permit.completedChecklistIds);
+  const completedCount = requiredChecklist.filter((c) => completedSet.has(c.id)).length;
+  const conflicts = evaluation?.conflicts ?? [];
+  const needsAction =
+    evaluation?.simopsStatus === 'PROHIBITED' ||
+    evaluation?.simopsStatus === 'RESTRICTED' ||
+    permit.status === 'PENDING';
+
+  return (
+    <aside
+      className="sg-drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Permit Inspector for ${permit.issueKey}`}
+      onClick={onClose}
+    >
+      <div className="sg-drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="sg-drawer-header">
+          <div className="sg-drawer-title-group">
+            <div className="sg-drawer-badges">
+              <button
+                type="button"
+                className="sg-issue-link sg-issue-link-lg"
+                onClick={() => openJiraIssue(permit.issueKey)}
+              >
+                {permit.issueKey} ↗
+              </button>
+              <span className={`sg-pill sg-pill-${variant}`}>{badge}</span>
+              <span className="sg-pill sg-pill-neutral">PTW: {permit.status}</span>
+            </div>
+            <h2 className="sg-drawer-title">{permit.title}</h2>
+          </div>
+
+          <button
+            type="button"
+            className="sg-icon-btn"
+            onClick={onClose}
+            aria-label="Close permit inspector"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="sg-drawer-body">
+          {/* Metadata Grid */}
+          <dl className="sg-meta-grid">
+            <div className="sg-meta-item">
+              <dt>Facility Zone</dt>
+              <dd>
+                <strong>{zone ? zone.name : permit.zoneId}</strong>
+                {zone && <span className="sg-meta-sub"> ({zone.id} · {zone.level})</span>}
+              </dd>
+            </div>
+
+            <div className="sg-meta-item">
+              <dt>Shift Window (UTC)</dt>
+              <dd>
+                <strong>{formatUtcWindow(permit.startTime, permit.endTime)}</strong>
+                {evaluation && (
+                  <span className="sg-meta-sub">
+                    {' '}
+                    · ±{evaluation.bufferMinutesApplied}m buffer
+                  </span>
+                )}
+              </dd>
+            </div>
+
+            <div className="sg-meta-item">
+              <dt>Crew / Team</dt>
+              <dd>{permit.team || 'Unassigned Crew'}</dd>
+            </div>
+
+            <div className="sg-meta-item">
+              <dt>Jira Assignee</dt>
+              <dd>{permit.assignee || 'Unassigned'}</dd>
+            </div>
+          </dl>
+
+          {/* Hazards */}
+          <div className="sg-drawer-section">
+            <h3 className="sg-drawer-section-title">Declared Hazard Classes</h3>
+            <div className="sg-hazard-list">
+              {permit.hazards.length === 0 ? (
+                <span className="sg-muted">No hazards configured (fail-closed).</span>
+              ) : (
+                permit.hazards.map((h) => (
+                  <span key={h} className="sg-hazard-chip">
+                    {HAZARD_LABELS[h] ?? h}
+                  </span>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* SIMOPS Conflicts */}
+          <div className="sg-drawer-section">
+            <h3 className="sg-drawer-section-title">
+              Deterministic SIMOPS Collisions ({conflicts.length})
+            </h3>
+            {conflicts.length === 0 ? (
+              <div className="sg-callout sg-callout-ok">
+                No spatial or temporal SIMOPS conflicts detected under the active{' '}
+                {evaluation?.bufferMinutesApplied ?? facility.defaultBufferMinutes}-minute buffer
+                policy.
+              </div>
+            ) : (
+              <ul className="sg-conflict-cards">
+                {conflicts.map((conflict, idx) => {
+                  const rel = formatRelationBadge(conflict.relation);
+                  return (
+                    <li
+                      key={`${conflict.conflictingIssueKey}-${idx}`}
+                      className={`sg-conflict-card sg-conflict-${conflict.severity.toLowerCase()}`}
+                    >
+                      <div className="sg-conflict-card-top">
+                        <span
+                          className={`sg-pill ${
+                            conflict.severity === 'PROHIBITED'
+                              ? 'sg-pill-danger'
+                              : 'sg-pill-warning'
+                          }`}
+                        >
+                          {conflict.severity}
+                        </span>
+                        <span className={`sg-pill sg-pill-rel-${rel.tone}`}>{rel.label}</span>
+                        <button
+                          type="button"
+                          className="sg-issue-link"
+                          onClick={() => openJiraIssue(conflict.conflictingIssueKey)}
+                        >
+                          {conflict.conflictingIssueKey} ↗
+                        </button>
+                        <button
+                          type="button"
+                          className="sg-link-subtle"
+                          onClick={() => onSelectPermit(conflict.conflictingIssueKey)}
+                        >
+                          Inspect
+                        </button>
+                      </div>
+                      <div className="sg-conflict-hazards">
+                        <strong>{HAZARD_LABELS[conflict.candidateHazard]}</strong> ×{' '}
+                        <strong>{HAZARD_LABELS[conflict.existingHazard]}</strong> · Zone{' '}
+                        {conflict.conflictingZoneId}
+                      </div>
+                      <p className="sg-conflict-reason">{conflict.reason}</p>
+                      <div className="sg-conflict-window">
+                        Overlap window: {formatUtcWindow(conflict.overlapStart, conflict.overlapEnd)}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {/* Pre-work Checklist Progress */}
+          <div className="sg-drawer-section">
+            <div className="sg-drawer-section-head">
+              <h3 className="sg-drawer-section-title">Pre-Work Safety Checklist</h3>
+              <span
+                className={`sg-pill ${
+                  completedCount === requiredChecklist.length && requiredChecklist.length > 0
+                    ? 'sg-pill-issued'
+                    : 'sg-pill-warning'
+                }`}
+              >
+                {completedCount} / {requiredChecklist.length} completed
+              </span>
+            </div>
+
+            {requiredChecklist.length === 0 ? (
+              <p className="sg-muted">No checklist items generated yet.</p>
+            ) : (
+              <ul className="sg-checklist">
+                {requiredChecklist.map((item) => {
+                  const done = completedSet.has(item.id);
+                  return (
+                    <li
+                      key={item.id}
+                      className={`sg-checklist-item ${done ? 'sg-check-done' : 'sg-check-missing'}`}
+                    >
+                      <span className="sg-check-icon" aria-hidden="true">
+                        {done ? '✓' : '○'}
+                      </span>
+                      <span>{item.label}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {/* Supervisor Sign-off & Mitigation Notes */}
+          {evaluation?.requiresSupervisorSignOff && (
+            <div className="sg-drawer-section">
+              <h3 className="sg-drawer-section-title">Restricted Gate Controls</h3>
+              <div
+                className={`sg-callout ${
+                  permit.supervisorSignOff ? 'sg-callout-ok' : 'sg-callout-warning'
+                }`}
+              >
+                <div>
+                  <strong>Supervisor Sign-Off:</strong>{' '}
+                  {permit.supervisorSignOff ? 'Confirmed' : 'Pending confirmation'}
+                </div>
+                {permit.mitigationNotes ? (
+                  <div className="sg-mitigation-note">
+                    <strong>Mitigation Controls:</strong> {permit.mitigationNotes}
+                  </div>
+                ) : (
+                  <div className="sg-mitigation-note">
+                    Mitigation notes required before issuance.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Block Reasons */}
+          {evaluation && evaluation.blockReasons.length > 0 && (
+            <div className="sg-drawer-section">
+              <h3 className="sg-drawer-section-title">Blocking Gates</h3>
+              <ul className="sg-block-list">
+                {evaluation.blockReasons.map((reason, idx) => (
+                  <li key={idx}>{reason}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <div className="sg-drawer-footer">
+          <button
+            type="button"
+            className="sg-btn sg-btn-primary sg-btn-full"
+            onClick={() => openJiraIssue(permit.issueKey)}
+          >
+            {needsAction
+              ? `Open ${permit.issueKey} in Jira to Reschedule / Approve ↗`
+              : `Open ${permit.issueKey} in Jira ↗`}
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+};

@@ -1,0 +1,196 @@
+modules:
+  jira:issuePanel:
+    - key: safegate-issue-panel
+      resource: issue-panel
+      resolver:
+        function: resolver
+      render: native
+      title: SafeGate SIMOPS
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  jira:projectPage:
+    - key: safegate-control-room
+      resource: control-room
+      resolver:
+        function: resolver
+      title: SafeGate Control Room
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  jira:workflowValidator:
+    - key: safegate-simops-validator
+      name: SafeGate SIMOPS Safety Gate
+      description: Optional Jira workflow validator that blocks transitions when a SafeGate permit has a PROHIBITED SIMOPS conflict or has not been issued.
+      expression: "(issue.properties['safegate.simops'] == null || issue.properties['safegate.simops'].canTransition == true) && !issue.labels.includes('simops-blocked')"
+      errorMessage: "SafeGate SIMOPS blocked this transition: resolve active SIMOPS conflicts and issue the Permit-to-Work in the SafeGate panel first."
+
+  rovo:mcp:
+    - key: safegate-mcp
+      name: SafeGate SIMOPS MCP
+      tools:
+        - check-permit-safety
+        - find-safe-window
+        - get-site-safety-briefing
+
+  rovo:skill:
+    - key: simops-safety-skill
+      name: simops-safety-coordinator
+      source:
+        dir: skills/simops-safety-coordinator
+      dependencies:
+        tools:
+          - check-permit-safety
+          - find-safe-window
+          - get-site-safety-briefing
+          - reschedule-permit-window
+
+  action:
+    - key: check-permit-safety
+      name: Check Permit Safety
+      function: fn-check-permit
+      actionVerb: GET
+      description: Deterministically evaluates an existing Jira Permit-to-Work issue or proposed work parameters against active facility permits for SIMOPS collisions.
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          required: false
+          description: Existing Jira issue key (for example, PLAT-2) to evaluate.
+        projectKey:
+          title: Project Key
+          type: string
+          required: false
+          description: Jira project key (for example, PLAT) for pre-flight hypothetical checks.
+        zoneId:
+          title: Zone ID
+          type: string
+          required: false
+          description: Optional facility zone ID (for example, ZONE_B or DC_HALL_A) for pre-flight checks.
+        hazards:
+          title: Hazard Classes (CSV)
+          type: string
+          required: false
+          description: Optional comma-separated hazards (HOT_WORK, FLAMMABLE_LINE, CONFINED_SPACE, ELECTRICAL_LOTO, OVERHEAD_CRANE, PRESSURE_NDT).
+        startTime:
+          title: Start Time (ISO-8601 UTC)
+          type: string
+          required: false
+          description: Optional ISO-8601 UTC start timestamp for pre-flight checks.
+        endTime:
+          title: End Time (ISO-8601 UTC)
+          type: string
+          required: false
+          description: Optional ISO-8601 UTC end timestamp for pre-flight checks.
+
+    - key: find-safe-window
+      name: Find Safe Window
+      function: fn-find-window
+      actionVerb: GET
+      description: Computes the earliest conflict-free execution windows across target, adjacent, and vertical zones using the deterministic SIMOPS solver.
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          required: false
+          description: Optional existing Jira issue key to compute alternative windows for.
+        projectKey:
+          title: Project Key
+          type: string
+          required: false
+          description: Jira project key (required when issueKey is omitted).
+        zoneId:
+          title: Zone ID
+          type: string
+          required: false
+          description: Target facility zone ID.
+        hazards:
+          title: Hazard Classes (CSV)
+          type: string
+          required: false
+          description: Comma-separated hazard classes.
+        durationMinutes:
+          title: Duration (Minutes)
+          type: number
+          required: false
+          description: Required shift window duration in minutes (default 120).
+        earliestStart:
+          title: Earliest Start (ISO-8601 UTC)
+          type: string
+          required: false
+          description: Earliest ISO-8601 UTC timestamp to begin searching.
+
+    - key: get-site-safety-briefing
+      name: Get Site Safety Briefing
+      function: fn-site-briefing
+      actionVerb: GET
+      description: Generates a deterministic shift-handover safety briefing with active permits, prohibited collisions, red zones, expiring permits, and Jira governance alerts.
+      inputs:
+        projectKey:
+          title: Project Key
+          type: string
+          required: true
+          description: Jira project key (for example, PLAT).
+
+    - key: reschedule-permit-window
+      name: Reschedule Permit Window
+      function: fn-reschedule-permit
+      actionVerb: UPDATE
+      description: Reschedules an existing blocked permit into a deterministically verified conflict-free window (keeps status PENDING; requires explicit human confirmation and never autonomously issues permits).
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          required: true
+          description: Existing Jira issue key to reschedule (for example, PLAT-2).
+        startTime:
+          title: Verified Start Time (ISO-8601 UTC)
+          type: string
+          required: true
+          description: Conflict-free start timestamp in ISO-8601 UTC.
+        endTime:
+          title: Verified End Time (ISO-8601 UTC)
+          type: string
+          required: true
+          description: Conflict-free end timestamp in ISO-8601 UTC.
+        confirmed:
+          title: Coordinator Confirmed
+          type: boolean
+          required: true
+          description: Must be true only after the Permit Coordinator explicitly confirms the proposed UTC window.
+
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: fn-check-permit
+      handler: index.checkPermitSafetyAction
+    - key: fn-find-window
+      handler: index.findSafeWindowAction
+    - key: fn-site-briefing
+      handler: index.getSiteSafetyBriefingAction
+    - key: fn-reschedule-permit
+      handler: index.reschedulePermitWindowAction
+
+resources:
+  - key: issue-panel
+    path: src/frontend/index.tsx
+  - key: control-room
+    path: static/control-room/build
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
+
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9
+  rovo:
+    tag: safegate
+    description: Deterministic SIMOPS collision detection and permit-to-work safety gates for Jira.
+    keywords:
+      - simops
+      - safety
+      - permits

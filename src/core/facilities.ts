@@ -1,0 +1,159 @@
+import { FacilityConfig, FacilityPresetId, ZoneNode, ZoneRelation } from './types';
+
+export const DEFAULT_BUFFER_MINUTES = 30;
+
+export const ENERGY_PLANT_FACILITY: FacilityConfig = {
+  id: 'ENERGY_PLANT',
+  name: 'Industrial Energy & Process Plant',
+  defaultBufferMinutes: DEFAULT_BUFFER_MINUTES,
+  zones: [
+    {
+      id: 'ZONE_A',
+      name: 'Zone A — Compressor Bay',
+      level: 'GROUND',
+      adjacentZones: ['ZONE_B'],
+      zonesBelow: [],
+      zonesAbove: ['ZONE_D'],
+    },
+    {
+      id: 'ZONE_B',
+      name: 'Zone B — Fuel Manifold & Pipe Rack',
+      level: 'GROUND',
+      adjacentZones: ['ZONE_A', 'ZONE_C'],
+      zonesBelow: [],
+      zonesAbove: ['ZONE_D'],
+    },
+    {
+      id: 'ZONE_C',
+      name: 'Zone C — Main Substation & Switchgear',
+      level: 'GROUND',
+      adjacentZones: ['ZONE_B'],
+      zonesBelow: [],
+      zonesAbove: [],
+    },
+    {
+      id: 'ZONE_D',
+      name: 'Zone D — Upper Pipe Gallery & Crane Deck',
+      level: 'ELEVATED',
+      adjacentZones: [],
+      zonesBelow: ['ZONE_A', 'ZONE_B'],
+      zonesAbove: [],
+    },
+    {
+      id: 'ZONE_E',
+      name: 'Zone E — Isolated Storage Tank Farm',
+      level: 'ISOLATED',
+      adjacentZones: [],
+      zonesBelow: [],
+      zonesAbove: [],
+    },
+  ],
+};
+
+export const DATA_CENTER_FACILITY: FacilityConfig = {
+  id: 'DATA_CENTER',
+  name: 'Hyperscale Critical Data Center',
+  defaultBufferMinutes: DEFAULT_BUFFER_MINUTES,
+  zones: [
+    {
+      id: 'DC_HALL_A',
+      name: 'Server Hall A (Core Compute)',
+      level: 'GROUND',
+      adjacentZones: ['DC_HALL_B'],
+      zonesBelow: [],
+      zonesAbove: ['DC_ROOF_CHILLER'],
+    },
+    {
+      id: 'DC_HALL_B',
+      name: 'Server Hall B (AI Cluster)',
+      level: 'GROUND',
+      adjacentZones: ['DC_HALL_A', 'DC_UPS_ROOM'],
+      zonesBelow: [],
+      zonesAbove: [],
+    },
+    {
+      id: 'DC_UPS_ROOM',
+      name: 'UPS & High-Voltage Switchgear Room',
+      level: 'GROUND',
+      adjacentZones: ['DC_HALL_B'],
+      zonesBelow: [],
+      zonesAbove: [],
+    },
+    {
+      id: 'DC_ROOF_CHILLER',
+      name: 'Rooftop Chiller & Crane Deck',
+      level: 'ROOF',
+      adjacentZones: [],
+      zonesBelow: ['DC_HALL_A'],
+      zonesAbove: [],
+    },
+    {
+      id: 'DC_GEN_YARD',
+      name: 'Standby Diesel Generator & Fuel Yard',
+      level: 'ISOLATED',
+      adjacentZones: [],
+      zonesBelow: [],
+      zonesAbove: [],
+    },
+  ],
+};
+
+export const FACILITY_PRESETS: Record<FacilityPresetId, FacilityConfig> = {
+  ENERGY_PLANT: ENERGY_PLANT_FACILITY,
+  DATA_CENTER: DATA_CENTER_FACILITY,
+};
+
+export function getFacilityPreset(presetId: FacilityPresetId = 'ENERGY_PLANT'): FacilityConfig {
+  return FACILITY_PRESETS[presetId];
+}
+
+export function findZone(facility: FacilityConfig, zoneId: string): ZoneNode | undefined {
+  return facility.zones.find((z) => z.id === zoneId);
+}
+
+/**
+ * Returns the spatial relationship of `existingZoneId` relative to `candidateZoneId`.
+ * - `SAME_ZONE`: identical zone IDs.
+ * - `VERTICAL_ABOVE`: the existing permit is directly ABOVE the candidate zone.
+ * - `VERTICAL_BELOW`: the existing permit is directly BELOW the candidate zone.
+ * - `ADJACENT_ZONE`: horizontally adjacent zone.
+ * - `NONE`: spatially independent zones.
+ */
+export function getZoneRelation(
+  facility: FacilityConfig,
+  candidateZoneId: string,
+  existingZoneId: string,
+): ZoneRelation {
+  if (candidateZoneId === existingZoneId) {
+    return 'SAME_ZONE';
+  }
+
+  const candidateZone = findZone(facility, candidateZoneId);
+  const existingZone = findZone(facility, existingZoneId);
+  if (!candidateZone || !existingZone) {
+    return 'NONE';
+  }
+
+  if (
+    candidateZone.zonesAbove.includes(existingZoneId) ||
+    existingZone.zonesBelow.includes(candidateZoneId)
+  ) {
+    return 'VERTICAL_ABOVE';
+  }
+
+  if (
+    candidateZone.zonesBelow.includes(existingZoneId) ||
+    existingZone.zonesAbove.includes(candidateZoneId)
+  ) {
+    return 'VERTICAL_BELOW';
+  }
+
+  if (
+    candidateZone.adjacentZones.includes(existingZoneId) ||
+    existingZone.adjacentZones.includes(candidateZoneId)
+  ) {
+    return 'ADJACENT_ZONE';
+  }
+
+  return 'NONE';
+}

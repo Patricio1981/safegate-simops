@@ -1,0 +1,452 @@
+import { getMissingChecklistIds, getRequiredChecklist } from './checklists';
+import { DEFAULT_BUFFER_MINUTES, findZone, getZoneRelation } from './facilities';
+import { evaluateHazardPair } from './matrix';
+import {
+  ConflictDetail,
+  FacilityConfig,
+  HAZARD_CLASSES,
+  HazardClass,
+  PermitEvaluationOptions,
+  PermitEvaluationResult,
+  PermitRecord,
+  SafeWindowRequest,
+  SafeWindowSlot,
+  SiteSafetyBriefing,
+  ValidationError,
+} from './types';
+
+const ISO_WITH_TZ_REGEX =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+const VALID_HAZARD_SET = new Set<string>(HAZARD_CLASSES);
+
+export function parseIsoTimestampMs(value: string): number | null {
+  if (!value || !ISO_WITH_TZ_REGEX.test(value.trim())) {
+    return null;
+  }
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+export function isBlockingPermitStatus(status: PermitRecord['status']): boolean {
+  return status === 'ISSUED' || status === 'PENDING';
+}
+
+export function validatePermitInput(
+  candidate: PermitRecord,
+  facility: FacilityConfig,
+): ValidationError[] {
+  const errors: ValidationError[] = [];
+
+  if (!candidate.zoneId || !findZone(facility, candidate.zoneId)) {
+    errors.push({
+      code: 'INVALID_ZONE',
+      field: 'zoneId',
+      message: `Zone "${candidate.zoneId || '(empty)'}" is not defined in facility "${facility.id}".`,
+    });
+  }
+
+  const startMs = parseIsoTimestampMs(candidate.startTime);
+  const endMs = parseIsoTimestampMs(candidate.endTime);
+  if (startMs === null || endMs === null || endMs <= startMs) {
+    errors.push({
+      code: 'INVALID_TIME_WINDOW',
+      field: 'startTime/endTime',
+      message: 'Valid ISO-8601 UTC/offset startTime and endTime with endTime > startTime are required.',
+    });
+  }
+
+  if (!Array.isArray(candidate.hazards) || candidate.hazards.length === 0) {
+    errors.push({
+      code: 'MISSING_HAZARDS',
+      field: 'hazards',
+      message: 'At least one hazard class is required.',
+    });
+  } else {
+    const unknownHazards = candidate.hazards.filter((h) => !VALID_HAZARD_SET.has(h));
+    if (unknownHazards.length > 0) {
+      errors.push({
+        code: 'INVALID_HAZARD',
+        field: 'hazards',
+        message: `Unknown hazard class(es): ${unknownHazards.join(', ')}.`,
+      });
+    }
+  }
+
+  return errors;
+}
+
+/**
+ * Deterministic Permit-to-Work SIMOPS evaluator.
+ * Safety invariant: PROHIBITED conflicts can NEVER be overridden or approved.
+ */
+export function evaluatePermit(
+  candidate: PermitRecord,
+  existingPermits: PermitRecord[],
+  facility: FacilityConfig,
+  options: PermitEvaluationOptions = {},
+): PermitEvaluationResult {
+  const bufferMinutes =
+    options.bufferMinutes ?? facility.defaultBufferMinutes ?? DEFAULT_BUFFER_MINUTES;
+  const bufferMs = Math.max(0, bufferMinutes) * 60 * 1000;
+
+  const validationErrors = validatePermitInput(candidate, facility);
+  const validHazards = Array.isArray(candidate.hazards)
+    ? candidate.hazards.filter((h): h is HazardClass => VALID_HAZARD_SET.has(h))
+    : [];
+
+  const requiredChecklist = getRequiredChecklist(validHazards);
+  const missingChecklistIds = getMissingChecklistIds(
+    validHazards,
+    candidate.completedChecklistIds ?? [],
+  );
+
+  if (validationErrors.length > 0) {
+    return {
+      permitId: candidate.id,
+      issueKey: candidate.issueKey,
+      decision: 'INCOMPLETE',
+      simopsStatus: 'INVALID',
+      canApprove: false,
+      conflicts: [],
+      validationErrors,
+      requiredChecklist,
+      missingChecklistIds,
+      requiresSupervisorSignOff: false,
+      blockReasons: validationErrors.map((e) => e.message),
+      bufferMinutesApplied: bufferMinutes,
+    };
+  }
+
+  const candStartMs = parseIsoTimestampMs(candidate.startTime)!;
+  const candEndMs = parseIsoTimestampMs(candidate.endTime)!;
+  const conflicts: ConflictDetail[] = [];
+
+  for (const existing of existingPermits) {
+    if (existing.id === candidate.id) continue;
+    if (!isBlockingPermitStatus(existing.status)) continue;
+
+    const exStartMs = parseIsoTimestampMs(existing.startTime);
+    const exEndMs = parseIsoTimestampMs(existing.endTime);
+    if (exStartMs === null || exEndMs === null || exEndMs <= exStartMs) continue;
+
+    // Strict inequality: exact buffer boundary (e.g. +30m00s) is non-overlapping (CLEAR)
+    const overlapsWithBuffer =
+      candStartMs < exEndMs + bufferMs && exStartMs < candEndMs + bufferMs;
+    if (!overlapsWithBuffer) continue;
+
+    const relation = getZoneRelation(facility, candidate.zoneId, existing.zoneId);
+    if (relation === 'NONE') continue;
+
+    // Find the worst conflict between this candidate and this existing permit
+    let worstConflict: ConflictDetail | null = null;
+    const overlapStartMs = Math.max(candStartMs, exStartMs - bufferMs);
+    const overlapEndMs = Math.min(candEndMs, exEndMs + bufferMs);
+
+    for (const candHazard of validHazards) {
+      for (const exHazard of existing.hazards) {
+        if (!VALID_HAZARD_SET.has(exHazard)) continue;
+        const pair = evaluateHazardPair(candHazard, exHazard, relation);
+        if (pair.compatibility === 'ALLOWED') continue;
+
+        if (
+          !worstConflict ||
+          (worstConflict.severity === 'RESTRICTED' && pair.compatibility === 'PROHIBITED')
+        ) {
+          worstConflict = {
+            conflictingPermitId: existing.id,
+            conflictingIssueKey: existing.issueKey,
+            conflictingTitle: existing.title,
+            conflictingZoneId: existing.zoneId,
+            severity: pair.compatibility,
+            relation,
+            candidateHazard: candHazard,
+            existingHazard: exHazard,
+            reason: pair.reason,
+            overlapStart: new Date(overlapStartMs).toISOString(),
+            overlapEnd: new Date(overlapEndMs).toISOString(),
+          };
+        }
+      }
+    }
+
+    if (worstConflict) {
+      conflicts.push(worstConflict);
+    }
+  }
+
+  const hasProhibited = conflicts.some((c) => c.severity === 'PROHIBITED');
+  const hasRestricted = conflicts.some((c) => c.severity === 'RESTRICTED');
+  const blockReasons: string[] = [];
+
+  if (hasProhibited) {
+    for (const c of conflicts.filter((x) => x.severity === 'PROHIBITED')) {
+      blockReasons.push(
+        `PROHIBITED conflict with ${c.conflictingIssueKey} (${c.relation}): ${c.reason}`,
+      );
+    }
+    if (missingChecklistIds.length > 0) {
+      blockReasons.push(
+        `Missing mandatory checklist item(s): ${missingChecklistIds.join(', ')}.`,
+      );
+    }
+
+    return {
+      permitId: candidate.id,
+      issueKey: candidate.issueKey,
+      decision: 'PROHIBITED',
+      simopsStatus: 'PROHIBITED',
+      canApprove: false, // Hard invariant: NEVER approvable
+      conflicts,
+      validationErrors: [],
+      requiredChecklist,
+      missingChecklistIds,
+      requiresSupervisorSignOff: false,
+      blockReasons,
+      bufferMinutesApplied: bufferMinutes,
+    };
+  }
+
+  if (hasRestricted) {
+    const hasMitigation = Boolean(candidate.mitigationNotes && candidate.mitigationNotes.trim());
+    const hasSignOff = Boolean(candidate.supervisorSignOff);
+
+    if (missingChecklistIds.length > 0) {
+      blockReasons.push(
+        `Missing mandatory checklist item(s): ${missingChecklistIds.join(', ')}.`,
+      );
+    }
+    if (!hasSignOff) {
+      blockReasons.push('Supervisor sign-off is required for RESTRICTED SIMOPS operations.');
+    }
+    if (!hasMitigation) {
+      blockReasons.push('Explicit mitigation controls must be documented for RESTRICTED operations.');
+    }
+
+    return {
+      permitId: candidate.id,
+      issueKey: candidate.issueKey,
+      decision: 'RESTRICTED',
+      simopsStatus: 'RESTRICTED',
+      canApprove: missingChecklistIds.length === 0 && hasSignOff && hasMitigation,
+      conflicts,
+      validationErrors: [],
+      requiredChecklist,
+      missingChecklistIds,
+      requiresSupervisorSignOff: true,
+      blockReasons,
+      bufferMinutesApplied: bufferMinutes,
+    };
+  }
+
+  if (missingChecklistIds.length > 0) {
+    blockReasons.push(
+      `Missing mandatory checklist item(s): ${missingChecklistIds.join(', ')}.`,
+    );
+    return {
+      permitId: candidate.id,
+      issueKey: candidate.issueKey,
+      decision: 'INCOMPLETE',
+      simopsStatus: 'CLEAR',
+      canApprove: false,
+      conflicts: [],
+      validationErrors: [],
+      requiredChecklist,
+      missingChecklistIds,
+      requiresSupervisorSignOff: false,
+      blockReasons,
+      bufferMinutesApplied: bufferMinutes,
+    };
+  }
+
+  return {
+    permitId: candidate.id,
+    issueKey: candidate.issueKey,
+    decision: 'CLEAR',
+    simopsStatus: 'CLEAR',
+    canApprove: true,
+    conflicts: [],
+    validationErrors: [],
+    requiredChecklist,
+    missingChecklistIds: [],
+    requiresSupervisorSignOff: false,
+    blockReasons: [],
+    bufferMinutesApplied: bufferMinutes,
+  };
+}
+
+interface TimeInterval {
+  startMs: number;
+  endMs: number;
+}
+
+/**
+ * Deterministic O(N log N) interval-sweep solver that finds the earliest
+ * conflict-free time slots of `durationMinutes` within the search horizon.
+ */
+export function findNextSafeWindow(
+  request: SafeWindowRequest,
+  existingPermits: PermitRecord[],
+  facility: FacilityConfig,
+): SafeWindowSlot[] {
+  const earliestMs = parseIsoTimestampMs(request.earliestStart);
+  if (
+    earliestMs === null ||
+    request.durationMinutes <= 0 ||
+    !findZone(facility, request.zoneId) ||
+    !Array.isArray(request.hazards) ||
+    request.hazards.length === 0 ||
+    request.hazards.some((h) => !VALID_HAZARD_SET.has(h))
+  ) {
+    return [];
+  }
+
+  const bufferMinutes =
+    request.bufferMinutes ?? facility.defaultBufferMinutes ?? DEFAULT_BUFFER_MINUTES;
+  const bufferMs = Math.max(0, bufferMinutes) * 60 * 1000;
+  const durationMs = request.durationMinutes * 60 * 1000;
+  const horizonHours = request.searchHorizonHours ?? 24;
+  const horizonEndMs = earliestMs + horizonHours * 60 * 60 * 1000;
+  const maxSuggestions = request.maxSuggestions ?? 3;
+  const allowRestricted = request.allowRestricted ?? false;
+
+  const blockedIntervals: TimeInterval[] = [];
+
+  for (const existing of existingPermits) {
+    if (request.excludePermitId && existing.id === request.excludePermitId) continue;
+    if (!isBlockingPermitStatus(existing.status)) continue;
+
+    const exStartMs = parseIsoTimestampMs(existing.startTime);
+    const exEndMs = parseIsoTimestampMs(existing.endTime);
+    if (exStartMs === null || exEndMs === null || exEndMs <= exStartMs) continue;
+
+    const relation = getZoneRelation(facility, request.zoneId, existing.zoneId);
+    if (relation === 'NONE') continue;
+
+    let blocks = false;
+    for (const candHazard of request.hazards) {
+      for (const exHazard of existing.hazards) {
+        if (!VALID_HAZARD_SET.has(exHazard)) continue;
+        const pair = evaluateHazardPair(candHazard, exHazard, relation);
+        if (
+          pair.compatibility === 'PROHIBITED' ||
+          (!allowRestricted && pair.compatibility === 'RESTRICTED')
+        ) {
+          blocks = true;
+          break;
+        }
+      }
+      if (blocks) break;
+    }
+
+    if (blocks) {
+      blockedIntervals.push({
+        startMs: exStartMs - bufferMs,
+        endMs: exEndMs + bufferMs,
+      });
+    }
+  }
+
+  blockedIntervals.sort((a, b) => a.startMs - b.startMs);
+
+  // Merge overlapping/touching blocked intervals
+  const merged: TimeInterval[] = [];
+  for (const interval of blockedIntervals) {
+    if (merged.length === 0 || interval.startMs > merged[merged.length - 1].endMs) {
+      merged.push({ ...interval });
+    } else {
+      merged[merged.length - 1].endMs = Math.max(
+        merged[merged.length - 1].endMs,
+        interval.endMs,
+      );
+    }
+  }
+
+  const suggestions: SafeWindowSlot[] = [];
+  let cursor = earliestMs;
+
+  for (const blocked of merged) {
+    if (suggestions.length >= maxSuggestions) break;
+    if (blocked.endMs <= cursor) continue;
+
+    if (cursor + durationMs <= blocked.startMs && cursor + durationMs <= horizonEndMs) {
+      suggestions.push({
+        startTime: new Date(cursor).toISOString(),
+        endTime: new Date(cursor + durationMs).toISOString(),
+        durationMinutes: request.durationMinutes,
+        simopsStatus: allowRestricted ? 'RESTRICTED' : 'CLEAR',
+      });
+    }
+
+    cursor = Math.max(cursor, blocked.endMs);
+  }
+
+  // Fill remaining suggestions after the last blocked interval
+  while (suggestions.length < maxSuggestions && cursor + durationMs <= horizonEndMs) {
+    suggestions.push({
+      startTime: new Date(cursor).toISOString(),
+      endTime: new Date(cursor + durationMs).toISOString(),
+      durationMinutes: request.durationMinutes,
+      simopsStatus: allowRestricted ? 'RESTRICTED' : 'CLEAR',
+    });
+    cursor += durationMs;
+  }
+
+  return suggestions;
+}
+
+/**
+ * Generates a deterministic shift-handover safety briefing across all active permits.
+ */
+export function generateSiteSafetyBriefing(
+  permits: PermitRecord[],
+  facility: FacilityConfig,
+  nowIso: string = new Date().toISOString(),
+): SiteSafetyBriefing {
+  const nowMs = parseIsoTimestampMs(nowIso) ?? Date.now();
+  const twoHoursMs = 2 * 60 * 60 * 1000;
+  const activePermits = permits.filter((p) => isBlockingPermitStatus(p.status));
+
+  const seenPairs = new Set<string>();
+  const activeConflicts: SiteSafetyBriefing['activeConflicts'] = [];
+  const redZonesSet = new Set<string>();
+
+  for (const permit of activePermits) {
+    const result = evaluatePermit(permit, activePermits, facility);
+    for (const conflict of result.conflicts) {
+      const pairKey = [permit.issueKey, conflict.conflictingIssueKey].sort().join('::');
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+
+      activeConflicts.push({
+        permitA: permit.issueKey,
+        permitB: conflict.conflictingIssueKey,
+        severity: conflict.severity,
+        relation: conflict.relation,
+        reason: conflict.reason,
+      });
+
+      if (conflict.severity === 'PROHIBITED') {
+        redZonesSet.add(permit.zoneId);
+        redZonesSet.add(conflict.conflictingZoneId);
+      }
+    }
+  }
+
+  const expiringWithinTwoHours = activePermits.filter((p) => {
+    const endMs = parseIsoTimestampMs(p.endTime);
+    return endMs !== null && endMs > nowMs && endMs <= nowMs + twoHoursMs;
+  });
+
+  return {
+    facilityId: facility.id,
+    facilityName: facility.name,
+    generatedAt: new Date(nowMs).toISOString(),
+    activePermitsCount: activePermits.length,
+    prohibitedPairsCount: activeConflicts.filter((c) => c.severity === 'PROHIBITED').length,
+    restrictedPairsCount: activeConflicts.filter((c) => c.severity === 'RESTRICTED').length,
+    expiringWithinTwoHours,
+    redZones: Array.from(redZonesSet).sort(),
+    activeConflicts,
+  };
+}

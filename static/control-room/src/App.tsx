@@ -1,0 +1,314 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { invoke } from '@forge/bridge';
+import { CommandBar } from './components/CommandBar';
+import { KpiStrip } from './components/KpiStrip';
+import { GovernanceAlertsBanner } from './components/GovernanceAlertsBanner';
+import { SimopsMatrix } from './components/SimopsMatrix';
+import { CollisionsPanel } from './components/CollisionsPanel';
+import { PermitInspectorDrawer } from './components/PermitInspectorDrawer';
+import type { ControlRoomState, FacilityPresetId, SeedDemoResult } from './types';
+import { openJiraIssue } from './utils';
+
+interface SeedConfirmation {
+  presetId: FacilityPresetId;
+  createdIssueKeys: string[];
+  usedRealJiraIssues: boolean;
+}
+
+async function callResolver<T>(
+  functionKey: string,
+  payload?: Record<string, unknown>,
+): Promise<T> {
+  const raw = (await invoke(functionKey, payload)) as unknown;
+  if (raw && typeof raw === 'object' && 'body' in raw && 'statusCode' in raw) {
+    return (raw as { body: T }).body;
+  }
+  return raw as T;
+}
+
+export const App: React.FC = () => {
+  const [state, setState] = useState<ControlRoomState | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isUpdatingConfig, setIsUpdatingConfig] = useState<boolean>(false);
+  const [seedingPreset, setSeedingPreset] = useState<FacilityPresetId | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [seedConfirmation, setSeedConfirmation] = useState<SeedConfirmation | null>(null);
+  const [selectedIssueKey, setSelectedIssueKey] = useState<string | null>(null);
+  const [timelineOffsetHours, setTimelineOffsetHours] = useState<number>(0);
+
+  const loadControlRoom = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const data = await callResolver<ControlRoomState>('getControlRoomState');
+      setState(data);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to load SafeGate Control Room state.',
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadControlRoom();
+  }, [loadControlRoom]);
+
+  const handleUpdateConfig = useCallback(
+    async (presetId: FacilityPresetId, bufferMinutes: number) => {
+      setIsUpdatingConfig(true);
+      setError(null);
+      try {
+        const updated = await callResolver<ControlRoomState>('updateFacilityConfig', {
+          presetId,
+          bufferMinutes,
+        });
+        setState(updated);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : 'Failed to update facility configuration.',
+        );
+      } finally {
+        setIsUpdatingConfig(false);
+      }
+    },
+    [],
+  );
+
+  const handleChangePreset = useCallback(
+    (presetId: FacilityPresetId) => {
+      const currentBuffer = state?.settings.bufferMinutes ?? 30;
+      void handleUpdateConfig(presetId, currentBuffer);
+    },
+    [state, handleUpdateConfig],
+  );
+
+  const handleChangeBuffer = useCallback(
+    (bufferMinutes: number) => {
+      const currentPreset = state?.settings.presetId ?? 'ENERGY_PLANT';
+      void handleUpdateConfig(currentPreset, bufferMinutes);
+    },
+    [state, handleUpdateConfig],
+  );
+
+  const handleSeedDemo = useCallback(async (presetId: FacilityPresetId) => {
+    setSeedingPreset(presetId);
+    setError(null);
+    setSeedConfirmation(null);
+    try {
+      const result = await callResolver<SeedDemoResult>('seedDemoFacility', { presetId });
+      setState(result.controlRoom);
+      setSelectedIssueKey(null);
+      setTimelineOffsetHours(0);
+      setSeedConfirmation({
+        presetId: result.presetId,
+        createdIssueKeys: result.createdIssueKeys,
+        usedRealJiraIssues: result.usedRealJiraIssues,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to seed demo facility permits.');
+    } finally {
+      setSeedingPreset(null);
+    }
+  }, []);
+
+  const selectedPermit =
+    state && selectedIssueKey
+      ? state.permits.find((p) => p.issueKey === selectedIssueKey) ?? null
+      : null;
+
+  const selectedEvaluation =
+    state && selectedPermit ? state.evaluations[selectedPermit.issueKey] : undefined;
+
+  if (isLoading && !state) {
+    return (
+      <div className="sg-app">
+        <div className="sg-loading-card">
+          <div className="sg-spinner" aria-hidden="true" />
+          <div>
+            <h1 className="sg-loading-title">Loading SafeGate SIMOPS Control Room…</h1>
+            <p className="sg-loading-sub">
+              Evaluating live Jira permits, spatial zone topology, and governance status.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error && !state) {
+    return (
+      <div className="sg-app">
+        <div className="sg-error-card" role="alert">
+          <h1 className="sg-error-title">Control Room Connection Error</h1>
+          <p className="sg-error-msg">{error}</p>
+          <button type="button" className="sg-btn sg-btn-primary" onClick={loadControlRoom}>
+            Retry Loading Control Room
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!state) {
+    return (
+      <div className="sg-app">
+        <div className="sg-error-card" role="alert">
+          <h1 className="sg-error-title">Control Room Empty Response</h1>
+          <p className="sg-error-msg">
+            The backend resolver returned an empty payload for this project.
+          </p>
+          <button type="button" className="sg-btn sg-btn-primary" onClick={loadControlRoom}>
+            Retry Loading Control Room
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="sg-app">
+      <CommandBar
+        projectKey={state.projectKey}
+        facility={state.facility}
+        settings={state.settings}
+        isLoading={isLoading}
+        isUpdatingConfig={isUpdatingConfig}
+        seedingPreset={seedingPreset}
+        onRefresh={loadControlRoom}
+        onChangePreset={handleChangePreset}
+        onChangeBuffer={handleChangeBuffer}
+        onSeedDemo={handleSeedDemo}
+      />
+
+      {error && (
+        <div className="sg-banner sg-banner-error" role="alert">
+          <span>
+            <strong>Action failed:</strong> {error}
+          </span>
+          <button
+            type="button"
+            className="sg-banner-close"
+            onClick={() => setError(null)}
+            aria-label="Dismiss error"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {seedConfirmation && (
+        <div className="sg-banner sg-banner-success" role="status">
+          <div className="sg-banner-content">
+            <strong>
+              Demo Facility Loaded (
+              {seedConfirmation.presetId === 'DATA_CENTER'
+                ? 'Hyperscale Critical Data Center'
+                : 'Industrial Energy & Process Plant'}
+              )
+            </strong>{' '}
+            —{' '}
+            {seedConfirmation.usedRealJiraIssues
+              ? `Created ${seedConfirmation.createdIssueKeys.length} live Jira permit tickets:`
+              : `Seeded ${seedConfirmation.createdIssueKeys.length} deterministic permit records:`}
+            <span className="sg-seed-keys">
+              {seedConfirmation.createdIssueKeys.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="sg-issue-link sg-seed-key-btn"
+                  onClick={() => openJiraIssue(key)}
+                >
+                  {key} ↗
+                </button>
+              ))}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="sg-banner-close"
+            onClick={() => setSeedConfirmation(null)}
+            aria-label="Dismiss seed confirmation"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      <KpiStrip kpis={state.kpis} />
+
+      <GovernanceAlertsBanner alerts={state.governanceAlerts} />
+
+      {state.permits.length === 0 ? (
+        <section className="sg-empty-card" aria-label="Zero-Config Onboarding">
+          <div className="sg-empty-badge">ZERO-CONFIG ONBOARDING</div>
+          <h2 className="sg-empty-title">No Permits Configured in {state.projectKey} Yet</h2>
+          <p className="sg-empty-desc">
+            Seed a complete 6-ticket facility shift in one click to inspect live{' '}
+            <strong>PROHIBITED</strong> collisions (same-zone &amp; vertical drop),{' '}
+            <strong>RESTRICTED</strong> adjacency gates, and <strong>CLEAR</strong> permits — or
+            open any Jira issue in this project to configure a permit from the SafeGate issue panel.
+          </p>
+          <div className="sg-empty-actions">
+            <button
+              type="button"
+              className="sg-btn sg-btn-primary sg-btn-lg"
+              disabled={seedingPreset !== null}
+              onClick={() => handleSeedDemo('ENERGY_PLANT')}
+            >
+              {seedingPreset === 'ENERGY_PLANT'
+                ? 'Creating 6 Energy Plant Tickets…'
+                : 'Load Energy Plant Demo (6 Jira Tickets)'}
+            </button>
+            <button
+              type="button"
+              className="sg-btn sg-btn-secondary sg-btn-lg"
+              disabled={seedingPreset !== null}
+              onClick={() => handleSeedDemo('DATA_CENTER')}
+            >
+              {seedingPreset === 'DATA_CENTER'
+                ? 'Creating 6 Data Center Tickets…'
+                : 'Load Data Center Demo (6 Jira Tickets)'}
+            </button>
+          </div>
+        </section>
+      ) : (
+        <>
+          <SimopsMatrix
+            facility={state.facility}
+            permits={state.permits}
+            evaluations={state.evaluations}
+            redZones={state.briefing.redZones}
+            selectedIssueKey={selectedIssueKey}
+            timelineOffsetHours={timelineOffsetHours}
+            onShiftTimeline={(delta) => setTimelineOffsetHours((prev) => prev + delta)}
+            onResetTimeline={() => setTimelineOffsetHours(0)}
+            onSelectPermit={(issueKey) => setSelectedIssueKey(issueKey)}
+          />
+
+          <CollisionsPanel
+            briefing={state.briefing}
+            onSelectPermit={(issueKey) => setSelectedIssueKey(issueKey)}
+          />
+        </>
+      )}
+
+      <PermitInspectorDrawer
+        permit={selectedPermit}
+        evaluation={selectedEvaluation}
+        facility={state.facility}
+        onClose={() => setSelectedIssueKey(null)}
+        onSelectPermit={(issueKey) => setSelectedIssueKey(issueKey)}
+      />
+
+      <footer className="sg-footer">
+        SafeGate SIMOPS — Deterministic decision-support conflict checker (demonstration rules
+        inspired by OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147, NFPA 51B &amp; IOGP Report
+        577). Complements, and does not replace, certified physical LOTO and on-site gas testing.
+      </footer>
+    </div>
+  );
+};
+
+export default App;

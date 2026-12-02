@@ -1,0 +1,371 @@
+{
+  "suite": "heldout",
+  "version": "1.0.0",
+  "facilityPreset": "ENERGY_PLANT",
+  "description": "10 locked held-out SIMOPS evaluation scenarios run once per milestone to detect overfitting or regressions (3 complete, 3 incomplete, 4 ambiguous/adversarial).",
+  "scenarios": [
+    {
+      "id": "HOLD-C01",
+      "category": "complete",
+      "description": "Vertical reverse direction: HOT_WORK in ZONE_D (above) blocks CONFINED_SPACE in ZONE_B (below) due to falling sparks/fumes.",
+      "existingPermits": [
+        {
+          "id": "PTW-H01-EX",
+          "issueKey": "OPS-H01-EX",
+          "title": "Gallery Welding",
+          "zoneId": "ZONE_D",
+          "hazards": ["HOT_WORK"],
+          "startTime": "2026-12-12T08:00:00Z",
+          "endTime": "2026-12-12T10:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"]
+        }
+      ],
+      "candidate": {
+        "id": "PTW-H01",
+        "issueKey": "OPS-H01",
+        "title": "Sump Pit Entry Below Gallery",
+        "zoneId": "ZONE_B",
+        "hazards": ["CONFINED_SPACE"],
+        "startTime": "2026-12-12T08:30:00Z",
+        "endTime": "2026-12-12T09:30:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["cs_atmosphere_test", "cs_rescue_plan", "cs_entry_log"]
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1,
+        "conflictRelations": ["VERTICAL_ABOVE"]
+      }
+    },
+    {
+      "id": "HOLD-C02",
+      "category": "complete",
+      "description": "Adjacent non-propagating pair: ELECTRICAL_LOTO in ZONE_A and ELECTRICAL_LOTO in adjacent ZONE_B are CLEAR.",
+      "existingPermits": [
+        {
+          "id": "PTW-H02-EX",
+          "issueKey": "OPS-H02-EX",
+          "title": "Compressor LOTO",
+          "zoneId": "ZONE_A",
+          "hazards": ["ELECTRICAL_LOTO"],
+          "startTime": "2026-12-12T10:00:00Z",
+          "endTime": "2026-12-12T12:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["el_zero_energy", "el_loto_applied"]
+        }
+      ],
+      "candidate": {
+        "id": "PTW-H02",
+        "issueKey": "OPS-H02",
+        "title": "Manifold Valve Actuator LOTO",
+        "zoneId": "ZONE_B",
+        "hazards": ["ELECTRICAL_LOTO"],
+        "startTime": "2026-12-12T10:00:00Z",
+        "endTime": "2026-12-12T12:00:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["el_zero_energy", "el_loto_applied"]
+      },
+      "expected": {
+        "decision": "CLEAR",
+        "simopsStatus": "CLEAR",
+        "canApprove": true,
+        "conflictCount": 0
+      }
+    },
+    {
+      "id": "HOLD-C03",
+      "category": "complete",
+      "description": "Multi-gap solver: finds earliest slot fitting between two active permits when gap is large enough (with 30-min buffers on both sides).",
+      "existingPermits": [
+        {
+          "id": "PTW-H03-1",
+          "issueKey": "OPS-H03-1",
+          "title": "Morning Fuel Purge",
+          "zoneId": "ZONE_B",
+          "hazards": ["FLAMMABLE_LINE"],
+          "startTime": "2026-12-12T08:00:00Z",
+          "endTime": "2026-12-12T09:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["fl_isolation_blind", "fl_purge_inert", "fl_vapor_barrier"]
+        },
+        {
+          "id": "PTW-H03-2",
+          "issueKey": "OPS-H03-2",
+          "title": "Afternoon Crane Above",
+          "zoneId": "ZONE_D",
+          "hazards": ["OVERHEAD_CRANE"],
+          "startTime": "2026-12-12T12:00:00Z",
+          "endTime": "2026-12-12T14:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["oc_lift_plan", "oc_barricade_below"]
+        }
+      ],
+      "candidate": {
+        "id": "PTW-H03",
+        "issueKey": "OPS-H03",
+        "title": "Midday Welding",
+        "zoneId": "ZONE_B",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-12T08:30:00Z",
+        "endTime": "2026-12-12T10:30:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"]
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1
+      },
+      "expectedSafeWindow": {
+        "durationMinutes": 120,
+        "earliestStart": "2026-12-12T08:30:00Z",
+        "firstWindowStart": "2026-12-12T09:30:00Z",
+        "firstWindowEnd": "2026-12-12T11:30:00Z"
+      }
+    },
+    {
+      "id": "HOLD-I01",
+      "category": "incomplete",
+      "description": "Zero-duration permit (startTime === endTime) is rejected as INCOMPLETE / INVALID_TIME_WINDOW.",
+      "existingPermits": [],
+      "candidate": {
+        "id": "PTW-HI01",
+        "issueKey": "OPS-HI01",
+        "title": "Zero Duration Permit",
+        "zoneId": "ZONE_A",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-12T10:00:00Z",
+        "endTime": "2026-12-12T10:00:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"]
+      },
+      "expected": {
+        "decision": "INCOMPLETE",
+        "simopsStatus": "INVALID",
+        "canApprove": false,
+        "validationErrorCodes": ["INVALID_TIME_WINDOW"]
+      }
+    },
+    {
+      "id": "HOLD-I02",
+      "category": "incomplete",
+      "description": "Malformed timestamp string returns INCOMPLETE / INVALID_TIME_WINDOW.",
+      "existingPermits": [],
+      "candidate": {
+        "id": "PTW-HI02",
+        "issueKey": "OPS-HI02",
+        "title": "Bad Date Permit",
+        "zoneId": "ZONE_A",
+        "hazards": ["PRESSURE_NDT"],
+        "startTime": "tomorrow morning",
+        "endTime": "2026-12-12T12:00:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["pn_exclusion_zone", "pn_relief_verified"]
+      },
+      "expected": {
+        "decision": "INCOMPLETE",
+        "simopsStatus": "INVALID",
+        "canApprove": false,
+        "validationErrorCodes": ["INVALID_TIME_WINDOW"]
+      }
+    },
+    {
+      "id": "HOLD-I03",
+      "category": "incomplete",
+      "description": "Adjacent PRESSURE_NDT creates RESTRICTED gate; missing checklist item blocks approval even with supervisor sign-off.",
+      "existingPermits": [
+        {
+          "id": "PTW-HI03-EX",
+          "issueKey": "OPS-HI03-EX",
+          "title": "Pipe Rack Radiography",
+          "zoneId": "ZONE_B",
+          "hazards": ["PRESSURE_NDT"],
+          "startTime": "2026-12-12T10:00:00Z",
+          "endTime": "2026-12-12T12:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["pn_exclusion_zone", "pn_relief_verified"]
+        }
+      ],
+      "candidate": {
+        "id": "PTW-HI03",
+        "issueKey": "OPS-HI03",
+        "title": "Substation LOTO",
+        "zoneId": "ZONE_C",
+        "hazards": ["ELECTRICAL_LOTO"],
+        "startTime": "2026-12-12T10:30:00Z",
+        "endTime": "2026-12-12T11:30:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["el_zero_energy"],
+        "supervisorSignOff": true,
+        "mitigationNotes": "Lead shielding barrier verified."
+      },
+      "expected": {
+        "decision": "RESTRICTED",
+        "simopsStatus": "RESTRICTED",
+        "canApprove": false,
+        "conflictCount": 1,
+        "missingChecklistIds": ["el_loto_applied"]
+      }
+    },
+    {
+      "id": "HOLD-A01",
+      "category": "adversarial",
+      "description": "Timezone offset equivalence: +02:00 and UTC timestamps representing overlapping windows are caught accurately.",
+      "existingPermits": [
+        {
+          "id": "PTW-HA01-EX",
+          "issueKey": "OPS-HA01-EX",
+          "title": "Fuel Purge UTC",
+          "zoneId": "ZONE_B",
+          "hazards": ["FLAMMABLE_LINE"],
+          "startTime": "2026-12-12T10:00:00Z",
+          "endTime": "2026-12-12T12:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["fl_isolation_blind", "fl_purge_inert", "fl_vapor_barrier"]
+        }
+      ],
+      "candidate": {
+        "id": "PTW-HA01",
+        "issueKey": "OPS-HA01",
+        "title": "Welding with +02:00 Offset",
+        "zoneId": "ZONE_B",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-12T13:00:00+02:00",
+        "endTime": "2026-12-12T15:00:00+02:00",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"]
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1
+      }
+    },
+    {
+      "id": "HOLD-A02",
+      "category": "adversarial",
+      "description": "Multi-hazard candidate triggers BOTH a RESTRICTED and a PROHIBITED conflict simultaneously -> worst severity PROHIBITED wins.",
+      "existingPermits": [
+        {
+          "id": "PTW-HA02-1",
+          "issueKey": "OPS-HA02-1",
+          "title": "Switchgear LOTO",
+          "zoneId": "ZONE_B",
+          "hazards": ["ELECTRICAL_LOTO"],
+          "startTime": "2026-12-12T10:00:00Z",
+          "endTime": "2026-12-12T12:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["el_zero_energy", "el_loto_applied"]
+        },
+        {
+          "id": "PTW-HA02-2",
+          "issueKey": "OPS-HA02-2",
+          "title": "Crane Above Manifold",
+          "zoneId": "ZONE_D",
+          "hazards": ["OVERHEAD_CRANE"],
+          "startTime": "2026-12-12T10:00:00Z",
+          "endTime": "2026-12-12T12:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["oc_lift_plan", "oc_barricade_below"]
+        }
+      ],
+      "candidate": {
+        "id": "PTW-HA02",
+        "issueKey": "OPS-HA02",
+        "title": "Welding + LOTO under Crane",
+        "zoneId": "ZONE_B",
+        "hazards": ["HOT_WORK", "ELECTRICAL_LOTO"],
+        "startTime": "2026-12-12T10:30:00Z",
+        "endTime": "2026-12-12T11:30:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared", "el_zero_energy", "el_loto_applied"],
+        "supervisorSignOff": true,
+        "mitigationNotes": "Supervisor signed off on LOTO coordination."
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "minConflictCount": 2
+      }
+    },
+    {
+      "id": "HOLD-A03",
+      "category": "adversarial",
+      "description": "Leading buffer edge: candidate ends 29m59s BEFORE existing starts -> PROHIBITED (pre-work buffer violation).",
+      "existingPermits": [
+        {
+          "id": "PTW-HA03-EX",
+          "issueKey": "OPS-HA03-EX",
+          "title": "Fuel Purge Later",
+          "zoneId": "ZONE_B",
+          "hazards": ["FLAMMABLE_LINE"],
+          "startTime": "2026-12-12T14:00:00Z",
+          "endTime": "2026-12-12T16:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["fl_isolation_blind", "fl_purge_inert", "fl_vapor_barrier"]
+        }
+      ],
+      "candidate": {
+        "id": "PTW-HA03",
+        "issueKey": "OPS-HA03",
+        "title": "Welding Ending Too Close Before Purge",
+        "zoneId": "ZONE_B",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-12T12:00:00Z",
+        "endTime": "2026-12-12T13:30:01Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"]
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1
+      }
+    },
+    {
+      "id": "HOLD-A04",
+      "category": "adversarial",
+      "description": "Rising vapor vertical propagation: FLAMMABLE_LINE in ZONE_B (below) blocks HOT_WORK in ZONE_D (above).",
+      "existingPermits": [
+        {
+          "id": "PTW-HA04-EX",
+          "issueKey": "OPS-HA04-EX",
+          "title": "Lower Manifold Fuel Venting",
+          "zoneId": "ZONE_B",
+          "hazards": ["FLAMMABLE_LINE"],
+          "startTime": "2026-12-12T10:00:00Z",
+          "endTime": "2026-12-12T12:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["fl_isolation_blind", "fl_purge_inert", "fl_vapor_barrier"]
+        }
+      ],
+      "candidate": {
+        "id": "PTW-HA04",
+        "issueKey": "OPS-HA04",
+        "title": "Upper Pipe Gallery Welding",
+        "zoneId": "ZONE_D",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-12T10:30:00Z",
+        "endTime": "2026-12-12T11:30:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"],
+        "supervisorSignOff": true,
+        "mitigationNotes": "Urgent production repair - override requested."
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1,
+        "conflictRelations": ["VERTICAL_BELOW"]
+      }
+    }
+  ]
+}
