@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type {
   FacilityConfig,
   PermitEvaluationResult,
@@ -16,6 +16,57 @@ import {
   SLOT_DURATION_MS,
   TIMELINE_SLOTS,
 } from '../utils';
+
+type MatrixFilterId =
+  | 'ALL'
+  | 'BLOCKED'
+  | 'RESTRICTED'
+  | 'HOT_WORK'
+  | 'ELECTRICAL_LOTO'
+  | 'FLAMMABLE_LINE'
+  | 'VERTICAL';
+
+interface FilterOption {
+  id: MatrixFilterId;
+  label: string;
+}
+
+const MATRIX_FILTERS: FilterOption[] = [
+  { id: 'ALL', label: 'All Permits' },
+  { id: 'BLOCKED', label: 'Blocked' },
+  { id: 'RESTRICTED', label: 'Restricted' },
+  { id: 'HOT_WORK', label: 'Hot Work' },
+  { id: 'ELECTRICAL_LOTO', label: 'LOTO' },
+  { id: 'FLAMMABLE_LINE', label: 'Flammable' },
+  { id: 'VERTICAL', label: 'Vertical Drop' },
+];
+
+function matchesMatrixFilter(
+  permit: PermitRecord,
+  evaluation: PermitEvaluationResult | undefined,
+  filter: MatrixFilterId,
+): boolean {
+  switch (filter) {
+    case 'ALL':
+      return true;
+    case 'BLOCKED':
+      return evaluation?.simopsStatus === 'PROHIBITED';
+    case 'RESTRICTED':
+      return evaluation?.simopsStatus === 'RESTRICTED';
+    case 'HOT_WORK':
+      return permit.hazards.includes('HOT_WORK');
+    case 'ELECTRICAL_LOTO':
+      return permit.hazards.includes('ELECTRICAL_LOTO');
+    case 'FLAMMABLE_LINE':
+      return permit.hazards.includes('FLAMMABLE_LINE');
+    case 'VERTICAL':
+      return Boolean(
+        evaluation?.conflicts.some(
+          (c) => c.relation === 'VERTICAL_ABOVE' || c.relation === 'VERTICAL_BELOW',
+        ),
+      );
+  }
+}
 
 interface SimopsMatrixProps {
   facility: FacilityConfig;
@@ -54,6 +105,7 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
   onResetTimeline,
   onSelectPermit,
 }) => {
+  const [activeFilter, setActiveFilter] = useState<MatrixFilterId>('ALL');
   const redZoneSet = useMemo(() => new Set(redZones), [redZones]);
 
   const originMs = useMemo(
@@ -80,17 +132,52 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
     [permits],
   );
 
+  const filterCounts = useMemo(() => {
+    const counts: Record<MatrixFilterId, number> = {
+      ALL: activePermits.length,
+      BLOCKED: 0,
+      RESTRICTED: 0,
+      HOT_WORK: 0,
+      ELECTRICAL_LOTO: 0,
+      FLAMMABLE_LINE: 0,
+      VERTICAL: 0,
+    };
+    for (const permit of activePermits) {
+      const ev = evaluations[permit.issueKey];
+      for (const option of MATRIX_FILTERS) {
+        if (option.id !== 'ALL' && matchesMatrixFilter(permit, ev, option.id)) {
+          counts[option.id] += 1;
+        }
+      }
+    }
+    return counts;
+  }, [activePermits, evaluations]);
+
+  const filteredPermits = useMemo(
+    () =>
+      activeFilter === 'ALL'
+        ? activePermits
+        : activePermits.filter((p) =>
+            matchesMatrixFilter(p, evaluations[p.issueKey], activeFilter),
+          ),
+    [activePermits, evaluations, activeFilter],
+  );
+
+  const bufferMinutes = facility.defaultBufferMinutes;
+
   const zoneRows = useMemo(() => {
     return facility.zones.map((zone) => {
-      const zonePermits = activePermits.filter((p) => p.zoneId === zone.id);
+      const zonePermits = filteredPermits.filter((p) => p.zoneId === zone.id);
       const placements = zonePermits
-        .map((permit) => placePermitOnTimeline(permit, evaluations[permit.issueKey], originMs))
+        .map((permit) =>
+          placePermitOnTimeline(permit, evaluations[permit.issueKey], originMs, bufferMinutes),
+        )
         .filter((p): p is NonNullable<typeof p> => p !== null);
       const lanes = packZoneLanes(placements);
       const offWindowCount = zonePermits.length - placements.length;
       return { zone, lanes, totalCount: zonePermits.length, offWindowCount };
     });
-  }, [facility.zones, activePermits, evaluations, originMs]);
+  }, [facility.zones, filteredPermits, evaluations, originMs, bufferMinutes]);
 
   const totalOffWindow = zoneRows.reduce((acc, r) => acc + r.offWindowCount, 0);
 
@@ -101,8 +188,8 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
           <h2 className="sg-panel-title">Zone × Time SIMOPS Matrix</h2>
           <p className="sg-panel-subtitle">
             Shift Window: <strong>{formatUtcDateLabel(originMs)}</strong> · 30-min UTC slots ·
-            Safety Buffer: <strong>{facility.defaultBufferMinutes} min</strong> · Click any permit
-            bar to inspect conflicts
+            Safety Buffer: <strong>{bufferMinutes} min</strong> · Click any permit bar to inspect
+            conflicts
           </p>
         </div>
 
@@ -124,6 +211,12 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
               <span className="sg-legend-dot sg-dot-pending" />
               Pending (Clear)
             </span>
+            {bufferMinutes > 0 && (
+              <span className="sg-legend-item">
+                <span className="sg-legend-dot sg-dot-buffer" />
+                Buffer (+{bufferMinutes}m)
+              </span>
+            )}
           </div>
 
           <div className="sg-time-nav" role="group" aria-label="Timeline Shift Navigation">
@@ -151,6 +244,42 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="sg-filter-bar" role="group" aria-label="Filter Matrix Permits">
+        <div className="sg-filter-chips">
+          {MATRIX_FILTERS.map((option) => {
+            const count = filterCounts[option.id];
+            const isActive = activeFilter === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                className={`sg-filter-chip ${isActive ? 'sg-filter-chip-active' : ''}`}
+                aria-pressed={isActive}
+                onClick={() => setActiveFilter(option.id)}
+              >
+                <span>{option.label}</span>
+                <span className="sg-filter-count">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {activeFilter !== 'ALL' && (
+          <div className="sg-filter-meta">
+            <span>
+              Showing <strong>{filteredPermits.length}</strong> of {activePermits.length} active
+            </span>
+            <button
+              type="button"
+              className="sg-link-subtle"
+              onClick={() => setActiveFilter('ALL')}
+            >
+              Reset
+            </button>
+          </div>
+        )}
       </div>
 
       {totalOffWindow > 0 && (
@@ -222,7 +351,11 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
                   {/* Permit lanes */}
                   <div className="sg-timeline-lanes">
                     {lanes.length === 0 ? (
-                      <div className="sg-empty-lane">No active permits in window</div>
+                      <div className="sg-empty-lane">
+                        {activeFilter === 'ALL'
+                          ? 'No active permits in window'
+                          : 'No matching permits in window'}
+                      </div>
                     ) : (
                       lanes.map((lane, laneIdx) => (
                         <div key={laneIdx} className="sg-timeline-grid sg-lane-row">
@@ -236,42 +369,57 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
                             const colSpanClass = `sg-col-span-${item.spanSlots}`;
 
                             return (
-                              <button
-                                key={item.permit.issueKey}
-                                type="button"
-                                onClick={() => onSelectPermit(item.permit.issueKey)}
-                                className={[
-                                  'sg-permit-bar',
-                                  `sg-bar-${variant}`,
-                                  colStartClass,
-                                  colSpanClass,
-                                  isSelected ? 'sg-bar-selected' : '',
-                                  item.clippedLeft ? 'sg-bar-clip-left' : '',
-                                  item.clippedRight ? 'sg-bar-clip-right' : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' ')}
-                                title={`${item.permit.issueKey}: ${item.permit.title} (${formatUtcTime(
-                                  item.permit.startTime,
-                                )}–${formatUtcTime(item.permit.endTime)} UTC)`}
-                              >
-                                <div className="sg-bar-top">
-                                  <span className="sg-bar-key">{item.permit.issueKey}</span>
-                                  <span className="sg-bar-badge">{badge}</span>
-                                </div>
-                                <div className="sg-bar-title">{item.permit.title}</div>
-                                <div className="sg-bar-meta">
-                                  <span className="sg-bar-time">
-                                    {formatUtcTime(item.permit.startTime)}–
-                                    {formatUtcTime(item.permit.endTime)}
-                                  </span>
-                                  <span className="sg-bar-hazards">
-                                    {item.permit.hazards
-                                      .map((h) => HAZARD_SHORT_LABELS[h] ?? h)
-                                      .join(' · ')}
-                                  </span>
-                                </div>
-                              </button>
+                              <React.Fragment key={item.permit.issueKey}>
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectPermit(item.permit.issueKey)}
+                                  className={[
+                                    'sg-permit-bar',
+                                    `sg-bar-${variant}`,
+                                    colStartClass,
+                                    colSpanClass,
+                                    isSelected ? 'sg-bar-selected' : '',
+                                    item.clippedLeft ? 'sg-bar-clip-left' : '',
+                                    item.clippedRight ? 'sg-bar-clip-right' : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' ')}
+                                  title={`${item.permit.issueKey}: ${item.permit.title} (${formatUtcTime(
+                                    item.permit.startTime,
+                                  )}–${formatUtcTime(item.permit.endTime)} UTC)`}
+                                >
+                                  <div className="sg-bar-top">
+                                    <span className="sg-bar-key">{item.permit.issueKey}</span>
+                                    <span className="sg-bar-badge">{badge}</span>
+                                  </div>
+                                  <div className="sg-bar-title">{item.permit.title}</div>
+                                  <div className="sg-bar-meta">
+                                    <span className="sg-bar-time">
+                                      {formatUtcTime(item.permit.startTime)}–
+                                      {formatUtcTime(item.permit.endTime)}
+                                    </span>
+                                    <span className="sg-bar-hazards">
+                                      {item.permit.hazards
+                                        .map((h) => HAZARD_SHORT_LABELS[h] ?? h)
+                                        .join(' · ')}
+                                    </span>
+                                  </div>
+                                </button>
+                                {item.bufferTailSlots > 0 && (
+                                  <div
+                                    className={[
+                                      'sg-buffer-tail',
+                                      `sg-buffer-${variant}`,
+                                      `sg-col-start-${item.bufferStartSlot}`,
+                                      `sg-col-span-${item.bufferTailSlots}`,
+                                    ].join(' ')}
+                                    title={`Mandatory +${bufferMinutes} min post-work safety buffer (${item.permit.issueKey})`}
+                                    aria-hidden="true"
+                                  >
+                                    <span className="sg-buffer-label">+{bufferMinutes}m</span>
+                                  </div>
+                                )}
+                              </React.Fragment>
                             );
                           })}
                         </div>

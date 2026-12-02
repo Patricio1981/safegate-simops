@@ -117,6 +117,8 @@ export interface TimelineBarPlacement {
   evaluation: PermitEvaluationResult | undefined;
   startSlot: number; // 1..TIMELINE_SLOTS
   spanSlots: number; // 1..TIMELINE_SLOTS
+  bufferStartSlot: number; // 1..TIMELINE_SLOTS + 1
+  bufferTailSlots: number; // 0..TIMELINE_SLOTS
   clippedLeft: boolean;
   clippedRight: boolean;
 }
@@ -125,6 +127,7 @@ export function placePermitOnTimeline(
   permit: PermitRecord,
   evaluation: PermitEvaluationResult | undefined,
   originMs: number,
+  bufferMinutes = 0,
 ): TimelineBarPlacement | null {
   const startMs = Date.parse(permit.startTime);
   const endMs = Date.parse(permit.endTime);
@@ -143,19 +146,31 @@ export function placePermitOnTimeline(
   const clampedStart = Math.max(0, Math.min(TIMELINE_SLOTS - 1, rawStart));
   const clampedEnd = Math.max(clampedStart + 1, Math.min(TIMELINE_SLOTS, rawEnd));
 
+  const startSlot = clampedStart + 1;
+  const spanSlots = clampedEnd - clampedStart;
+  const clippedRight = endMs > windowEndMs;
+  const bufferStartSlot = startSlot + spanSlots;
+  const requestedBufferSlots =
+    !clippedRight && bufferMinutes > 0 ? Math.ceil(bufferMinutes / 30) : 0;
+  const remainingSlots = Math.max(0, TIMELINE_SLOTS - (bufferStartSlot - 1));
+  const bufferTailSlots = Math.min(requestedBufferSlots, remainingSlots);
+
   return {
     permit,
     evaluation,
-    startSlot: clampedStart + 1,
-    spanSlots: clampedEnd - clampedStart,
+    startSlot,
+    spanSlots,
+    bufferStartSlot,
+    bufferTailSlots,
     clippedLeft: startMs < originMs,
-    clippedRight: endMs > windowEndMs,
+    clippedRight,
   };
 }
 
 /**
- * Packs overlapping permits in the same zone into non-overlapping horizontal lanes
- * so that concurrent permits (like Zone B Fuel Purge + Welding) never obscure each other.
+ * Packs overlapping permits (including their trailing safety buffer tail) in the same zone
+ * into non-overlapping horizontal lanes so that concurrent or buffer-colliding permits
+ * never obscure each other in the CSS grid.
  */
 export function packZoneLanes(placements: TimelineBarPlacement[]): TimelineBarPlacement[][] {
   const sorted = placements
@@ -167,7 +182,7 @@ export function packZoneLanes(placements: TimelineBarPlacement[]): TimelineBarPl
     let placed = false;
     for (const lane of lanes) {
       const last = lane[lane.length - 1];
-      if (last.startSlot + last.spanSlots <= item.startSlot) {
+      if (last.startSlot + last.spanSlots + last.bufferTailSlots <= item.startSlot) {
         lane.push(item);
         placed = true;
         break;
@@ -196,7 +211,7 @@ export function getPermitVisualVariant(
     return { variant: 'prohibited', badge: 'BLOCKED' };
   }
   if (evaluation?.simopsStatus === 'RESTRICTED') {
-    return { variant: 'restricted', badge: 'CONTROLS REQ.' };
+    return { variant: 'restricted', badge: 'RESTRICTED' };
   }
   if (permit.status === 'ISSUED') {
     return { variant: 'issued', badge: 'ISSUED' };
