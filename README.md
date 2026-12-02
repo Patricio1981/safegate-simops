@@ -121,7 +121,7 @@ npm install
 npm --prefix static/control-room install
 
 npm run typecheck                              # TypeScript strict check (0 errors)
-RUN_HELDOUT=1 npm test                         # Full 51-test suite (unit + 20 dev + 10 held-out evals)
+RUN_HELDOUT=1 npm test                         # Full 52-test suite (unit + 20 dev + 10 held-out evals)
 npm run build:control-room                     # Build Custom UI React Control Room bundle
 forge lint                                     # Forge 16 manifest & code validation (0 issues)
 ```

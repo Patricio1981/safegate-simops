@@ -614,4 +614,55 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     expect(reopened.permit?.status).toBe('PENDING');
     expect(reopened.permit?.completedChecklistIds).toEqual([]);
   });
+
+  it('preserves unmigrated legacy KVS permits when a single permit is updated to per-permit storage', async () => {
+    const storage = createMemoryStorageAdapter();
+    // Simulate v2.6.0 legacy single-key blob with 2 permits
+    await storage.set('project:PLAT:permits', {
+      'PLAT-1': {
+        id: 'PLAT-1',
+        issueKey: 'PLAT-1',
+        title: 'Legacy Hot Work',
+        zoneId: 'ZONE_B',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T10:00:00.000Z',
+        endTime: '2026-12-10T12:00:00.000Z',
+        status: 'PENDING',
+        completedChecklistIds: [],
+      },
+      'PLAT-2': {
+        id: 'PLAT-2',
+        issueKey: 'PLAT-2',
+        title: 'Legacy Flammable Line',
+        zoneId: 'ZONE_B',
+        hazards: ['FLAMMABLE_LINE'],
+        startTime: '2026-12-10T10:30:00.000Z',
+        endTime: '2026-12-10T12:30:00.000Z',
+        status: 'ISSUED',
+        completedChecklistIds: ['fl_isolation', 'fl_depressurize', 'fl_gas_monitor'],
+      },
+    });
+
+    // Update only PLAT-1 (writes per-permit key project:PLAT:permit:PLAT-1)
+    await upsertProjectPermit(
+      'PLAT',
+      {
+        id: 'PLAT-1',
+        issueKey: 'PLAT-1',
+        title: 'Legacy Hot Work',
+        zoneId: 'ZONE_B',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T14:00:00.000Z',
+        endTime: '2026-12-10T16:00:00.000Z',
+        status: 'PENDING',
+        completedChecklistIds: [],
+      },
+      storage,
+    );
+
+    const all = await listProjectPermits('PLAT', storage);
+    expect(all.map((p) => p.issueKey).sort()).toEqual(['PLAT-1', 'PLAT-2']);
+    expect(all.find((p) => p.issueKey === 'PLAT-1')?.startTime).toBe('2026-12-10T14:00:00.000Z');
+    expect(all.find((p) => p.issueKey === 'PLAT-2')?.status).toBe('ISSUED');
+  });
 });

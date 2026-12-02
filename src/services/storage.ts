@@ -204,20 +204,24 @@ export async function getProjectPermitsMap(
   storage: StorageAdapter = forgeKvsAdapter,
 ): Promise<Record<string, PermitRecord>> {
   const normalized = normalizeProjectKey(projectKey);
-  if (storage.listByPrefix) {
-    const entries = await storage.listByPrefix<PermitRecord>(permitKeyPrefix(normalized));
-    if (entries.length > 0) {
-      const map: Record<string, PermitRecord> = {};
-      for (const entry of entries) {
-        if (entry.value && entry.value.issueKey) {
-          map[entry.value.issueKey.trim().toUpperCase()] = entry.value;
-        }
+  const map: Record<string, PermitRecord> = {};
+  const legacy = await storage.get<Record<string, PermitRecord>>(legacyPermitsKey(normalized));
+  if (legacy && typeof legacy === 'object') {
+    for (const [k, v] of Object.entries(legacy)) {
+      if (v && v.issueKey) {
+        map[v.issueKey.trim().toUpperCase() || k.trim().toUpperCase()] = v;
       }
-      return map;
     }
   }
-  const legacy = await storage.get<Record<string, PermitRecord>>(legacyPermitsKey(normalized));
-  return legacy && typeof legacy === 'object' ? legacy : {};
+  if (storage.listByPrefix) {
+    const entries = await storage.listByPrefix<PermitRecord>(permitKeyPrefix(normalized));
+    for (const entry of entries) {
+      if (entry.value && entry.value.issueKey) {
+        map[entry.value.issueKey.trim().toUpperCase()] = entry.value;
+      }
+    }
+  }
+  return map;
 }
 
 export async function listProjectPermits(
