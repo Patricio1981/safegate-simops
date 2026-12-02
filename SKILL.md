@@ -23,6 +23,18 @@ Connect any MCP-compatible client (Claude Desktop, Claude Code, Rovo Studio, Cur
 - **100% Read-Only External MCP Surface:** External MCP clients can inspect permits, detect spatial-temporal collisions, compute conflict-free windows, and generate shift briefings, but **cannot create, modify, or issue permits** externally.
 - **100% Deterministic Engine:** Zero LLM calls decide safety outcomes. Every verdict (`PROHIBITED`, `RESTRICTED`, `CLEAR`, `INCOMPLETE`) is computed deterministically by the SafeGate 6×6 + spatial/vertical propagation engine.
 
+## Canonical 3-Step Pre-Flight Workflow
+1. **Discover site topology & live status:** Call `get-site-safety-briefing(projectKey)` first. It returns the active facility's `zones` (with `id`, `level`, `adjacentZones`, `zonesBelow`, `zonesAbove`), `validHazardClasses`, active conflicts, red zones, and governance alerts.
+2. **Evaluate target or proposed permit:** Call `check-permit-safety(issueKey)` for an existing Jira issue, OR `check-permit-safety(projectKey, zoneId, hazards, startTime, endTime)` for a pre-flight check using a valid `zoneId` and comma-separated `hazards` from Step 1.
+3. **Compute conflict-free reschedule windows:** If the verdict is `PROHIBITED` or `RESTRICTED`, call `find-safe-window` to obtain the earliest conflict-free UTC slots accounting for the site's mandatory safety buffer (`30 min` OSHA 1910.252 baseline or `60 min` NFPA 51B).
+
+### Valid Hazard Classes (`hazards` CSV)
+`HOT_WORK`, `FLAMMABLE_LINE`, `CONFINED_SPACE`, `ELECTRICAL_LOTO`, `OVERHEAD_CRANE`, `PRESSURE_NDT` *(unknown tokens are rejected fail-closed)*.
+
+### Built-In Facility Presets & Zone IDs
+- **Industrial Energy & Process Plant (`ENERGY_PLANT`):** `ZONE_D` (ELEVATED, above `ZONE_A` & `ZONE_B`), `ZONE_A` (GROUND, Compressor Bay), `ZONE_B` (GROUND, Fuel Manifold), `ZONE_C` (GROUND, Electrical Substation), `ZONE_E` (ISOLATED, Tank Farm).
+- **Hyperscale Critical Data Center (`DATA_CENTER`):** `DC_ROOF_CHILLER` (ROOF, above `DC_HALL_A` & `DC_HALL_B`), `DC_HALL_A` (GROUND, Server Hall A), `DC_HALL_B` (GROUND, Server Hall B), `DC_UPS_ROOM` (GROUND, UPS/Battery/MV Switchgear), `DC_GEN_YARD` (ISOLATED, Standby Generator Yard).
+
 ## Available MCP Tools (Read-Only `GET`)
 1. **`check-permit-safety`**
    - Inspect an existing Jira permit (`issueKey`, e.g., `PLAT-2`) OR run a pre-flight check on proposed parameters (`projectKey`, `zoneId`, `hazards`, `startTime`, `endTime`).

@@ -67,7 +67,38 @@ export interface ReschedulePermitWindowInput {
   startTime: string;
   endTime: string;
   confirmed?: boolean;
-  actorName?: string;
+}
+
+export interface ForgeActionContext {
+  accountId?: string;
+  principal?: { accountId?: string } | string;
+}
+
+export interface ActionDeps extends ServiceDeps {
+  actorAccountId?: string;
+}
+
+function extractActorAccountId(context?: ForgeActionContext): string | undefined {
+  if (!context || typeof context !== 'object') return undefined;
+  if (typeof context.accountId === 'string' && context.accountId.trim().length > 0) {
+    return context.accountId.trim();
+  }
+  if (typeof context.principal === 'string' && context.principal.trim().length > 0) {
+    return context.principal.trim();
+  }
+  if (
+    context.principal &&
+    typeof context.principal === 'object' &&
+    typeof context.principal.accountId === 'string' &&
+    context.principal.accountId.trim().length > 0
+  ) {
+    return context.principal.accountId.trim();
+  }
+  return undefined;
+}
+
+function formatActionError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 /**
@@ -77,187 +108,197 @@ export interface ReschedulePermitWindowInput {
  */
 export async function checkPermitSafetyAction(
   payload: CheckPermitSafetyInput,
-  deps: ServiceDeps = {},
+  deps: ActionDeps = {},
 ) {
-  const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
-  const explicitProject = boundedString(payload?.projectKey, 32).toUpperCase();
-  const hasHypotheticalParams = Boolean(
-    payload?.zoneId || payload?.hazards || payload?.startTime || payload?.endTime,
-  );
+  try {
+    const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
+    const explicitProject = boundedString(payload?.projectKey, 32).toUpperCase();
+    const hasHypotheticalParams = Boolean(
+      payload?.zoneId || payload?.hazards || payload?.startTime || payload?.endTime,
+    );
 
-  // Mode 1: Inspect an existing Jira issue permit
-  if (issueKey && !hasHypotheticalParams) {
-    const projectKey = explicitProject || deriveProjectKeyFromIssueKey(issueKey) || '';
-    if (!projectKey) {
-      return {
-        ok: false,
-        verdict: 'INVALID',
-        deterministic: true,
-        error: `Could not derive Jira project key from issue "${issueKey}". Provide a valid issueKey (e.g. PLAT-1).`,
-      };
-    }
+    // Mode 1: Inspect an existing Jira issue permit
+    if (issueKey && !hasHypotheticalParams) {
+      const projectKey = explicitProject || deriveProjectKeyFromIssueKey(issueKey) || '';
+      if (!projectKey) {
+        return {
+          ok: false,
+          verdict: 'INVALID',
+          deterministic: true,
+          error: `Could not derive Jira project key from issue "${issueKey}". Provide a valid issueKey (e.g. PLAT-1).`,
+        };
+      }
 
-    const state = await getIssuePermitState({ issueKey, projectKey }, deps);
-    if (!state.isConfigured || !state.permit || !state.evaluation) {
+      const state = await getIssuePermitState({ issueKey, projectKey }, deps);
+      if (!state.isConfigured || !state.permit || !state.evaluation) {
+        return {
+          ok: true,
+          issueKey,
+          projectKey,
+          configured: false,
+          verdict: 'INCOMPLETE',
+          simopsStatus: 'INVALID',
+          canApprove: false,
+          deterministic: true,
+          facility: state.facility.name,
+          message: `Issue ${issueKey} is not yet configured with SafeGate permit parameters. Open the SafeGate SIMOPS panel on ${issueKey} to set zone, hazard classes, and UTC time window.`,
+        };
+      }
+
       return {
         ok: true,
         issueKey,
         projectKey,
-        configured: false,
+        configured: true,
+        permitStatus: state.permit.status,
+        zoneId: state.permit.zoneId,
+        hazards: state.permit.hazards,
+        windowUtc: {
+          startTime: state.permit.startTime,
+          endTime: state.permit.endTime,
+        },
+        verdict: state.evaluation.decision,
+        simopsStatus: state.evaluation.simopsStatus,
+        canApprove: state.evaluation.canApprove,
+        deterministic: true,
+        bufferMinutesApplied: state.evaluation.bufferMinutesApplied,
+        conflicts: state.evaluation.conflicts.map((c) => ({
+          conflictingIssueKey: c.conflictingIssueKey,
+          conflictingTitle: c.conflictingTitle,
+          conflictingZoneId: c.conflictingZoneId,
+          severity: c.severity,
+          relation: c.relation,
+          reason: c.reason,
+          overlapStart: c.overlapStart,
+          overlapEnd: c.overlapEnd,
+        })),
+        missingChecklistIds: state.evaluation.missingChecklistIds,
+        blockReasons: state.evaluation.blockReasons,
+        governanceWarning: state.governanceWarning,
+        suggestedSafeWindows: state.safeWindows,
+        disclaimer:
+          'Deterministic decision-support check (demonstration rules inspired by OSHA 1910.252/146/147, NFPA 51B, IOGP Report 577 & ISO 45001:2018 Clauses 6.1.2/8.1). Verify physical LOTO and gas tests on site.',
+      };
+    }
+
+    // Mode 2: Pre-flight evaluation of proposed parameters before creating/editing a ticket
+    const projectKey =
+      explicitProject || (issueKey ? deriveProjectKeyFromIssueKey(issueKey) : null) || '';
+    if (!projectKey) {
+      return {
+        ok: false,
+        verdict: 'INCOMPLETE',
+        deterministic: true,
+        error:
+          'Provide either an existing issueKey (e.g. PLAT-2) or projectKey + zoneId + hazards + startTime + endTime.',
+      };
+    }
+
+    const jira = deps.jira ?? forgeJiraSyncAdapter;
+    const canBrowse = await jira.checkProjectPermission(projectKey, 'BROWSE_PROJECTS');
+    if (!canBrowse) {
+      return {
+        ok: false,
+        mode: 'PRE_FLIGHT',
+        projectKey,
+        verdict: 'INCOMPLETE',
+        deterministic: true,
+        error: `Access denied: missing Jira BROWSE_PROJECTS permission on project "${projectKey}".`,
+      };
+    }
+
+    const [settings, existingPermits] = await Promise.all([
+      getProjectSettings(projectKey, deps.storage),
+      listProjectPermits(projectKey, deps.storage),
+    ]);
+    const baseFacility = getFacilityPreset(settings.presetId);
+    const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
+
+    const { validHazards: parsedHazards, unknownHazards } = parseHazardsCsv(payload?.hazards);
+    if (unknownHazards.length > 0) {
+      return {
+        ok: false,
+        mode: 'PRE_FLIGHT',
+        projectKey,
+        facility: facility.name,
         verdict: 'INCOMPLETE',
         simopsStatus: 'INVALID',
         canApprove: false,
         deterministic: true,
-        facility: state.facility.name,
-        message: `Issue ${issueKey} is not yet configured with SafeGate permit parameters. Open the SafeGate SIMOPS panel on ${issueKey} to set zone, hazard classes, and UTC time window.`,
+        validationErrors: [
+          {
+            code: 'INVALID_HAZARD',
+            field: 'hazards',
+            message: `Unknown hazard class(es): ${unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
+          },
+        ],
+        error: `Fail-closed rejection — unknown hazard class(es): ${unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
       };
+    }
+
+    const candidate: PermitRecord = {
+      id: issueKey || 'PROPOSED',
+      issueKey: issueKey || 'PROPOSED',
+      title: 'Proposed Permit Pre-Flight Check',
+      zoneId: payload?.zoneId?.trim().toUpperCase() || '',
+      hazards: parsedHazards,
+      startTime: payload?.startTime?.trim() || '',
+      endTime: payload?.endTime?.trim() || '',
+      status: 'PENDING',
+      completedChecklistIds: [],
+    };
+
+    const evaluation = evaluatePermit(candidate, existingPermits, facility, {
+      bufferMinutes: settings.bufferMinutes,
+    });
+
+    let suggestedSafeWindows: ReturnType<typeof findNextSafeWindow> = [];
+    if (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') {
+      const startMs = Date.parse(candidate.startTime);
+      const endMs = Date.parse(candidate.endTime);
+      const durationMinutes =
+        !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
+          ? Math.round((endMs - startMs) / 60000)
+          : 120;
+      suggestedSafeWindows = findNextSafeWindow(
+        {
+          zoneId: candidate.zoneId,
+          hazards: candidate.hazards,
+          durationMinutes,
+          earliestStart: candidate.startTime,
+          bufferMinutes: settings.bufferMinutes,
+          excludePermitId: issueKey || undefined,
+          maxSuggestions: 3,
+        },
+        existingPermits,
+        facility,
+      );
     }
 
     return {
       ok: true,
-      issueKey,
-      projectKey,
-      configured: true,
-      permitStatus: state.permit.status,
-      zoneId: state.permit.zoneId,
-      hazards: state.permit.hazards,
-      windowUtc: {
-        startTime: state.permit.startTime,
-        endTime: state.permit.endTime,
-      },
-      verdict: state.evaluation.decision,
-      simopsStatus: state.evaluation.simopsStatus,
-      canApprove: state.evaluation.canApprove,
-      deterministic: true,
-      bufferMinutesApplied: state.evaluation.bufferMinutesApplied,
-      conflicts: state.evaluation.conflicts.map((c) => ({
-        conflictingIssueKey: c.conflictingIssueKey,
-        conflictingTitle: c.conflictingTitle,
-        conflictingZoneId: c.conflictingZoneId,
-        severity: c.severity,
-        relation: c.relation,
-        reason: c.reason,
-        overlapStart: c.overlapStart,
-        overlapEnd: c.overlapEnd,
-      })),
-      missingChecklistIds: state.evaluation.missingChecklistIds,
-      blockReasons: state.evaluation.blockReasons,
-      governanceWarning: state.governanceWarning,
-      suggestedSafeWindows: state.safeWindows,
-      disclaimer:
-        'Deterministic decision-support check (demonstration rules inspired by OSHA 1910.252/146/147, NFPA 51B, IOGP Report 577 & ISO 45001:2018 Clauses 6.1.2/8.1). Verify physical LOTO and gas tests on site.',
-    };
-  }
-
-  // Mode 2: Pre-flight evaluation of proposed parameters before creating/editing a ticket
-  const projectKey =
-    explicitProject || (issueKey ? deriveProjectKeyFromIssueKey(issueKey) : null) || '';
-  if (!projectKey) {
-    return {
-      ok: false,
-      verdict: 'INCOMPLETE',
-      deterministic: true,
-      error: 'Provide either an existing issueKey (e.g. PLAT-2) or projectKey + zoneId + hazards + startTime + endTime.',
-    };
-  }
-
-  const jira = deps.jira ?? forgeJiraSyncAdapter;
-  const canBrowse = await jira.checkProjectPermission(projectKey, 'BROWSE_PROJECTS');
-  if (!canBrowse) {
-    return {
-      ok: false,
-      mode: 'PRE_FLIGHT',
-      projectKey,
-      verdict: 'INCOMPLETE',
-      deterministic: true,
-      error: `Access denied: missing Jira BROWSE_PROJECTS permission on project "${projectKey}".`,
-    };
-  }
-
-  const [settings, existingPermits] = await Promise.all([
-    getProjectSettings(projectKey, deps.storage),
-    listProjectPermits(projectKey, deps.storage),
-  ]);
-  const baseFacility = getFacilityPreset(settings.presetId);
-  const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
-
-  const { validHazards: parsedHazards, unknownHazards } = parseHazardsCsv(payload?.hazards);
-  if (unknownHazards.length > 0) {
-    return {
-      ok: false,
       mode: 'PRE_FLIGHT',
       projectKey,
       facility: facility.name,
-      verdict: 'INCOMPLETE',
-      simopsStatus: 'INVALID',
-      canApprove: false,
+      verdict: evaluation.decision,
+      simopsStatus: evaluation.simopsStatus,
+      canApprove: evaluation.canApprove,
       deterministic: true,
-      validationErrors: [
-        {
-          code: 'INVALID_HAZARD',
-          field: 'hazards',
-          message: `Unknown hazard class(es): ${unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
-        },
-      ],
-      error: `Fail-closed rejection — unknown hazard class(es): ${unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
+      bufferMinutesApplied: evaluation.bufferMinutesApplied,
+      validationErrors: evaluation.validationErrors,
+      conflicts: evaluation.conflicts,
+      blockReasons: evaluation.blockReasons,
+      requiredChecklistCount: evaluation.requiredChecklist.length,
+      suggestedSafeWindows,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      verdict: 'INCOMPLETE',
+      deterministic: true,
+      error: formatActionError(err),
     };
   }
-
-  const candidate: PermitRecord = {
-    id: issueKey || 'PROPOSED',
-    issueKey: issueKey || 'PROPOSED',
-    title: 'Proposed Permit Pre-Flight Check',
-    zoneId: payload?.zoneId?.trim().toUpperCase() || '',
-    hazards: parsedHazards,
-    startTime: payload?.startTime?.trim() || '',
-    endTime: payload?.endTime?.trim() || '',
-    status: 'PENDING',
-    completedChecklistIds: [],
-  };
-
-  const evaluation = evaluatePermit(candidate, existingPermits, facility, {
-    bufferMinutes: settings.bufferMinutes,
-  });
-
-  let suggestedSafeWindows: ReturnType<typeof findNextSafeWindow> = [];
-  if (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') {
-    const startMs = Date.parse(candidate.startTime);
-    const endMs = Date.parse(candidate.endTime);
-    const durationMinutes =
-      !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
-        ? Math.round((endMs - startMs) / 60000)
-        : 120;
-    suggestedSafeWindows = findNextSafeWindow(
-      {
-        zoneId: candidate.zoneId,
-        hazards: candidate.hazards,
-        durationMinutes,
-        earliestStart: candidate.startTime,
-        bufferMinutes: settings.bufferMinutes,
-        excludePermitId: issueKey || undefined,
-        maxSuggestions: 3,
-      },
-      existingPermits,
-      facility,
-    );
-  }
-
-  return {
-    ok: true,
-    mode: 'PRE_FLIGHT',
-    projectKey,
-    facility: facility.name,
-    verdict: evaluation.decision,
-    simopsStatus: evaluation.simopsStatus,
-    canApprove: evaluation.canApprove,
-    deterministic: true,
-    bufferMinutesApplied: evaluation.bufferMinutesApplied,
-    validationErrors: evaluation.validationErrors,
-    conflicts: evaluation.conflicts,
-    blockReasons: evaluation.blockReasons,
-    requiredChecklistCount: evaluation.requiredChecklist.length,
-    suggestedSafeWindows,
-  };
 }
 
 /**
@@ -266,150 +307,185 @@ export async function checkPermitSafetyAction(
  */
 export async function findSafeWindowAction(
   payload: FindSafeWindowInput,
-  deps: ServiceDeps = {},
+  deps: ActionDeps = {},
 ) {
-  const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
-  const explicitProject = boundedString(payload?.projectKey, 32).toUpperCase();
-  const projectKey =
-    explicitProject || (issueKey ? deriveProjectKeyFromIssueKey(issueKey) : null) || '';
+  try {
+    const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
+    const explicitProject = boundedString(payload?.projectKey, 32).toUpperCase();
+    const projectKey =
+      explicitProject || (issueKey ? deriveProjectKeyFromIssueKey(issueKey) : null) || '';
 
-  if (!projectKey) {
-    return {
-      ok: false,
-      deterministic: true,
-      error: 'Provide an existing issueKey (e.g. PLAT-2) or projectKey with zoneId, hazards, and durationMinutes.',
-      windows: [],
-    };
-  }
-
-  const jira = deps.jira ?? forgeJiraSyncAdapter;
-  const canBrowse = await jira.checkProjectPermission(projectKey, 'BROWSE_PROJECTS');
-  if (!canBrowse) {
-    return {
-      ok: false,
-      deterministic: true,
-      error: `Access denied: missing Jira BROWSE_PROJECTS permission on project "${projectKey}".`,
-      windows: [],
-    };
-  }
-
-  const [settings, existingPermits] = await Promise.all([
-    getProjectSettings(projectKey, deps.storage),
-    listProjectPermits(projectKey, deps.storage),
-  ]);
-  const baseFacility = getFacilityPreset(settings.presetId);
-  const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
-  const existing = issueKey ? existingPermits.find((p) => p.issueKey === issueKey) : undefined;
-
-  const zoneId = boundedString(payload?.zoneId, 64).toUpperCase() || existing?.zoneId || '';
-  const parsedInputHazards = payload?.hazards ? parseHazardsCsv(payload.hazards) : null;
-  if (parsedInputHazards && parsedInputHazards.unknownHazards.length > 0) {
-    return {
-      ok: false,
-      deterministic: true,
-      error: `Fail-closed rejection — unknown hazard class(es): ${parsedInputHazards.unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
-      windows: [],
-    };
-  }
-  const hazards = parsedInputHazards ? parsedInputHazards.validHazards : (existing?.hazards ?? []);
-  const earliestStart =
-    boundedString(payload?.earliestStart, 64) ||
-    existing?.startTime ||
-    (deps.now ? deps.now() : new Date()).toISOString();
-
-  let durationMinutes = Number(payload?.durationMinutes);
-  if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
-    if (existing) {
-      const s = Date.parse(existing.startTime);
-      const e = Date.parse(existing.endTime);
-      durationMinutes = !Number.isNaN(s) && !Number.isNaN(e) && e > s ? Math.round((e - s) / 60000) : 120;
-    } else {
-      durationMinutes = 120;
+    if (!projectKey) {
+      return {
+        ok: false,
+        deterministic: true,
+        error:
+          'Provide an existing issueKey (e.g. PLAT-2) or projectKey with zoneId, hazards, and durationMinutes.',
+        windows: [],
+      };
     }
-  }
 
-  if (!zoneId || hazards.length === 0) {
+    const jira = deps.jira ?? forgeJiraSyncAdapter;
+    const canBrowse = await jira.checkProjectPermission(projectKey, 'BROWSE_PROJECTS');
+    if (!canBrowse) {
+      return {
+        ok: false,
+        deterministic: true,
+        error: `Access denied: missing Jira BROWSE_PROJECTS permission on project "${projectKey}".`,
+        windows: [],
+      };
+    }
+
+    const [settings, existingPermits] = await Promise.all([
+      getProjectSettings(projectKey, deps.storage),
+      listProjectPermits(projectKey, deps.storage),
+    ]);
+    const baseFacility = getFacilityPreset(settings.presetId);
+    const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
+    const existing = issueKey ? existingPermits.find((p) => p.issueKey === issueKey) : undefined;
+
+    const zoneId = boundedString(payload?.zoneId, 64).toUpperCase() || existing?.zoneId || '';
+    const parsedInputHazards = payload?.hazards ? parseHazardsCsv(payload.hazards) : null;
+    if (parsedInputHazards && parsedInputHazards.unknownHazards.length > 0) {
+      return {
+        ok: false,
+        deterministic: true,
+        error: `Fail-closed rejection — unknown hazard class(es): ${parsedInputHazards.unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
+        windows: [],
+      };
+    }
+    const hazards = parsedInputHazards ? parsedInputHazards.validHazards : (existing?.hazards ?? []);
+    const earliestStart =
+      boundedString(payload?.earliestStart, 64) ||
+      existing?.startTime ||
+      (deps.now ? deps.now() : new Date()).toISOString();
+
+    let durationMinutes = Number(payload?.durationMinutes);
+    if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+      if (existing) {
+        const s = Date.parse(existing.startTime);
+        const e = Date.parse(existing.endTime);
+        durationMinutes =
+          !Number.isNaN(s) && !Number.isNaN(e) && e > s ? Math.round((e - s) / 60000) : 120;
+      } else {
+        durationMinutes = 120;
+      }
+    }
+
+    if (!zoneId || hazards.length === 0) {
+      return {
+        ok: false,
+        deterministic: true,
+        error:
+          'Missing zoneId or valid hazard classes. Valid hazards: HOT_WORK, FLAMMABLE_LINE, CONFINED_SPACE, ELECTRICAL_LOTO, OVERHEAD_CRANE, PRESSURE_NDT.',
+        windows: [],
+      };
+    }
+
+    const windows = findNextSafeWindow(
+      {
+        zoneId,
+        hazards,
+        durationMinutes,
+        earliestStart,
+        bufferMinutes: settings.bufferMinutes,
+        excludePermitId: existing?.id,
+        maxSuggestions: 3,
+      },
+      existingPermits,
+      facility,
+    );
+
     return {
-      ok: false,
-      deterministic: true,
-      error:
-        'Missing zoneId or valid hazard classes. Valid hazards: HOT_WORK, FLAMMABLE_LINE, CONFINED_SPACE, ELECTRICAL_LOTO, OVERHEAD_CRANE, PRESSURE_NDT.',
-      windows: [],
-    };
-  }
-
-  const windows = findNextSafeWindow(
-    {
+      ok: true,
+      projectKey,
+      issueKey: issueKey || null,
+      facility: facility.name,
       zoneId,
       hazards,
       durationMinutes,
-      earliestStart,
-      bufferMinutes: settings.bufferMinutes,
-      excludePermitId: existing?.id,
-      maxSuggestions: 3,
-    },
-    existingPermits,
-    facility,
-  );
-
-  return {
-    ok: true,
-    projectKey,
-    issueKey: issueKey || null,
-    facility: facility.name,
-    zoneId,
-    hazards,
-    durationMinutes,
-    bufferMinutesApplied: settings.bufferMinutes,
-    deterministic: true,
-    windows,
-  };
+      bufferMinutesApplied: settings.bufferMinutes,
+      deterministic: true,
+      windows,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      deterministic: true,
+      error: formatActionError(err),
+      windows: [],
+    };
+  }
 }
 
 /**
  * Shared read-only action (rovo:mcp + rovo:skill):
- * Generates the shift-handover safety briefing, active collisions, red zones, and governance alerts.
+ * Generates the shift-handover safety briefing, active collisions, red zones, topology zones,
+ * valid hazard classes, and governance alerts.
  */
 export async function getSiteSafetyBriefingAction(
   payload: GetSiteSafetyBriefingInput,
-  deps: ServiceDeps = {},
+  deps: ActionDeps = {},
 ) {
-  const projectKey = boundedString(payload?.projectKey, 32).toUpperCase();
-  if (!projectKey) {
+  try {
+    const projectKey = boundedString(payload?.projectKey, 32).toUpperCase();
+    if (!projectKey) {
+      return {
+        ok: false,
+        deterministic: true,
+        error: 'projectKey is required (for example, PLAT).',
+      };
+    }
+
+    const room = await getControlRoomState({ projectKey }, deps);
+    return {
+      ok: true,
+      deterministic: true,
+      projectKey: room.projectKey,
+      facility: room.facility.name,
+      presetId: room.settings.presetId,
+      bufferMinutes: room.settings.bufferMinutes,
+      zones: room.facility.zones.map((z) => ({
+        id: z.id,
+        name: z.name,
+        level: z.level,
+        adjacentZones: z.adjacentZones,
+        zonesBelow: z.zonesBelow,
+        zonesAbove: z.zonesAbove,
+      })),
+      validHazardClasses: [...HAZARD_CLASSES],
+      kpis: room.kpis,
+      redZones: room.briefing.redZones,
+      activeConflicts: room.briefing.activeConflicts,
+      unmappedPermits: room.unmappedPermits.map((p) => ({
+        issueKey: p.issueKey,
+        title: p.title,
+        zoneId: p.zoneId,
+        status: p.status,
+      })),
+      governanceAlerts: room.governanceAlerts,
+      expiringWithinTwoHours: room.briefing.expiringWithinTwoHours.map((p) => ({
+        issueKey: p.issueKey,
+        title: p.title,
+        zoneId: p.zoneId,
+        endTime: p.endTime,
+      })),
+      overduePermits: room.briefing.overduePermits.map((p) => ({
+        issueKey: p.issueKey,
+        title: p.title,
+        zoneId: p.zoneId,
+        status: p.status,
+        endTime: p.endTime,
+      })),
+      generatedAt: room.briefing.generatedAt,
+    };
+  } catch (err) {
     return {
       ok: false,
       deterministic: true,
-      error: 'projectKey is required (for example, PLAT).',
+      error: formatActionError(err),
     };
   }
-
-  const room = await getControlRoomState({ projectKey }, deps);
-  return {
-    ok: true,
-    deterministic: true,
-    projectKey: room.projectKey,
-    facility: room.facility.name,
-    presetId: room.settings.presetId,
-    bufferMinutes: room.settings.bufferMinutes,
-    kpis: room.kpis,
-    redZones: room.briefing.redZones,
-    activeConflicts: room.briefing.activeConflicts,
-    governanceAlerts: room.governanceAlerts,
-    expiringWithinTwoHours: room.briefing.expiringWithinTwoHours.map((p) => ({
-      issueKey: p.issueKey,
-      title: p.title,
-      zoneId: p.zoneId,
-      endTime: p.endTime,
-    })),
-    overduePermits: room.briefing.overduePermits.map((p) => ({
-      issueKey: p.issueKey,
-      title: p.title,
-      zoneId: p.zoneId,
-      status: p.status,
-      endTime: p.endTime,
-    })),
-    generatedAt: room.briefing.generatedAt,
-  };
 }
 
 /**
@@ -417,67 +493,122 @@ export async function getSiteSafetyBriefingAction(
  * Reschedules an existing permit into a deterministically verified conflict-free window.
  * Safety invariants:
  * - Requires explicit confirmation (`confirmed: true`).
+ * - Derives actor identity strictly from Forge execution context (CWE-290).
  * - Re-evaluates target slot via src/core/evaluatePermit (rejects PROHIBITED/INVALID).
  * - Always leaves permit status as PENDING — NEVER issues (ISSUED) a permit autonomously.
  */
 export async function reschedulePermitWindowAction(
   payload: ReschedulePermitWindowInput,
-  deps: ServiceDeps = {},
+  deps: ActionDeps = {},
 ) {
-  const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
-  const startTime = boundedString(payload?.startTime, 64);
-  const endTime = boundedString(payload?.endTime, 64);
+  try {
+    const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
+    const startTime = boundedString(payload?.startTime, 64);
+    const endTime = boundedString(payload?.endTime, 64);
 
-  if (!issueKey || !startTime || !endTime) {
+    if (!issueKey || !startTime || !endTime) {
+      return {
+        ok: false,
+        rescheduled: false,
+        deterministic: true,
+        error: 'issueKey, startTime (ISO-8601 UTC), and endTime (ISO-8601 UTC) are required.',
+      };
+    }
+
+    if (payload?.confirmed !== true) {
+      return {
+        ok: false,
+        rescheduled: false,
+        requiresConfirmation: true,
+        deterministic: true,
+        message: `Explicit confirmation is required before rescheduling ${issueKey} to ${startTime} – ${endTime}. Ask the Permit Coordinator to confirm and re-invoke with confirmed=true.`,
+      };
+    }
+
+    const projectKey = deriveProjectKeyFromIssueKey(issueKey);
+    if (!projectKey) {
+      return {
+        ok: false,
+        rescheduled: false,
+        deterministic: true,
+        error: `Invalid Jira issueKey format: "${issueKey}".`,
+      };
+    }
+
+    const actorName = deps.actorAccountId
+      ? `Jira Account ${deps.actorAccountId} (via Rovo SafeGate, Confirmed)`
+      : 'Rovo SafeGate Coordinator (Confirmed)';
+
+    const result = await applySafeWindow(
+      {
+        issueKey,
+        projectKey,
+        startTime,
+        endTime,
+        actorName,
+      },
+      deps,
+    );
+
     return {
-      ok: false,
-      rescheduled: false,
+      ok: result.rescheduled,
+      rescheduled: result.rescheduled,
       deterministic: true,
-      error: 'issueKey, startTime (ISO-8601 UTC), and endTime (ISO-8601 UTC) are required.',
-    };
-  }
-
-  if (payload?.confirmed !== true) {
-    return {
-      ok: false,
-      rescheduled: false,
-      requiresConfirmation: true,
-      deterministic: true,
-      message: `Explicit confirmation is required before rescheduling ${issueKey} to ${startTime} – ${endTime}. Ask the Permit Coordinator to confirm and re-invoke with confirmed=true.`,
-    };
-  }
-
-  const projectKey = deriveProjectKeyFromIssueKey(issueKey);
-  if (!projectKey) {
-    return {
-      ok: false,
-      rescheduled: false,
-      deterministic: true,
-      error: `Invalid Jira issueKey format: "${issueKey}".`,
-    };
-  }
-
-  const result = await applySafeWindow(
-    {
       issueKey,
-      projectKey,
-      startTime,
-      endTime,
-      actorName: payload.actorName || 'Rovo SafeGate Coordinator (Confirmed)',
-    },
-    deps,
-  );
+      permitStatus: result.permit?.status ?? 'PENDING',
+      simopsStatus: result.evaluation?.simopsStatus ?? 'INVALID',
+      rejectionReason: result.rejectionReason ?? null,
+      nextStep: result.rescheduled
+        ? `Permit ${issueKey} rescheduled to verified safe window (${startTime} – ${endTime}). Status remains PENDING — human Permit Coordinator must verify pre-work checklist and click Approve & Issue Permit in Jira.`
+        : result.rejectionReason,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      rescheduled: false,
+      deterministic: true,
+      error: formatActionError(err),
+    };
+  }
+}
 
-  return {
-    ok: result.rescheduled,
-    rescheduled: result.rescheduled,
-    deterministic: true,
-    issueKey,
-    permitStatus: result.permit?.status ?? 'PENDING',
-    simopsStatus: result.evaluation?.simopsStatus ?? 'INVALID',
-    rejectionReason: result.rejectionReason ?? null,
-    nextStep: result.rescheduled
-      ? `Permit ${issueKey} rescheduled to verified safe window (${startTime} – ${endTime}). Status remains PENDING — human Permit Coordinator must verify pre-work checklist and click Approve & Issue Permit in Jira.`
-      : result.rejectionReason,
-  };
+/**
+ * Forge manifest action entrypoints accepting standard `(payload, context)` signature.
+ * Ensures Forge runtime context is never confused with test ServiceDeps and derives
+ * actor identity strictly server-side from `context.accountId` / `context.principal`.
+ */
+export async function handleCheckPermitSafety(
+  payload: CheckPermitSafetyInput,
+  context?: ForgeActionContext,
+) {
+  return checkPermitSafetyAction(payload, {
+    actorAccountId: extractActorAccountId(context),
+  });
+}
+
+export async function handleFindSafeWindow(
+  payload: FindSafeWindowInput,
+  context?: ForgeActionContext,
+) {
+  return findSafeWindowAction(payload, {
+    actorAccountId: extractActorAccountId(context),
+  });
+}
+
+export async function handleGetSiteSafetyBriefing(
+  payload: GetSiteSafetyBriefingInput,
+  context?: ForgeActionContext,
+) {
+  return getSiteSafetyBriefingAction(payload, {
+    actorAccountId: extractActorAccountId(context),
+  });
+}
+
+export async function handleReschedulePermitWindow(
+  payload: ReschedulePermitWindowInput,
+  context?: ForgeActionContext,
+) {
+  return reschedulePermitWindowAction(payload, {
+    actorAccountId: extractActorAccountId(context),
+  });
 }

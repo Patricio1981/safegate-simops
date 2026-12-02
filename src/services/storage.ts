@@ -19,6 +19,33 @@ export interface StorageAdapter {
 }
 
 const MAX_PROJECT_PERMITS = 200;
+const MAX_KVS_VALUE_BYTES = 200_000; // Safe margin below Forge KVS 240 KB per-value limit
+
+function measureJsonUtf8Bytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8');
+}
+
+function enforceKvsByteBudget(
+  normalizedProject: string,
+  map: Record<string, PermitRecord>,
+  protectedKey?: string,
+): void {
+  while (measureJsonUtf8Bytes(map) > MAX_KVS_VALUE_BYTES) {
+    const evictable = Object.values(map)
+      .filter(
+        (p) =>
+          p.issueKey !== protectedKey &&
+          (p.status === 'CANCELLED' || p.status === 'EXPIRED'),
+      )
+      .sort((a, b) => a.endTime.localeCompare(b.endTime))[0];
+    if (!evictable) {
+      throw new Error(
+        `Project ${normalizedProject} permit store exceeded safe KVS byte budget (${MAX_KVS_VALUE_BYTES} bytes). Cancel or archive inactive permits before adding more.`,
+      );
+    }
+    delete map[evictable.issueKey];
+  }
+}
 
 export const forgeKvsAdapter: StorageAdapter = {
   async get<T>(key: string): Promise<T | undefined> {
@@ -171,6 +198,7 @@ export async function upsertProjectPermit(
     id: normalizedKey,
     issueKey: normalizedKey,
   };
+  enforceKvsByteBudget(normalizedProject, map, normalizedKey);
   await storage.set(permitsKey(normalizedProject), map);
   return Object.values(map).sort((a, b) => a.startTime.localeCompare(b.startTime));
 }
@@ -186,6 +214,7 @@ export async function replaceProjectPermits(
     const key = permit.issueKey.trim().toUpperCase();
     map[key] = { ...permit, id: key, issueKey: key };
   }
+  enforceKvsByteBudget(normalizedProject, map);
   await storage.set(permitsKey(normalizedProject), map);
   return Object.values(map).sort((a, b) => a.startTime.localeCompare(b.startTime));
 }

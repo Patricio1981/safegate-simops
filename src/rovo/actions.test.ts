@@ -116,5 +116,30 @@ describe('Rovo & MCP shared actions (deterministic & read-only MCP invariants)',
       deps,
     );
     expect(badWindow.ok).toBe(false);
+
+    // 9. v2.6.0: getSiteSafetyBriefingAction exposes facility zones & validHazardClasses for MCP discovery
+    const discoveryBriefing = await getSiteSafetyBriefingAction({ projectKey: 'PLAT' }, deps);
+    expect(discoveryBriefing.ok).toBe(true);
+    expect(discoveryBriefing.zones?.map((z) => z.id)).toContain('ZONE_B');
+    expect(discoveryBriefing.validHazardClasses).toContain('HOT_WORK');
+
+    // 10. v2.6.0: Actions catch permission/missing-issue errors gracefully instead of throwing
+    const denyingJira = {
+      ...createNoopJiraSyncAdapter(),
+      async checkProjectPermission() {
+        return false;
+      },
+      async fetchIssue() {
+        return null;
+      },
+    };
+    const deniedDeps = { storage, jira: denyingJira, now: FIXED_NOW };
+    const deniedBriefing = await getSiteSafetyBriefingAction({ projectKey: 'PLAT' }, deniedDeps);
+    expect(deniedBriefing.ok).toBe(false);
+    expect(deniedBriefing.error).toContain('Access denied');
+
+    const deniedIssueCheck = await checkPermitSafetyAction({ issueKey: 'PLAT-101' }, deniedDeps);
+    expect(deniedIssueCheck.ok).toBe(false);
+    expect(deniedIssueCheck.error).toContain('Access denied');
   });
 });

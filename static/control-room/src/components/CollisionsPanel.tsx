@@ -1,14 +1,16 @@
 import React from 'react';
-import type { SiteSafetyBriefing } from '../types';
+import type { PermitRecord, SiteSafetyBriefing } from '../types';
 import { formatRelationBadge, formatUtcWindow, openJiraIssue } from '../utils';
 
 interface CollisionsPanelProps {
   briefing: SiteSafetyBriefing;
+  unmappedPermits?: PermitRecord[];
   onSelectPermit: (issueKey: string) => void;
 }
 
 export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
   briefing,
+  unmappedPermits = [],
   onSelectPermit,
 }) => {
   const { activeConflicts, expiringWithinTwoHours, overduePermits = [] } = briefing;
@@ -45,10 +47,21 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
       </div>
 
       {activeConflicts.length === 0 ? (
-        <div className="sg-callout sg-callout-ok">
-          <strong>All Clear:</strong> Zero active PROHIBITED or RESTRICTED SIMOPS pairs detected
-          across {briefing.facilityName}.
-        </div>
+        unmappedPermits.length > 0 ? (
+          <div className="sg-callout sg-callout-warn" role="alert">
+            <strong>Zone Topology Mismatch (Fail-Closed):</strong> {unmappedPermits.length} active{' '}
+            {unmappedPermits.length === 1 ? 'permit references a zone' : 'permits reference zones'}{' '}
+            outside <strong>{briefing.facilityName}</strong> (
+            {unmappedPermits.map((p) => `${p.issueKey}→${p.zoneId}`).join(', ')}) and cannot be
+            evaluated for SIMOPS collisions. Switch back to the matching facility preset or load the{' '}
+            {briefing.facilityName} demo dataset.
+          </div>
+        ) : (
+          <div className="sg-callout sg-callout-ok">
+            <strong>All Clear:</strong> Zero active PROHIBITED or RESTRICTED SIMOPS pairs detected
+            across {briefing.facilityName}.
+          </div>
+        )
       ) : (
         <div className="sg-conflict-table-wrap">
           <table className="sg-table">

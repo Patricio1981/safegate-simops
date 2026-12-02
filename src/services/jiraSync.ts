@@ -52,6 +52,10 @@ export interface JiraSyncAdapter {
     projectKey: string,
     permission: JiraProjectPermission,
   ): Promise<boolean>;
+  checkIssuePermission?(
+    issueKey: string,
+    permission: JiraProjectPermission,
+  ): Promise<boolean>;
   fetchIssue(issueKey: string): Promise<JiraIssueSnapshot | null>;
   fetchIssuesStatusMap(
     issueKeys: string[],
@@ -210,6 +214,35 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     }
   },
 
+  async checkIssuePermission(
+    issueKey: string,
+    permission: JiraProjectPermission,
+  ): Promise<boolean> {
+    const normalized = issueKey.trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(normalized)) {
+      return false;
+    }
+
+    try {
+      const response = await api
+        .asUser()
+        .requestJira(
+          route`/rest/api/3/mypermissions?issueKey=${normalized}&permissions=${permission}`,
+          { headers: { Accept: 'application/json' } },
+        );
+      if (!response.ok) {
+        return false;
+      }
+
+      const data = (await response.json()) as {
+        permissions?: Record<string, { havePermission?: boolean }>;
+      };
+      return Boolean(data.permissions?.[permission]?.havePermission);
+    } catch {
+      return false;
+    }
+  },
+
   async fetchIssue(issueKey: string): Promise<JiraIssueSnapshot | null> {
     try {
       const response = await api.asUser().requestJira(
@@ -327,7 +360,7 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
       }
     })();
 
-    // 2. Tamper-resistant Jira Issue Property for optional jira:workflowValidator
+    // 2. Structured Jira Issue Property gate (backed by live Governance Alerts) for optional jira:workflowValidator
     // Governance invariant (UK HSE HSG250): ONLY an active ISSUED permit without PROHIBITED collisions can authorize workflow execution
     const canTransition =
       permit.status === 'ISSUED' && evaluation.simopsStatus !== 'PROHIBITED';
@@ -468,6 +501,9 @@ export function createNoopJiraSyncAdapter(): JiraSyncAdapter {
   let seq = 100;
   return {
     async checkProjectPermission(): Promise<boolean> {
+      return true;
+    },
+    async checkIssuePermission(): Promise<boolean> {
       return true;
     },
     async fetchIssue(issueKey: string): Promise<JiraIssueSnapshot | null> {

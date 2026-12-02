@@ -22,11 +22,11 @@ SafeGate SIMOPS is engineered for a **zero-config 60-second judge evaluation** o
 ### Step 1 — Seed a Live Facility Shift (Zero-Config)
 1. In **SafeGate Control Room**, click **Load Energy Plant Demo (6 Jira Tickets)**.
    - SafeGate creates 6 real Jira issues in your project and evaluates their spatial-temporal overlap deterministically.
-2. Observe the **KPI Strip** and **Zone × Time SIMOPS Matrix**:
+2. Observe the **KPI Strip** and **Zone × Time SIMOPS Matrix** (rows sorted by physical elevation: `ROOF` / `ELEVATED` above `GROUND` / `ISOLATED`):
    - **Same-Zone `PROHIBITED` collision:** Hot Work vs. Flammable Line Purge in `ZONE_B` (Fuel Manifold & Pipe Rack), pulsing red.
-   - **Vertical-Drop `PROHIBITED` collision:** Overhead Crane Lift in `ZONE_D` (Elevated Upper Pipe Gallery) directly *above* active work in `ZONE_B`.
-   - **Adjacent `RESTRICTED` gate:** Adjacent zone operations requiring documented mitigation controls + named Shift Supervisor sign-off.
-   - **Hatched Trailing Buffer (`+30m`):** Visually displays the mandatory post-work safety buffer (switchable to `60 min (NFPA 51B)` in the top Command Bar).
+   - **Vertical-Drop `PROHIBITED` collision:** Overhead Crane Lift in `ZONE_D` (Elevated Upper Pipe Gallery) directly *above* active Electrical LOTO work in `ZONE_A` (Compressor Bay).
+   - **Adjacent `RESTRICTED` gate:** Switchgear Busbar LOTO in `ZONE_C` adjacent to `ZONE_B` purge, requiring documented mitigation controls + named Shift Supervisor sign-off.
+   - **Hatched Trailing Buffer (`+30m`):** Visually displays the mandatory post-work safety buffer. Switch **Safety Buffer Policy** to `60 min (NFPA 51B 2019/2024)` in the top Command Bar to see the hatched tail expand to `+60m` and immediately surface an additional vertical buffer collision (`ZONE_D × ZONE_B`)!
 3. Test the **Quick Filter Chips** (`Blocked`, `Restricted`, `Hot Work`, `LOTO`, `Flammable`, `Vertical Drop`) and click any permit bar to inspect physical hazard mechanisms in the slide-over **Permit Inspector Drawer**.
 
 ### Step 2 — Resolve a Collision & Issue a Permit in the Native Jira Issue Panel
@@ -45,16 +45,17 @@ SafeGate SIMOPS is engineered for a **zero-config 60-second judge evaluation** o
 ### Step 3 — Verify Zero-Hardcoding (Create Your Own Ticket)
 1. Click **Create** in Jira and create any new issue (e.g., `"Weld flange on compressor skid"`).
 2. Open the issue and open the **SafeGate SIMOPS** panel.
-3. Select `ZONE_B`, check `HOT_WORK`, pick a UTC time window overlapping an existing `FLAMMABLE_LINE` permit, and click **Save Permit Parameters**.
-4. SafeGate immediately flags the new ticket as `PROHIBITED`, updates its Jira label to `simops-blocked`, and reflects the collision live in the **SafeGate Control Room**.
+3. Select `ZONE_B`, check `HOT_WORK`, pick a UTC time window overlapping an existing `FLAMMABLE_LINE` permit, and click **Save & Evaluate SIMOPS**.
+4. SafeGate immediately flags the new ticket as `PROHIBITED`, updates its Jira label to `simops-blocked`, re-syncs affected conflicting neighbors, and reflects the collision live in the **SafeGate Control Room**.
 
-### Step 4 — Verify Tamper-Resistant Governance
-- **Zero-Config Governance Alert:** Move an unissued or `simops-blocked` Jira ticket directly to **In Progress** on the Jira board, then reload the Issue Panel or Control Room. SafeGate raises a red **Governance Alert** flagging the unauthorized status transition.
+### Step 4 — Verify Structured Governance Gate & Live Alerts
+- **Zero-Config Governance Alert:** Move an unissued, `simops-blocked`, or expired Jira ticket directly to **In Progress** on the Jira board, then reload the Issue Panel or Control Room. SafeGate raises a red **Governance Alert** flagging the unauthorized status transition.
 - **Optional Hard Workflow Gate (Production Sites):** A Jira admin can optionally attach the bundled **SafeGate SIMOPS Safety Gate** (`jira:workflowValidator`) to any workflow transition to block unauthorized transitions server-side using `issue.properties['safegate.simops'].canTransition`.
 
 ### Step 5 — Switch Industry Preset (Hyperscale Data Center)
-1. Return to **SafeGate Control Room** and click **Load Data Center Demo (6 Jira Tickets)** (or switch the Facility Preset selector to **Hyperscale Critical Data Center**).
-2. Inspect cross-industry spatial topology: `DC_ROOF_CHILLER` directly above `DC_HALL_A` and `DC_HALL_B`, adjacent `DC_UPS_ROOM` (Medium-Voltage & Battery UPS per NFPA 855 / Uptime Tier III), and isolated `DC_GEN_YARD`.
+1. Return to **SafeGate Control Room** and click **Load Data Center Demo** in the top Command Bar (confirm replacing the existing Energy Plant demo dataset).
+   *(Note: switching the Facility Preset dropdown alone while Energy Plant permits remain stored triggers SafeGate's fail-closed **Zone Topology Mismatch** guard rather than showing a false "All Clear".)*
+2. Inspect cross-industry 3D spatial topology: `DC_ROOF_CHILLER` (`ROOF`) positioned above `DC_HALL_A` and `DC_HALL_B` (`GROUND`), adjacent `DC_UPS_ROOM` (Medium-Voltage & Battery UPS per NFPA 855 / Uptime Tier III), and isolated `DC_GEN_YARD`.
 
 ### Step 6 — Test Rovo Skill & Read-Only Atlassian MCP
 > **Graceful Degradation:** If your evaluation site does not have Rovo enabled, Steps 1–5 above continue to work 100% standalone.
@@ -105,7 +106,7 @@ forge install --product jira --site <your-site>.atlassian.net
 | Scope | Why It Is Required |
 |---|---|
 | `read:jira-work` | Read Jira issue context, project issues, labels, statuses, and caller permissions (`mypermissions` fail-closed check). |
-| `write:jira-work` | Sync human-readable safety labels (`simops-blocked`, `ptw-issued`), write tamper-resistant `safegate.simops` issue properties, post audit comments, create demo tickets, and update rescheduled windows on explicit confirmation. |
+| `write:jira-work` | Sync human-readable safety labels (`simops-blocked`, `ptw-issued`), write structured `safegate.simops` issue properties (backed by live Governance Alerts), post audit comments, create demo tickets, and update rescheduled windows on explicit confirmation. |
 | `storage:app` | Persist structured permit records and facility presets in Forge KVS (`@forge/kvs`) with zero Jira custom-field configuration. |
 
 - **External Egress:** None (0 external domains).

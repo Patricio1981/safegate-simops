@@ -147,6 +147,7 @@ export interface ControlRoomState {
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
   permits: PermitRecord[];
+  unmappedPermits?: PermitRecord[];
   evaluations: Record<string, PermitEvaluationResult>;
   briefing: SiteSafetyBriefing;
   governanceAlerts: GovernanceAlert[];
@@ -156,6 +157,7 @@ export interface ControlRoomState {
 export interface SeedDemoResult {
   presetId: FacilityPresetId;
   createdIssueKeys: string[];
+  realIssueKeys?: string[];
   usedRealJiraIssues: boolean;
   controlRoom: ControlRoomState;
 }

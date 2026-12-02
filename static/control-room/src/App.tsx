@@ -12,7 +12,12 @@ import { openJiraIssue } from './utils';
 interface SeedConfirmation {
   presetId: FacilityPresetId;
   createdIssueKeys: string[];
+  realIssueKeys: string[];
   usedRealJiraIssues: boolean;
+}
+
+function isSyntheticDemoKey(issueKey: string): boolean {
+  return /-DEMO-\d+$/i.test(issueKey);
 }
 
 async function callResolver<T>(
@@ -31,6 +36,7 @@ export const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isUpdatingConfig, setIsUpdatingConfig] = useState<boolean>(false);
   const [seedingPreset, setSeedingPreset] = useState<FacilityPresetId | null>(null);
+  const [pendingSeedPreset, setPendingSeedPreset] = useState<FacilityPresetId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [seedConfirmation, setSeedConfirmation] = useState<SeedConfirmation | null>(null);
   const [selectedIssueKey, setSelectedIssueKey] = useState<string | null>(null);
@@ -92,8 +98,9 @@ export const App: React.FC = () => {
     [state, handleUpdateConfig],
   );
 
-  const handleSeedDemo = useCallback(async (presetId: FacilityPresetId) => {
+  const executeSeedDemo = useCallback(async (presetId: FacilityPresetId) => {
     setSeedingPreset(presetId);
+    setPendingSeedPreset(null);
     setError(null);
     setSeedConfirmation(null);
     try {
@@ -104,6 +111,9 @@ export const App: React.FC = () => {
       setSeedConfirmation({
         presetId: result.presetId,
         createdIssueKeys: result.createdIssueKeys,
+        realIssueKeys:
+          result.realIssueKeys ??
+          result.createdIssueKeys.filter((k) => !isSyntheticDemoKey(k)),
         usedRealJiraIssues: result.usedRealJiraIssues,
       });
     } catch (err) {
@@ -113,6 +123,17 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleSeedDemo = useCallback(
+    (presetId: FacilityPresetId) => {
+      if (state && state.permits.length > 0) {
+        setPendingSeedPreset(presetId);
+        return;
+      }
+      void executeSeedDemo(presetId);
+    },
+    [state, executeSeedDemo],
+  );
+
   const selectedPermit =
     state && selectedIssueKey
       ? state.permits.find((p) => p.issueKey === selectedIssueKey) ?? null
@@ -120,6 +141,24 @@ export const App: React.FC = () => {
 
   const selectedEvaluation =
     state && selectedPermit ? state.evaluations[selectedPermit.issueKey] : undefined;
+
+  const unmappedPermits = state
+    ? state.unmappedPermits ??
+      (() => {
+        const validZoneIds = new Set(state.facility.zones.map((z) => z.id));
+        return state.permits.filter(
+          (p) =>
+            p.status !== 'CANCELLED' && p.status !== 'EXPIRED' && !validZoneIds.has(p.zoneId),
+        );
+      })()
+    : [];
+
+  const alternatePresetId: FacilityPresetId =
+    state?.settings.presetId === 'DATA_CENTER' ? 'ENERGY_PLANT' : 'DATA_CENTER';
+  const alternatePresetLabel =
+    alternatePresetId === 'DATA_CENTER'
+      ? 'Hyperscale Critical Data Center'
+      : 'Industrial Energy & Process Plant';
 
   if (isLoading && !state) {
     return (
@@ -198,6 +237,36 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {pendingSeedPreset && (
+        <div className="sg-banner sg-banner-warn" role="alert">
+          <div className="sg-banner-content">
+            <strong>Confirm Demo Dataset Replace:</strong> Loading the{' '}
+            {pendingSeedPreset === 'DATA_CENTER'
+              ? 'Hyperscale Critical Data Center'
+              : 'Industrial Energy & Process Plant'}{' '}
+            demo will replace the {state.permits.length} stored permit record(s) in{' '}
+            <strong>{state.projectKey}</strong> with 6 fresh demo Jira tickets.
+          </div>
+          <div className="sg-banner-actions">
+            <button
+              type="button"
+              className="sg-btn sg-btn-xs sg-btn-primary"
+              disabled={seedingPreset !== null}
+              onClick={() => void executeSeedDemo(pendingSeedPreset)}
+            >
+              Confirm &amp; Load Demo
+            </button>
+            <button
+              type="button"
+              className="sg-btn sg-btn-xs sg-btn-secondary"
+              onClick={() => setPendingSeedPreset(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {seedConfirmation && (
         <div className="sg-banner sg-banner-success" role="status">
           <div className="sg-banner-content">
@@ -211,18 +280,26 @@ export const App: React.FC = () => {
             —{' '}
             {seedConfirmation.usedRealJiraIssues
               ? `Created ${seedConfirmation.createdIssueKeys.length} live Jira permit tickets:`
-              : `Seeded ${seedConfirmation.createdIssueKeys.length} deterministic permit records:`}
+              : `Seeded ${seedConfirmation.createdIssueKeys.length} deterministic permit records (${seedConfirmation.realIssueKeys.length} live Jira tickets):`}
             <span className="sg-seed-keys">
-              {seedConfirmation.createdIssueKeys.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  className="sg-issue-link sg-seed-key-btn"
-                  onClick={() => openJiraIssue(key)}
-                >
-                  {key} ↗
-                </button>
-              ))}
+              {seedConfirmation.createdIssueKeys.map((key) => {
+                const isReal =
+                  seedConfirmation.realIssueKeys.includes(key) && !isSyntheticDemoKey(key);
+                return isReal ? (
+                  <button
+                    key={key}
+                    type="button"
+                    className="sg-issue-link sg-seed-key-btn"
+                    onClick={() => openJiraIssue(key)}
+                  >
+                    {key} ↗
+                  </button>
+                ) : (
+                  <span key={key} className="sg-seed-key-plain" title="Local deterministic demo record">
+                    {key}
+                  </span>
+                );
+              })}
             </span>
           </div>
           <button
@@ -239,6 +316,39 @@ export const App: React.FC = () => {
       <KpiStrip kpis={state.kpis} />
 
       <GovernanceAlertsBanner alerts={state.governanceAlerts} />
+
+      {unmappedPermits.length > 0 && (
+        <div className="sg-banner sg-banner-warn" role="alert">
+          <div className="sg-banner-content">
+            <strong>
+              Zone Topology Mismatch ({unmappedPermits.length} unmapped active{' '}
+              {unmappedPermits.length === 1 ? 'permit' : 'permits'}):
+            </strong>{' '}
+            The active permits ({unmappedPermits.map((p) => `${p.issueKey}→${p.zoneId}`).join(', ')})
+            belong to a different facility zone topology and cannot be mapped onto{' '}
+            <strong>{state.facility.name}</strong>. SIMOPS evaluation is held fail-closed until
+            resolved.
+          </div>
+          <div className="sg-banner-actions">
+            <button
+              type="button"
+              className="sg-btn sg-btn-xs sg-btn-primary"
+              disabled={seedingPreset !== null || isUpdatingConfig}
+              onClick={() => void executeSeedDemo(state.settings.presetId)}
+            >
+              Load {state.settings.presetId === 'DATA_CENTER' ? 'Data Center' : 'Energy Plant'} Demo
+            </button>
+            <button
+              type="button"
+              className="sg-btn sg-btn-xs sg-btn-secondary"
+              disabled={seedingPreset !== null || isUpdatingConfig}
+              onClick={() => handleChangePreset(alternatePresetId)}
+            >
+              Switch Back to {alternatePresetLabel}
+            </button>
+          </div>
+        </div>
+      )}
 
       {state.permits.length === 0 ? (
         <section className="sg-empty-card" aria-label="Zero-Config Onboarding">
@@ -289,6 +399,7 @@ export const App: React.FC = () => {
 
           <CollisionsPanel
             briefing={state.briefing}
+            unmappedPermits={unmappedPermits}
             onSelectPermit={(issueKey) => setSelectedIssueKey(issueKey)}
           />
         </>

@@ -14,6 +14,16 @@ Every Jira ticket looks completely valid in isolation. Together, they create a c
 
 Enterprise Control-of-Work suites (Sphera, Enablon, Prometheus/NiSoft) solve this outside Jira at \$50k–\$300k/year and 12–18 month rollouts. **SafeGate SIMOPS** brings **deterministic 3D spatial-temporal SIMOPS collision detection, mandatory pre-work safety gates, automated safe-window rescheduling, and Rovo/MCP shift coordination natively inside Jira Cloud** — with **zero manual Jira setup**, **\$0 LLM cost**, and full **Runs on Atlassian** eligibility.
 
+### Why Not Native Jira / JSM Change Calendar or Standalone Enterprise PTW?
+
+| Capability | Native Jira / JSM Change Calendar | Enterprise PTW (Sphera, Enablon, Prometheus) | **SafeGate SIMOPS (Forge)** |
+|---|---|---|---|
+| **3D Spatial Topology (`SAME` / `ADJACENT` / `VERTICAL`)** | None (flat date/service calendar) | Yes (custom GIS/plant config) | **Yes — built-in 3D zone graph (elevated/roof above ground)** |
+| **Deterministic 6×6 Hazard Matrix & Post-Work Buffers** | None | Yes | **Yes — OSHA 1910.252 (30m) / NFPA 51B (60m) + intra-permit checks** |
+| **1-Click Safe-Window Solver (`findNextSafeWindow`)** | Manual re-scheduling | Rare / add-on | **Yes — O(N log N) interval sweep across target, adjacent & vertical zones** |
+| **Deployment Time & Jira Native Workflow** | Built-in, no safety logic | 12–18 months, external silo (\$50k–\$300k/yr) | **< 60 sec zero-config Forge install; 100% Runs on Atlassian (\$0 LLM)** |
+| **Read-Only External Atlassian MCP (`rovo:mcp`)** | Generic Jira CRUD only | None | **Yes — deterministic read-only pre-flight safety tools + `SKILL.md`** |
+
 ---
 
 ## Key Capabilities
@@ -28,9 +38,9 @@ No LLM ever decides whether a permit is safe. Every safety verdict is computed d
 - **Deterministic Schedule Solver (`findNextSafeWindow`):** Computes the earliest conflict-free UTC windows across target, adjacent, and vertical zones in one click.
 
 ### 2. Native Jira Control Surfaces (Zero-Config)
-- **`jira:issuePanel` (UI Kit / Native):** Configure zone, hazards, and UTC window directly on any Jira issue; inspect live `PROHIBITED` / `RESTRICTED` / `CLEAR` collisions with clickable links to cross-team tickets; click **Apply Safe Window** to reschedule out of conflict; complete checklists and **Approve & Issue Permit** (syncs Jira labels `simops-blocked`, `simops-restricted`, `simops-clear`, `ptw-issued`, writes tamper-resistant `safegate.simops` issue properties, and posts immutable audit comments).
+- **`jira:issuePanel` (UI Kit / Native):** Configure zone, hazards, and UTC window directly on any Jira issue; inspect live `PROHIBITED` / `RESTRICTED` / `CLEAR` collisions with clickable links to cross-team tickets; click **Apply Safe Window** to reschedule out of conflict; complete checklists and **Approve & Issue Permit** (syncs Jira labels `simops-blocked`, `simops-restricted`, `simops-clear`, `ptw-issued`, writes structured `safegate.simops` issue properties backed by live Governance Alerts, re-syncs affected conflicting neighbors, and posts audit comments).
 - **`jira:projectPage` Control Room (Custom UI React):**
-  - **Zone × Time SIMOPS Matrix** with 30-min UTC slots, shift panning (`-2h / Shift Start / +2h`), quick filter chips (`All`, `Blocked`, `Restricted`, `Hot Work`, `LOTO`, `Flammable`, `Vertical Drop`), and hatched trailing safety buffer visualization (`+30m`/`+60m`).
+  - **Zone × Time SIMOPS Matrix** sorted by physical elevation (`ROOF` → `ELEVATED` → `GROUND` → `ISOLATED`) with 30-min UTC slots, shift panning (`-2h / Shift Start / +2h`), quick filter chips (`All`, `Blocked`, `Restricted`, `Hot Work`, `LOTO`, `Flammable`, `Vertical Drop`), hatched trailing safety buffer visualization (`+30m`/`+60m`), and a fail-closed **Zone Topology Mismatch** guard if permits reference zones outside the active preset.
   - **Facility KPI Strip**, **Active Collisions & Shift Handover Summary** (*Expiring Within 2 Hours* & *Overdue / Pending Hand-Back*), **Governance Alerts Banner**, and slide-over **Permit Inspector Drawer**.
   - **1-Click Demo Facility Seeder:** Provisions 6 live Jira permit tickets for either **Industrial Energy & Process Plant** or **Hyperscale Critical Data Center** — while remaining 100% dynamic for any new or edited Jira issue.
 - **`jira:workflowValidator` (Optional Production Hard Gate):** Zero-scope Jira expression validator (`safegate-simops-validator`) backed by `issue.properties['safegate.simops'].canTransition` for teams that want hard server-side transition blocking; on zero-config sites without workflow edits, moving an unissued ticket to *In Progress* surfaces an immediate **Governance Alert**.

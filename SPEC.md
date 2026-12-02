@@ -5,14 +5,14 @@
 - **Deadline:** December 22, 2026 @ 12:00 PM PT (17:00 ART) | **Code Freeze:** December 17, 2026
 - **Primary Category:** `Apps for Specialized Industries` (Critical Facilities, Energy, Data Centers & Industrial Operations)
 - **Bonus Tracks Targeted:**
-  1. `Best Agents` (`rovo:agent` + `rovo:action`)
-  2. `Best app with Atlassian MCP` (`rovo:mcp` + open-source `skill.md`)
-  *(Note: Rules cap winnings at 1 Grand Prize + 1 Bonus Prize per submission; targeting both doubles bonus odds while reusing one deterministic engine.)*
+  1. `Best app with Atlassian MCP` (`rovo:mcp` read-only tools + open-source `SKILL.md`)
+  2. `Best Agents` (`rovo:skill` + `action` — subject to live site verification)
+  *(Note: Rules cap winnings at 1 Grand Prize + 1 Bonus Prize per submission; both surfaces reuse the exact same deterministic engine.)*
 - **Core Hook (5-second pitch):** Team A schedules welding (`HOT_WORK`) in Zone B at 10:00 AM. Team B already scheduled a fuel-line purge (`FLAMMABLE_LINE`) in Zone B at 10:30 AM. Each Jira ticket looks safe in isolation—together they cause a catastrophe. **SafeGate SIMOPS** connects cross-team Jira context to deterministically detect spatial-temporal hazard collisions, enforce safety gates, and auto-compute safe reschedule windows.
 
 ## 2. Hard Constraints & Judging Guardrails
 1. **100% English** across UI, Jira demo tickets, Rovo prompts, `skill.md`, README/install guide, and YouTube demo video (< 3–5 min).
-2. **Zero Paid Forge LLM Calls:** Never import or call paid Forge LLM APIs. All safety calculations are deterministic TypeScript; natural-language reasoning runs via Rovo (`rovo:agent`) and external MCP clients (`rovo:mcp`).
+2. **Zero Paid Forge LLM Calls:** Never import or call paid Forge LLM APIs. All safety calculations are deterministic TypeScript; natural-language reasoning runs via Rovo (`rovo:skill`) and external MCP clients (`rovo:mcp`).
 3. **Zero-Config Judge Experience:**
    - Distributable via Forge **"Start sharing your app"** installation link.
    - Stores structured permit metadata in **Forge Storage** (keyed by project/issue) while syncing human-readable labels, audit comments, and transitions to real Jira issues—requiring **zero manual Jira custom field or workflow admin setup** by judges.
@@ -27,7 +27,7 @@ Pure TypeScript module with zero Atlassian runtime coupling and 100% unit-test c
   - `PROHIBITED` — Hard block; permit cannot be approved/issued.
   - `RESTRICTED` — Allowed only when explicit mitigation controls + supervisor sign-off are checked.
   - `ALLOWED` — Compatible operations.
-- **Mandatory Pre-Work Gate:** Dynamic checklist per hazard class (e.g., LOTO lock tag, gas test `<10% LEL`, fire watch, rescue plan).
+- **Mandatory Pre-Work Gate:** Dynamic checklist per hazard class (e.g., legal OSHA 1910.147 / NFPA 70E LOTO lock → stored-energy/PPE → Live-Dead-Live sequence, `0% LEL` gas-free test for `HOT_WORK`/`FLAMMABLE_LINE` per API RP 2009 / NFPA 51B, `<10% LEL` for cold `CONFINED_SPACE` entry per OSHA 1910.146, fire watch, rescue plan).
 - **Deterministic Schedule Solver (`findNextSafeWindow`):** Scans active permits in target/adjacent zones and returns the earliest conflict-free time windows of duration `D`.
 
 ## 4. Forge Surface (`manifest.yml`)
@@ -39,13 +39,15 @@ Pure TypeScript module with zero Atlassian runtime coupling and 100% unit-test c
    - Visual **Zone × Time** timeline matrix highlighting active permits and pulsing red/amber collision overlaps across teams.
    - Facility KPI bar (Active Permits, Blocked Collisions, Restricted Gates, Expiring Soon).
    - 1-click **Load Demo Facility** seeder (*Industrial Energy Plant* / *Critical Data Center*).
-3. **`rovo:agent` + `rovo:action` (*SafeGate Coordinator*):**
-   - `checkPermitSafety`: Evaluates an existing Jira issue or proposed work parameters against active permits.
-   - `findSafeWindow`: Computes the next safe execution slots for a given zone, hazard set, and duration.
-   - `getSiteSafetyBriefing`: Generates a structured shift-handover summary of active hazards, red zones, and upcoming expirations.
-   - `createOrReschedulePermit`: Creates a validated Permit-to-Work Jira issue from natural language or reschedules a blocked issue into a verified safe window.
-4. **`rovo:mcp` + `skill.md`:**
-   - Exposes the same 4 deterministic tools over Atlassian MCP so shift planners and operations leads can run pre-flight SIMOPS dispatch checks from any MCP client (Claude Desktop, Rovo Studio, CLI/IDE).
+3. **`rovo:skill` + `action` (`simops-safety-coordinator`):**
+   - `check-permit-safety`: Evaluates an existing Jira issue or proposed work parameters against active permits.
+   - `find-safe-window`: Computes the next safe execution slots for a given zone, hazard set, and duration.
+   - `get-site-safety-briefing`: Generates a structured shift-handover summary of active hazards, red zones, topology zones, valid hazards, governance alerts, and upcoming expirations.
+   - `reschedule-permit-window`: Reschedules a blocked issue into a deterministically verified safe window after explicit human confirmation (`confirmed=true`), keeping status `PENDING` (never autonomously issues permits).
+4. **`rovo:mcp` + `SKILL.md` (100% Read-Only External Surface):**
+   - Exposes the 3 read-only `GET` deterministic tools (`check-permit-safety`, `find-safe-window`, `get-site-safety-briefing`) over Atlassian MCP so shift planners and operations leads can run pre-flight SIMOPS dispatch checks from any MCP client (Claude Desktop, Rovo Studio, CLI/IDE) without granting external write access.
+5. **`jira:workflowValidator` (Optional Production Hard Gate):**
+   - Zero-scope expression validator (`safegate-simops-validator`) backed by `issue.properties['safegate.simops'].canTransition`, complemented by live Governance Alerts on zero-config sites.
 
 ## 5. Schedule & Milestones
 - **Dec 1–3:** Environment setup (`@forge/cli`, `forge site provision`), verify Jira + `rovo:agent` + `rovo:mcp` hello-world on provisioned site.

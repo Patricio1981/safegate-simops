@@ -80,6 +80,13 @@ interface SimopsMatrixProps {
   onSelectPermit: (issueKey: string) => void;
 }
 
+const ZONE_LEVEL_RANK: Record<ZoneNode['level'], number> = {
+  ROOF: 0,
+  ELEVATED: 1,
+  GROUND: 2,
+  ISOLATED: 3,
+};
+
 function formatSpatialLinks(zone: ZoneNode): string[] {
   const parts: string[] = [];
   if (zone.zonesBelow.length > 0) {
@@ -165,8 +172,19 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
 
   const bufferMinutes = facility.defaultBufferMinutes;
 
+  const orderedZones = useMemo(() => {
+    return facility.zones
+      .map((zone, index) => ({ zone, index }))
+      .sort(
+        (a, b) =>
+          (ZONE_LEVEL_RANK[a.zone.level] ?? 99) - (ZONE_LEVEL_RANK[b.zone.level] ?? 99) ||
+          a.index - b.index,
+      )
+      .map((item) => item.zone);
+  }, [facility.zones]);
+
   const zoneRows = useMemo(() => {
-    return facility.zones.map((zone) => {
+    return orderedZones.map((zone) => {
       const zonePermits = filteredPermits.filter((p) => p.zoneId === zone.id);
       const placements = zonePermits
         .map((permit) =>
@@ -177,7 +195,7 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
       const offWindowCount = zonePermits.length - placements.length;
       return { zone, lanes, totalCount: zonePermits.length, offWindowCount };
     });
-  }, [facility.zones, filteredPermits, evaluations, originMs, bufferMinutes]);
+  }, [orderedZones, filteredPermits, evaluations, originMs, bufferMinutes]);
 
   const totalOffWindow = zoneRows.reduce((acc, r) => acc + r.offWindowCount, 0);
 

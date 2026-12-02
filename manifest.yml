@@ -33,7 +33,6 @@ modules:
 
   rovo:skill:
     - key: simops-safety-skill
-      name: simops-safety-coordinator
       source:
         dir: skills/simops-safety-coordinator
       dependencies:

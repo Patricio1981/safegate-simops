@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getFacilityPreset } from '../core';
+import { getFacilityPreset, getRequiredChecklist } from '../core';
 import {
   applySafeWindow,
   approveAndIssuePermit,
@@ -11,6 +11,7 @@ import {
   inferDraftFromIssueTitle,
   savePermitParameters,
   seedDemoFacility,
+  updateFacilityConfig,
 } from './index';
 
 const FIXED_NOW = () => new Date('2026-12-10T09:15:00Z');
@@ -411,5 +412,108 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     );
     expect(pastMove.rescheduled).toBe(false);
     expect(pastMove.rejectionReason).toContain('EXPIRED');
+  });
+
+  it('v2.6.0: re-syncs colliding neighbors, detects live EXPIRED alerts, flags unmapped permits on preset switch, and enforces issue-level EDIT_ISSUES', async () => {
+    const storage = createMemoryStorageAdapter();
+    const syncedEvents: Array<{ issueKey: string; simopsStatus: string }> = [];
+    let allowIssueEdit = true;
+    const trackingJira = {
+      ...createNoopJiraSyncAdapter(),
+      async checkIssuePermission() {
+        return allowIssueEdit;
+      },
+      async fetchIssuesStatusMap(keys: string[]) {
+        const out: Record<string, { statusName: string; statusCategoryKey: string }> = {};
+        for (const k of keys) {
+          out[k] = { statusName: 'In Progress', statusCategoryKey: 'indeterminate' };
+        }
+        return out;
+      },
+      async syncPermitState(
+        issueKey: string,
+        permit: Parameters<ReturnType<typeof createNoopJiraSyncAdapter>['syncPermitState']>[1],
+        evaluation: Parameters<ReturnType<typeof createNoopJiraSyncAdapter>['syncPermitState']>[2],
+      ) {
+        syncedEvents.push({ issueKey, simopsStatus: evaluation.simopsStatus });
+        return {
+          synced: true,
+          labelsApplied: [],
+          propertySynced: true,
+          commentPosted: false,
+        };
+      },
+    };
+    const deps = { storage, jira: trackingJira, now: FIXED_NOW };
+
+    // 1. Create two colliding permits in ZONE_B; saving the second must re-sync the first neighbor!
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-201',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_B',
+        hazards: ['FLAMMABLE_LINE'],
+        startTime: '2026-12-10T10:00:00.000Z',
+        endTime: '2026-12-10T12:00:00.000Z',
+      },
+      deps,
+    );
+    syncedEvents.length = 0;
+
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-202',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_B',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T10:30:00.000Z',
+        endTime: '2026-12-10T11:30:00.000Z',
+      },
+      deps,
+    );
+    expect(syncedEvents).toEqual(
+      expect.arrayContaining([
+        { issueKey: 'PLAT-202', simopsStatus: 'PROHIBITED' },
+        { issueKey: 'PLAT-201', simopsStatus: 'PROHIBITED' },
+      ]),
+    );
+
+    // Cancelling PLAT-202 must re-sync PLAT-201 back to CLEAR
+    syncedEvents.length = 0;
+    await cancelPermit({ issueKey: 'PLAT-202', projectKey: 'PLAT' }, deps);
+    expect(syncedEvents).toEqual(
+      expect.arrayContaining([{ issueKey: 'PLAT-201', simopsStatus: 'CLEAR' }]),
+    );
+
+    // 2. Live EXPIRED alert when an ISSUED permit's endTime <= now and Jira status is In Progress
+    const issuedRes = await approveAndIssuePermit(
+      {
+        issueKey: 'PLAT-201',
+        projectKey: 'PLAT',
+        completedChecklistIds: getRequiredChecklist(['FLAMMABLE_LINE']).map((c) => c.id),
+      },
+      deps,
+    );
+    expect(issuedRes.approved).toBe(true);
+    const afterExpiryRoom = await getControlRoomState(
+      { projectKey: 'PLAT' },
+      { storage, jira: trackingJira, now: () => new Date('2026-12-10T12:30:00.000Z') },
+    );
+    const expiredAlert = afterExpiryRoom.governanceAlerts.find((a) => a.issueKey === 'PLAT-201');
+    expect(expiredAlert?.permitStatus).toBe('EXPIRED');
+    expect(expiredAlert?.message).toContain('EXPIRED');
+
+    // 3. Switching preset to DATA_CENTER without re-seeding surfaces unmappedPermits (J3-B1)
+    const switchedRoom = await updateFacilityConfig(
+      { projectKey: 'PLAT', presetId: 'DATA_CENTER', bufferMinutes: 30 },
+      deps,
+    );
+    expect(switchedRoom.unmappedPermits.map((p) => p.issueKey)).toContain('PLAT-201');
+
+    // 4. Issue-level EDIT_ISSUES denial blocks mutation even if project-level allows
+    allowIssueEdit = false;
+    await expect(
+      cancelPermit({ issueKey: 'PLAT-201', projectKey: 'PLAT' }, deps),
+    ).rejects.toThrow(/Access denied/);
   });
 });

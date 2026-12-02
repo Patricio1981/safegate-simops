@@ -1,7 +1,7 @@
 export { handler } from './resolvers';
 export {
-  checkPermitSafetyAction,
-  findSafeWindowAction,
-  getSiteSafetyBriefingAction,
-  reschedulePermitWindowAction,
+  handleCheckPermitSafety as checkPermitSafetyAction,
+  handleFindSafeWindow as findSafeWindowAction,
+  handleGetSiteSafetyBriefing as getSiteSafetyBriefingAction,
+  handleReschedulePermitWindow as reschedulePermitWindowAction,
 } from './rovo/actions';

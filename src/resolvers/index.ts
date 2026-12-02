@@ -24,16 +24,11 @@ function resolveIssueContext(req: {
     };
   };
 }) {
-  const contextIssueKey = req.context?.extension?.issue?.key?.trim() || '';
-  const payloadIssueKey =
-    typeof req.payload?.issueKey === 'string' ? req.payload.issueKey.trim() : '';
-  const issueKey = contextIssueKey || payloadIssueKey;
-
+  // Security invariant (forge-context-identifier-payload-fallback):
+  // Never fall back to caller-supplied payload.issueKey or payload.projectKey.
+  const issueKey = req.context?.extension?.issue?.key?.trim() || '';
   const contextProjectKey = req.context?.extension?.project?.key?.trim() || '';
-  const payloadProjectKey =
-    typeof req.payload?.projectKey === 'string' ? req.payload.projectKey.trim() : '';
-  const projectKey =
-    contextProjectKey || payloadProjectKey || (issueKey ? issueKey.split('-')[0] : '');
+  const projectKey = contextProjectKey || (issueKey ? issueKey.split('-')[0] : '');
 
   if (
     contextProjectKey &&
