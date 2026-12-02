@@ -131,7 +131,7 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
       id: 'pn_radiation_controls',
       hazard: 'PRESSURE_NDT',
       label:
-        'Radiography NDT: calibrated survey meter, personal dosimetry & 2-person boundary surveillance active (10 CFR 34.41; confirm N/A if pressure-test-only)',
+        'Radiography NDT: calibrated survey meter, personal dosimetry & 2-person boundary surveillance active (10 CFR 34.41 / 34.47 / 34.49; confirm N/A if pressure-test-only)',
       mandatory: true,
     },
   ],

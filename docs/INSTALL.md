@@ -4,7 +4,7 @@ SafeGate SIMOPS is engineered for a **zero-config 60-second judge evaluation** o
 - **No manual custom fields** to create.
 - **No manual Jira workflow edits** required.
 - **No external API keys, databases, or paid LLM setup** required (**Runs on Atlassian** eligible, \$0 LLM cost).
-- **100% dynamic:** Demo presets seed real Jira tickets, and any new or edited Jira ticket in the project immediately triggers live SIMOPS collision recalculation.
+- **100% dynamic:** Demo presets seed real Jira tickets, and any new or edited Jira ticket configured in the SafeGate panel immediately triggers live SIMOPS collision recalculation.
 
 ---
 
@@ -40,7 +40,7 @@ SafeGate SIMOPS is engineered for a **zero-config 60-second judge evaluation** o
 5. Complete the mandatory pre-work checklist items (e.g., `0% LEL` gas-free verification, fire watch, extinguisher readiness) and click **Approve & Issue Permit**.
 6. Refresh or inspect the Jira issue:
    - Labels automatically update to `ptw-issued` and `simops-clear`.
-   - An immutable safety audit comment records the actor, UTC window, zone, hazards, and verified checklist.
+   - A structured safety audit comment records the actor, UTC window, zone, hazards, and verified checklist.
 
 ### Step 3 — Verify Zero-Hardcoding (Create Your Own Ticket)
 1. Click **Create** in Jira and create any new issue (e.g., `"Weld flange on compressor skid"`).
@@ -90,7 +90,7 @@ npm --prefix static/control-room install
 
 # 2. Run full deterministic verification gates
 npm run typecheck
-RUN_HELDOUT=1 npm test          # 47/47 tests (unit + 20 dev + 10 locked held-out scenarios)
+RUN_HELDOUT=1 npm test          # 51/51 tests (unit + 20 dev + 10 locked held-out scenarios)
 npm run build:control-room      # Builds static/control-room/build (strict CSP bundle)
 forge lint                      # Expect: No issues found.
 

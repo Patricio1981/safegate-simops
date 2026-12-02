@@ -312,6 +312,15 @@ export function evaluateHazardPair(
     };
   }
 
+  // Rising welding fumes, CO, and heat from lower hot work into an upper confined space (NFPA 51B / OSHA 1910.146)
+  if (upperHazard === 'CONFINED_SPACE' && lowerHazard === 'HOT_WORK') {
+    return {
+      compatibility: 'RESTRICTED',
+      reason:
+        'Rising fumes, CO, and heat from lower HOT_WORK require sealing deck openings and continuous CO/O2 monitoring in the upper CONFINED_SPACE.',
+    };
+  }
+
   // Pressure/NDT directly above or below
   if (upperHazard === 'PRESSURE_NDT' || lowerHazard === 'PRESSURE_NDT') {
     return {

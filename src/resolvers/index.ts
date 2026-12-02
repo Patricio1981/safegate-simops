@@ -175,13 +175,16 @@ resolver.define('updateFacilityConfig', async (req) => {
     throw new Error('Missing Jira projectKey in context.');
   }
 
-  const p = (req.payload ?? {}) as { presetId?: FacilityPresetId; bufferMinutes?: number };
-  const presetId: FacilityPresetId =
-    p.presetId === 'DATA_CENTER' ? 'DATA_CENTER' : 'ENERGY_PLANT';
+  const p = (req.payload ?? {}) as { presetId?: unknown; bufferMinutes?: unknown };
+  if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER') {
+    throw new Error(
+      `Invalid facility presetId "${String(p.presetId ?? '')}". Expected ENERGY_PLANT or DATA_CENTER.`,
+    );
+  }
 
   return updateFacilityConfig({
     projectKey,
-    presetId,
+    presetId: p.presetId,
     bufferMinutes: typeof p.bufferMinutes === 'number' ? p.bufferMinutes : 30,
   });
 });
@@ -192,11 +195,14 @@ resolver.define('seedDemoFacility', async (req) => {
     throw new Error('Missing Jira projectKey in context.');
   }
 
-  const p = (req.payload ?? {}) as { presetId?: FacilityPresetId };
-  const presetId: FacilityPresetId =
-    p.presetId === 'DATA_CENTER' ? 'DATA_CENTER' : 'ENERGY_PLANT';
+  const p = (req.payload ?? {}) as { presetId?: unknown };
+  if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER') {
+    throw new Error(
+      `Invalid facility presetId "${String(p.presetId ?? '')}". Expected ENERGY_PLANT or DATA_CENTER.`,
+    );
+  }
 
-  return seedDemoFacility({ projectKey, presetId });
+  return seedDemoFacility({ projectKey, presetId: p.presetId });
 });
 
 export const handler = resolver.getDefinitions();

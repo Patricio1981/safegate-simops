@@ -9,9 +9,12 @@ import {
   getControlRoomState,
   getIssuePermitState,
   inferDraftFromIssueTitle,
+  listProjectPermits,
   savePermitParameters,
   seedDemoFacility,
+  StorageAdapter,
   updateFacilityConfig,
+  upsertProjectPermit,
 } from './index';
 
 const FIXED_NOW = () => new Date('2026-12-10T09:15:00Z');
@@ -515,5 +518,100 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     await expect(
       cancelPermit({ issueKey: 'PLAT-201', projectKey: 'PLAT' }, deps),
     ).rejects.toThrow(/Access denied/);
+  });
+
+  it('v2.7.0: blocks direct re-issuance of CANCELLED permits, invalidates checklists on reopen, and prevents KVS concurrent lost updates', async () => {
+    const base = createMemoryStorageAdapter();
+    const yielding: StorageAdapter = {
+      async get<T>(key: string) {
+        await new Promise((r) => setTimeout(r, 5));
+        return base.get<T>(key);
+      },
+      async set<T>(key: string, value: T) {
+        await new Promise((r) => setTimeout(r, 5));
+        return base.set<T>(key, value);
+      },
+      async delete(key: string) {
+        await new Promise((r) => setTimeout(r, 5));
+        return base.delete(key);
+      },
+      async listByPrefix<T>(prefix: string) {
+        await new Promise((r) => setTimeout(r, 5));
+        return base.listByPrefix!<T>(prefix);
+      },
+    };
+    const deps = { storage: yielding, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
+
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-901',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T10:00:00.000Z',
+        endTime: '2026-12-10T12:00:00.000Z',
+        completedChecklistIds: ['hw_gas_test', 'hw_fire_watch', 'hw_combustibles_cleared'],
+      },
+      deps,
+    );
+    await approveAndIssuePermit(
+      {
+        issueKey: 'PLAT-901',
+        projectKey: 'PLAT',
+        completedChecklistIds: ['hw_gas_test', 'hw_fire_watch', 'hw_combustibles_cleared'],
+      },
+      deps,
+    );
+
+    // Concurrent cancel of PLAT-901 + save of PLAT-902 must NOT resurrect PLAT-901 as ISSUED
+    await Promise.all([
+      cancelPermit({ issueKey: 'PLAT-901', projectKey: 'PLAT' }, deps),
+      upsertProjectPermit(
+        'PLAT',
+        {
+          id: 'PLAT-902',
+          issueKey: 'PLAT-902',
+          title: 'Concurrent Tank NDT',
+          zoneId: 'ZONE_E',
+          hazards: ['PRESSURE_NDT'],
+          startTime: '2026-12-10T14:00:00.000Z',
+          endTime: '2026-12-10T15:00:00.000Z',
+          status: 'PENDING',
+          completedChecklistIds: [],
+        },
+        yielding,
+      ),
+    ]);
+
+    const afterRace = await listProjectPermits('PLAT', base);
+    expect(afterRace.find((p) => p.issueKey === 'PLAT-901')?.status).toBe('CANCELLED');
+    expect(afterRace.find((p) => p.issueKey === 'PLAT-902')?.status).toBe('PENDING');
+
+    // Direct re-issuance of CANCELLED permit must throw
+    await expect(
+      approveAndIssuePermit(
+        {
+          issueKey: 'PLAT-901',
+          projectKey: 'PLAT',
+          completedChecklistIds: ['hw_gas_test', 'hw_fire_watch', 'hw_combustibles_cleared'],
+        },
+        deps,
+      ),
+    ).rejects.toThrow(/cannot be issued directly/);
+
+    // Reopening via savePermitParameters must invalidate prior physical verifications
+    const reopened = await savePermitParameters(
+      {
+        issueKey: 'PLAT-901',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T10:00:00.000Z',
+        endTime: '2026-12-10T12:00:00.000Z',
+      },
+      deps,
+    );
+    expect(reopened.permit?.status).toBe('PENDING');
+    expect(reopened.permit?.completedChecklistIds).toEqual([]);
   });
 });

@@ -99,6 +99,24 @@ export function evaluatePermit(
   const bufferMs = Math.max(0, bufferMinutes) * 60 * 1000;
 
   const validationErrors = validatePermitInput(candidate, facility);
+  const unmappedNeighbors = existingPermits.filter(
+    (existing) =>
+      existing.id !== candidate.id &&
+      isBlockingPermitStatus(existing.status) &&
+      !findZone(facility, existing.zoneId),
+  );
+  if (unmappedNeighbors.length > 0) {
+    const summary = unmappedNeighbors
+      .slice(0, 5)
+      .map((p) => `${p.issueKey} (${p.zoneId || 'empty'})`)
+      .join(', ');
+    validationErrors.push({
+      code: 'UNMAPPED_NEIGHBOR_ZONE',
+      field: 'facility',
+      message: `Zone Topology Mismatch: ${unmappedNeighbors.length} active permit(s) reference zones outside facility "${facility.id}" (${summary}). Switch back to the matching preset or re-seed/remap before evaluating or issuing permits.`,
+    });
+  }
+
   const validHazards = Array.isArray(candidate.hazards)
     ? candidate.hazards.filter((h): h is HazardClass => VALID_HAZARD_SET.has(h))
     : [];
@@ -130,24 +148,28 @@ export function evaluatePermit(
   const candEndMs = parseIsoTimestampMs(candidate.endTime)!;
   const conflicts: ConflictDetail[] = [];
 
-  // Intra-permit scope check: prohibit mutually incompatible hazards declared on the same permit (IOGP 577)
+  // Intra-permit scope check: evaluate mutually incompatible or restricted hazards declared on the same permit (IOGP 577)
   const uniqueCandidateHazards = Array.from(new Set(validHazards));
   for (let i = 0; i < uniqueCandidateHazards.length; i += 1) {
     for (let j = i + 1; j < uniqueCandidateHazards.length; j += 1) {
       const hA = uniqueCandidateHazards[i];
       const hB = uniqueCandidateHazards[j];
       const intraPair = evaluateHazardPair(hA, hB, 'SAME_ZONE');
-      if (intraPair.compatibility === 'PROHIBITED') {
+      if (intraPair.compatibility === 'PROHIBITED' || intraPair.compatibility === 'RESTRICTED') {
+        const suffix =
+          intraPair.compatibility === 'PROHIBITED'
+            ? ' Split into sequential permits separated by the safety buffer.'
+            : ' Document explicit mitigation controls and obtain named supervisor sign-off.';
         conflicts.push({
           conflictingPermitId: candidate.id,
           conflictingIssueKey: candidate.issueKey,
           conflictingTitle: `${candidate.title} (Intra-Permit Scope Conflict)`,
           conflictingZoneId: candidate.zoneId,
-          severity: 'PROHIBITED',
+          severity: intraPair.compatibility,
           relation: 'SAME_ZONE',
           candidateHazard: hA,
           existingHazard: hB,
-          reason: `Incompatible hazards declared on the same permit (${hA} × ${hB}): ${intraPair.reason} Split into sequential permits separated by the safety buffer.`,
+          reason: `${intraPair.compatibility === 'PROHIBITED' ? 'Incompatible' : 'Restricted'} hazards declared on the same permit (${hA} × ${hB}): ${intraPair.reason}${suffix}`,
           overlapStart: new Date(candStartMs).toISOString(),
           overlapEnd: new Date(candEndMs).toISOString(),
         });
@@ -240,6 +262,8 @@ export function evaluatePermit(
     };
   }
 
+  const isTerminalStatus = candidate.status === 'CANCELLED' || candidate.status === 'EXPIRED';
+
   if (hasRestricted) {
     const hasMitigation = Boolean(candidate.mitigationNotes && candidate.mitigationNotes.trim());
     const hasSignOff = Boolean(candidate.supervisorSignOff);
@@ -255,13 +279,18 @@ export function evaluatePermit(
     if (!hasMitigation) {
       blockReasons.push('Explicit mitigation controls must be documented for RESTRICTED operations.');
     }
+    if (isTerminalStatus) {
+      blockReasons.push(
+        `Permit status is ${candidate.status}; terminal permits cannot be approved without explicit reopening.`,
+      );
+    }
 
     return {
       permitId: candidate.id,
       issueKey: candidate.issueKey,
       decision: 'RESTRICTED',
       simopsStatus: 'RESTRICTED',
-      canApprove: missingChecklistIds.length === 0 && hasSignOff && hasMitigation,
+      canApprove: !isTerminalStatus && missingChecklistIds.length === 0 && hasSignOff && hasMitigation,
       conflicts,
       validationErrors: [],
       requiredChecklist,
@@ -286,6 +315,26 @@ export function evaluatePermit(
       validationErrors: [],
       requiredChecklist,
       missingChecklistIds,
+      requiresSupervisorSignOff: false,
+      blockReasons,
+      bufferMinutesApplied: bufferMinutes,
+    };
+  }
+
+  if (isTerminalStatus) {
+    blockReasons.push(
+      `Permit status is ${candidate.status}; terminal permits cannot be approved without explicit reopening.`,
+    );
+    return {
+      permitId: candidate.id,
+      issueKey: candidate.issueKey,
+      decision: 'CLEAR',
+      simopsStatus: 'CLEAR',
+      canApprove: false,
+      conflicts: [],
+      validationErrors: [],
+      requiredChecklist,
+      missingChecklistIds: [],
       requiresSupervisorSignOff: false,
       blockReasons,
       bufferMinutesApplied: bufferMinutes,
@@ -335,14 +384,35 @@ export function findNextSafeWindow(
     return [];
   }
 
-  // Cannot compute a safe window if the permit's own hazard set is internally PROHIBITED
+  const allowRestricted = request.allowRestricted ?? false;
+
+  // Fail closed if any active blocking permit references a zone outside the active facility topology
+  const hasUnmappedActiveNeighbor = existingPermits.some(
+    (existing) =>
+      (!request.excludePermitId || existing.id !== request.excludePermitId) &&
+      isBlockingPermitStatus(existing.status) &&
+      !findZone(facility, existing.zoneId),
+  );
+  if (hasUnmappedActiveNeighbor) {
+    return [];
+  }
+
+  // Cannot compute a safe window if the permit's own hazard set is internally PROHIBITED (or RESTRICTED when allowRestricted=false)
   const uniqueReqHazards = Array.from(new Set(request.hazards));
+  let hasIntraRestricted = false;
   for (let i = 0; i < uniqueReqHazards.length; i += 1) {
     for (let j = i + 1; j < uniqueReqHazards.length; j += 1) {
-      if (evaluateHazardPair(uniqueReqHazards[i], uniqueReqHazards[j], 'SAME_ZONE').compatibility === 'PROHIBITED') {
+      const intra = evaluateHazardPair(uniqueReqHazards[i], uniqueReqHazards[j], 'SAME_ZONE');
+      if (intra.compatibility === 'PROHIBITED') {
         return [];
       }
+      if (intra.compatibility === 'RESTRICTED') {
+        hasIntraRestricted = true;
+      }
     }
+  }
+  if (hasIntraRestricted && !allowRestricted) {
+    return [];
   }
 
   const bufferMinutes =
@@ -352,7 +422,6 @@ export function findNextSafeWindow(
   const horizonHours = request.searchHorizonHours ?? 24;
   const horizonEndMs = earliestMs + horizonHours * 60 * 60 * 1000;
   const maxSuggestions = request.maxSuggestions ?? 3;
-  const allowRestricted = request.allowRestricted ?? false;
 
   const blockedIntervals: TimeInterval[] = [];
   const restrictedIntervals: TimeInterval[] = [];
@@ -399,6 +468,7 @@ export function findNextSafeWindow(
   }
 
   const getSlotStatus = (slotStart: number, slotEnd: number): 'CLEAR' | 'RESTRICTED' => {
+    if (hasIntraRestricted) return 'RESTRICTED';
     if (!allowRestricted) return 'CLEAR';
     const overlapsRestricted = restrictedIntervals.some(
       (r) => slotStart < r.endMs && r.startMs < slotEnd,

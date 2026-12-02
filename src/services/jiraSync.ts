@@ -361,9 +361,10 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     })();
 
     // 2. Structured Jira Issue Property gate (backed by live Governance Alerts) for optional jira:workflowValidator
-    // Governance invariant (UK HSE HSG250): ONLY an active ISSUED permit without PROHIBITED collisions can authorize workflow execution
+    // Governance invariant (UK HSE HSG250): ONLY an active ISSUED permit with CLEAR or RESTRICTED status can authorize workflow execution
     const canTransition =
-      permit.status === 'ISSUED' && evaluation.simopsStatus !== 'PROHIBITED';
+      permit.status === 'ISSUED' &&
+      (evaluation.simopsStatus === 'CLEAR' || evaluation.simopsStatus === 'RESTRICTED');
 
     const propertyTask = (async () => {
       try {
@@ -394,7 +395,7 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
       }
     })();
 
-    // 3. Immutable audit comment on milestone events only (never spam drafts)
+    // 3. Structured safety audit comment on milestone events only (never spam drafts)
     const commentTask = options.auditEvent
       ? (async () => {
           try {

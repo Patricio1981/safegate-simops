@@ -203,4 +203,103 @@ describe('findNextSafeWindow & generateSiteSafetyBriefing', () => {
     expect(briefing.redZones).toEqual(['ZONE_B']);
     expect(briefing.expiringWithinTwoHours.map((p) => p.issueKey)).toEqual(['OPS-1']);
   });
+
+  it('v2.7.0: fails closed on unmapped active neighbor zones (preset mismatch) in both evaluatePermit and findNextSafeWindow', () => {
+    const legacyPermit: PermitRecord = {
+      id: 'OPS-LEGACY',
+      issueKey: 'OPS-LEGACY',
+      title: 'Legacy Energy-Plant Fuel Purge',
+      zoneId: 'ZONE_B', // unmapped in DATA_CENTER_FACILITY
+      hazards: ['FLAMMABLE_LINE'],
+      startTime: '2026-12-10T10:00:00Z',
+      endTime: '2026-12-10T12:00:00Z',
+      status: 'ISSUED',
+      completedChecklistIds: ['fl_isolation_blind', 'fl_purge_inert', 'fl_vapor_barrier'],
+    };
+    const candidate: PermitRecord = {
+      id: 'OPS-DC',
+      issueKey: 'OPS-DC',
+      title: 'Hall B Welding',
+      zoneId: 'DC_HALL_B',
+      hazards: ['HOT_WORK'],
+      startTime: '2026-12-10T10:30:00Z',
+      endTime: '2026-12-10T11:30:00Z',
+      status: 'PENDING',
+      completedChecklistIds: ['hw_gas_test', 'hw_fire_watch', 'hw_combustibles_cleared'],
+    };
+
+    const result = evaluatePermit(candidate, [legacyPermit], DATA_CENTER_FACILITY);
+    expect(result.decision).toBe('INCOMPLETE');
+    expect(result.simopsStatus).toBe('INVALID');
+    expect(result.canApprove).toBe(false);
+    expect(result.validationErrors.some((e) => e.code === 'UNMAPPED_NEIGHBOR_ZONE')).toBe(true);
+
+    const slots = findNextSafeWindow(
+      {
+        zoneId: 'DC_HALL_B',
+        hazards: ['HOT_WORK'],
+        durationMinutes: 60,
+        earliestStart: '2026-12-10T10:00:00Z',
+      },
+      [legacyPermit],
+      DATA_CENTER_FACILITY,
+    );
+    expect(slots).toEqual([]);
+  });
+
+  it('v2.7.0: enforces intra-permit RESTRICTED combinations and vertical CONFINED_SPACE above HOT_WORK', () => {
+    const intraRestricted: PermitRecord = {
+      id: 'OPS-INTRA',
+      issueKey: 'OPS-INTRA',
+      title: 'Switchgear Hot Work + LOTO',
+      zoneId: 'ZONE_C',
+      hazards: ['HOT_WORK', 'ELECTRICAL_LOTO'],
+      startTime: '2026-12-10T10:00:00Z',
+      endTime: '2026-12-10T11:00:00Z',
+      status: 'PENDING',
+      completedChecklistIds: [
+        'hw_gas_test',
+        'hw_fire_watch',
+        'hw_combustibles_cleared',
+        'el_loto_applied',
+        'el_stored_energy_ppe',
+        'el_zero_energy',
+      ],
+    };
+    const res = evaluatePermit(intraRestricted, [], ENERGY_PLANT_FACILITY);
+    expect(res.simopsStatus).toBe('RESTRICTED');
+    expect(res.requiresSupervisorSignOff).toBe(true);
+    expect(res.canApprove).toBe(false);
+
+    const lowerHotWork: PermitRecord = {
+      id: 'OPS-LOWER',
+      issueKey: 'OPS-LOWER',
+      title: 'Ground Welding',
+      zoneId: 'ZONE_B',
+      hazards: ['HOT_WORK'],
+      startTime: '2026-12-10T10:00:00Z',
+      endTime: '2026-12-10T12:00:00Z',
+      status: 'ISSUED',
+      completedChecklistIds: ['hw_gas_test', 'hw_fire_watch', 'hw_combustibles_cleared'],
+    };
+    const upperConfined: PermitRecord = {
+      id: 'OPS-UPPER',
+      issueKey: 'OPS-UPPER',
+      title: 'Upper Pipe Gallery Confined Space',
+      zoneId: 'ZONE_D',
+      hazards: ['CONFINED_SPACE'],
+      startTime: '2026-12-10T10:30:00Z',
+      endTime: '2026-12-10T11:30:00Z',
+      status: 'PENDING',
+      completedChecklistIds: [
+        'cs_isolation_ventilation',
+        'cs_atmosphere_test',
+        'cs_rescue_plan',
+        'cs_entry_log',
+      ],
+    };
+    const vertRes = evaluatePermit(upperConfined, [lowerHotWork], ENERGY_PLANT_FACILITY);
+    expect(vertRes.simopsStatus).toBe('RESTRICTED');
+    expect(vertRes.conflicts[0]?.relation).toBe('VERTICAL_BELOW');
+  });
 });

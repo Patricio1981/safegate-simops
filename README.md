@@ -74,7 +74,7 @@ All AI surfaces call the exact same deterministic engine and fail-closed permiss
             │  Pure Deterministic SIMOPS Core (`src/core/`)              │
             │  • 6×6 Hazard Matrix + 3D Spatial Graph (SAME/ADJ/VERT)    │
             │  • Intra-Permit Check + 30/60m Buffer + Checklists         │
-            │  • `findNextSafeWindow` Solver · 47/47 Vitest + Eval Suite │
+            │  • `findNextSafeWindow` Solver · 51/51 Vitest + Eval Suite │
             └────────────────────────────────────────────────────────────┘
 ```
 
@@ -105,7 +105,7 @@ eval/                            # 30-scenario deterministic eval suite (20 dev 
 docs/
   INSTALL.md                     # Zero-config judge installation & verification walkthrough
   AI_USAGE.md                    # Transparent disclosure of AI tools & deterministic runtime guarantees
-  DECISIONS.md                   # Architecture Decision Records (ADR-001 through ADR-006)
+  DECISIONS.md                   # Architecture Decision Records (ADR-001 through ADR-007)
   DOMAIN_AUDITOR_CHARTER.md      # 5-discipline industrial safety audit charter & standards bibliography
   DOMAIN_AUDIT_REPORT.md         # Stage 1 domain audit record (PASS)
   WORKFLOW.md                    # Engineering workflow & two-stage quality protocol
@@ -121,7 +121,7 @@ npm install
 npm --prefix static/control-room install
 
 npm run typecheck                              # TypeScript strict check (0 errors)
-RUN_HELDOUT=1 npm test                         # Full 47-test suite (unit + 20 dev + 10 held-out evals)
+RUN_HELDOUT=1 npm test                         # Full 51-test suite (unit + 20 dev + 10 held-out evals)
 npm run build:control-room                     # Build Custom UI React Control Room bundle
 forge lint                                     # Forge 16 manifest & code validation (0 issues)
 ```

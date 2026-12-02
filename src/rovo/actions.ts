@@ -546,6 +546,7 @@ export async function reschedulePermitWindowAction(
         startTime,
         endTime,
         actorName,
+        requireClearOnly: true,
       },
       deps,
     );

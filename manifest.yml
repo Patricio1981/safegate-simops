@@ -19,8 +19,8 @@ modules:
   jira:workflowValidator:
     - key: safegate-simops-validator
       name: SafeGate SIMOPS Safety Gate
-      description: Optional Jira workflow validator that blocks transitions when a SafeGate permit has a PROHIBITED SIMOPS conflict or has not been issued.
-      expression: "(issue.properties['safegate.simops'] == null || issue.properties['safegate.simops'].canTransition == true) && !issue.labels.includes('simops-blocked')"
+      description: Optional Jira workflow validator that blocks transitions on SafeGate-configured permits that are pending, blocked, or not issued (unconfigured non-PTW issues pass by default).
+      expression: "(issue.properties['safegate.simops'] == null || issue.properties['safegate.simops'].canTransition == true) && !issue.labels.includes('simops-blocked') && !issue.labels.includes('ptw-pending')"
       errorMessage: "SafeGate SIMOPS blocked this transition: resolve active SIMOPS conflicts and issue the Permit-to-Work in the SafeGate panel first."
 
   rovo:mcp:

@@ -34,7 +34,7 @@ Pure TypeScript module with zero Atlassian runtime coupling and 100% unit-test c
 1. **`jira:issuePanel` (UI Kit — Native & Instant):**
    - Edit permit parameters (Facility Zone, Hazard Classes, Start/End UTC/Site window).
    - Live SIMOPS status banner linking directly to conflicting cross-team Jira tickets (`PROHIBITED` / `RESTRICTED` / `CLEAR`).
-   - Interactive pre-work safety checklist + **Approve & Issue Permit** gate button (syncs Jira labels `simops-blocked`, `simops-restricted`, `ptw-issued`, posts immutable safety audit comment, and transitions issue status when clear) + 1-click **Apply Safe Window** button.
+   - Interactive pre-work safety checklist + **Approve & Issue Permit** gate button (syncs Jira labels `simops-blocked`, `simops-restricted`, `ptw-issued`, writes structured `safegate.simops` workflow property, and posts a safety audit comment) + 1-click **Apply Safe Window** button.
 2. **`jira:projectPage` (Custom UI — React Control Room):**
    - Visual **Zone × Time** timeline matrix highlighting active permits and pulsing red/amber collision overlaps across teams.
    - Facility KPI bar (Active Permits, Blocked Collisions, Restricted Gates, Expiring Soon).

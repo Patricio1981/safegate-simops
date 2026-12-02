@@ -28,7 +28,8 @@ export type ValidationErrorCode =
   | 'INVALID_ZONE'
   | 'INVALID_TIME_WINDOW'
   | 'MISSING_HAZARDS'
-  | 'INVALID_HAZARD';
+  | 'INVALID_HAZARD'
+  | 'UNMAPPED_NEIGHBOR_ZONE';
 
 export interface ValidationError {
   code: ValidationErrorCode;

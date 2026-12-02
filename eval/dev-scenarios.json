@@ -405,8 +405,8 @@
         "completedChecklistIds": ["cs_atmosphere_test", "cs_entry_log", "el_zero_energy"]
       },
       "expected": {
-        "decision": "INCOMPLETE",
-        "simopsStatus": "CLEAR",
+        "decision": "RESTRICTED",
+        "simopsStatus": "RESTRICTED",
         "canApprove": false,
         "missingChecklistIds": ["cs_rescue_plan", "el_loto_applied"]
       }

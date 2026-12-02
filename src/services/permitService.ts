@@ -94,6 +94,7 @@ export interface ApplySafeWindowInput {
   startTime: string;
   endTime: string;
   actorName?: string;
+  requireClearOnly?: boolean;
 }
 
 export interface ControlRoomState {
@@ -569,9 +570,13 @@ export async function savePermitParameters(
   const nextStatus =
     existing?.status === 'ISSUED' && !scopeChanged ? 'ISSUED' : 'PENDING';
 
-  // UK HSE HSG250 / IOGP 577 invariant: changing zone, window, or hazard scope on an existing permit
-  // invalidates prior physical gas-tests/LOTO checks and supervisor sign-off.
-  const invalidatePhysicalVerifications = Boolean(existing && scopeChanged);
+  // UK HSE HSG250 / IOGP 577 invariant: changing zone, window, or hazard scope on an existing permit,
+  // or reopening a CANCELLED/EXPIRED permit, invalidates prior physical gas-tests/LOTO checks and supervisor sign-off.
+  const isReopeningTerminal =
+    existing?.status === 'CANCELLED' || existing?.status === 'EXPIRED';
+  const invalidatePhysicalVerifications = Boolean(
+    existing && (scopeChanged || isReopeningTerminal),
+  );
   const validChecklistIds = new Set(getRequiredChecklist(input.hazards).map((c) => c.id));
   const rawCompleted = invalidatePhysicalVerifications
     ? []
@@ -665,6 +670,11 @@ export async function approveAndIssuePermit(
   if (!existing) {
     throw new Error(`Permit parameters must be saved before issuing ${normalizedIssueKey}.`);
   }
+  if (existing.status !== 'PENDING') {
+    throw new Error(
+      `Permit ${normalizedIssueKey} has status "${existing.status}" and cannot be issued directly. Only PENDING permits may be approved; reopen and re-verify physical controls first.`,
+    );
+  }
 
   const candidate: PermitRecord = {
     ...existing,
@@ -734,11 +744,11 @@ export async function approveAndIssuePermit(
   };
   const allPermits = await upsertProjectPermit(normalizedProjectKey, issuedPermit, storage);
 
-  // Post-write conflict re-check: fail closed if a concurrent write introduced a PROHIBITED collision
+  // Post-write conflict re-check: fail closed if a concurrent write rendered the permit non-approvable
   const postWriteEvaluation = evaluatePermit(issuedPermit, allPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
-  if (postWriteEvaluation.simopsStatus === 'PROHIBITED') {
+  if (!postWriteEvaluation.canApprove) {
     const revertedPending: PermitRecord = { ...candidate, status: 'PENDING', issuedBy: undefined };
     const revertedPermits = await upsertProjectPermit(
       normalizedProjectKey,
@@ -850,15 +860,23 @@ export async function applySafeWindow(
 
   const endMs = Date.parse(proposed.endTime);
   const isExpiredWindow = Number.isNaN(endMs) || endMs <= now.getTime();
+  const blockedByRestrictedPolicy =
+    Boolean(input.requireClearOnly) && preCheck.simopsStatus === 'RESTRICTED';
   if (
     preCheck.simopsStatus === 'PROHIBITED' ||
     preCheck.simopsStatus === 'INVALID' ||
+    blockedByRestrictedPolicy ||
     isExpiredWindow
   ) {
     const expiryReason = isExpiredWindow
       ? 'Proposed shift window has already expired (endTime <= current UTC time).'
       : '';
-    const combinedReasons = [expiryReason, ...preCheck.blockReasons].filter(Boolean).join(' ');
+    const restrictedReason = blockedByRestrictedPolicy
+      ? 'Autonomous Rovo reschedule only accepts verified conflict-free (CLEAR) slots; RESTRICTED slots must be reviewed and applied in the Jira SafeGate panel.'
+      : '';
+    const combinedReasons = [expiryReason, restrictedReason, ...preCheck.blockReasons]
+      .filter(Boolean)
+      .join(' ');
     return {
       rescheduled: false,
       rejectionReason: `Proposed window is not safe (${isExpiredWindow ? 'EXPIRED' : preCheck.simopsStatus}): ${combinedReasons}`,
@@ -1077,7 +1095,25 @@ export async function updateFacilityConfig(
     input.bufferMinutes ?? 30,
     storage,
   );
-  return getControlRoomState({ projectKey: normalizedProjectKey }, deps);
+  const controlRoom = await getControlRoomState({ projectKey: normalizedProjectKey }, deps);
+
+  // Re-sync active real Jira permits so labels and safegate.simops properties reflect the new preset/buffer
+  const activeRealPermits = controlRoom.permits.filter(
+    (p) =>
+      (p.status === 'ISSUED' || p.status === 'PENDING') &&
+      /^[A-Z][A-Z0-9_]*-\d+$/.test(p.issueKey),
+  );
+  if (activeRealPermits.length > 0) {
+    await Promise.all(
+      activeRealPermits.map((p) => {
+        const evalResult = controlRoom.evaluations[p.issueKey];
+        if (!evalResult) return Promise.resolve();
+        return jira.syncPermitState(p.issueKey, p, evalResult);
+      }),
+    );
+  }
+
+  return controlRoom;
 }
 
 interface DemoPermitBlueprint {

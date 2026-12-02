@@ -322,11 +322,19 @@ const App = () => {
       setState(next);
       hydrateFormFromState(next);
       if (next.approved) {
-        setFeedback({
-          appearance: 'success',
-          title: 'Permit-to-Work ISSUED',
-          body: 'SafeGate synced ptw-issued label, tamper-resistant workflow property, and immutable safety audit comment to Jira.',
-        });
+        setFeedback(
+          next.lastSync?.warning
+            ? {
+                appearance: 'warning',
+                title: 'Permit-to-Work ISSUED (Partial Jira Sync Warning)',
+                body: `Permit issued in SafeGate KVS, but Jira sync reported: ${next.lastSync.warning}`,
+              }
+            : {
+                appearance: 'success',
+                title: 'Permit-to-Work ISSUED',
+                body: 'SafeGate synced ptw-issued label, structured workflow property, and safety audit comment to Jira.',
+              },
+        );
       } else {
         setFeedback({
           appearance: 'error',

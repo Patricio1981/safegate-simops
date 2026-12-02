@@ -90,10 +90,10 @@ const ZONE_LEVEL_RANK: Record<ZoneNode['level'], number> = {
 function formatSpatialLinks(zone: ZoneNode): string[] {
   const parts: string[] = [];
   if (zone.zonesBelow.length > 0) {
-    parts.push(`Above: ${zone.zonesBelow.join(', ')}`);
+    parts.push(`Over: ${zone.zonesBelow.join(', ')}`);
   }
   if (zone.zonesAbove.length > 0) {
-    parts.push(`Below: ${zone.zonesAbove.join(', ')}`);
+    parts.push(`Under: ${zone.zonesAbove.join(', ')}`);
   }
   if (zone.adjacentZones.length > 0) {
     parts.push(`Adjacent: ${zone.adjacentZones.join(', ')}`);
