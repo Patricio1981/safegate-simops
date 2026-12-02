@@ -9,3 +9,9 @@ coverage/
 .forge/
 .ai/SPEC.md
 .gemini/
+
+# Local developer continuity notes (not part of the public product surface)
+CONTINUIDAD.md
+GEMINI.md
+audit_bundle/
+Sonnetv2

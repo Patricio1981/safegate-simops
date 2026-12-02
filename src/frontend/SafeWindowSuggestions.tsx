@@ -1,0 +1,58 @@
+import React from 'react';
+import { Box, Heading, Inline, LoadingButton, Lozenge, Stack, Text } from '@forge/react';
+import type { SafeWindowSlot } from '../core';
+import { cardStyle } from './constants';
+import { formatUtcWindow } from './timeUtils';
+
+interface SafeWindowSuggestionsProps {
+  slots: SafeWindowSlot[];
+  busyAction: string | null;
+  onApply: (startTime: string, endTime: string) => void;
+}
+
+export const SafeWindowSuggestions: React.FC<SafeWindowSuggestionsProps> = ({
+  slots,
+  busyAction,
+  onApply,
+}) => {
+  if (slots.length === 0) {
+    return null;
+  }
+
+  return (
+    <Box xcss={cardStyle}>
+      <Stack space="space.100">
+        <Heading as="h4">Verified Safe Windows (1-Click Reschedule)</Heading>
+        <Text size="small" color="color.text.subtlest">
+          Computed deterministically across target, adjacent, and vertical zones with buffer.
+          RESTRICTED slots still require mitigation controls and named supervisor sign-off.
+        </Text>
+        {slots.map((slot) => (
+          <Inline
+            key={slot.startTime}
+            spread="space-between"
+            alignBlock="center"
+            shouldWrap
+            rowSpace="space.100"
+          >
+            <Inline space="space.100" alignBlock="center" shouldWrap rowSpace="space.050">
+              <Text>{formatUtcWindow(slot.startTime, slot.endTime)}</Text>
+              <Lozenge appearance={slot.simopsStatus === 'CLEAR' ? 'success' : 'moved'}>
+                {slot.simopsStatus}
+              </Lozenge>
+            </Inline>
+            <LoadingButton
+              appearance="primary"
+              spacing="compact"
+              isLoading={busyAction === `window:${slot.startTime}`}
+              isDisabled={busyAction !== null}
+              onClick={() => onApply(slot.startTime, slot.endTime)}
+            >
+              Apply Safe Window
+            </LoadingButton>
+          </Inline>
+        ))}
+      </Stack>
+    </Box>
+  );
+};

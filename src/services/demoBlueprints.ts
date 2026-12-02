@@ -1,0 +1,294 @@
+import {
+  evaluatePermit,
+  FacilityPresetId,
+  getRequiredChecklist,
+  HazardClass,
+  PermitRecord,
+} from '../core';
+import { getControlRoomState } from './controlRoomService';
+import { roundToNextHourUtc } from './draftInference';
+import { getEffectiveFacility } from './facilityService';
+import { forgeJiraSyncAdapter } from './jiraSync';
+import { assertProjectPermission } from './permissions';
+import type { SeedDemoResult, ServiceDeps } from './serviceTypes';
+import {
+  forgeKvsAdapter,
+  getProjectSettings,
+  replaceProjectPermits,
+  saveProjectSettings,
+} from './storage';
+
+export interface DemoPermitBlueprint {
+  summary: string;
+  description: string;
+  zoneId: string;
+  hazards: HazardClass[];
+  offsetStartHours: number;
+  durationHours: number;
+  status: 'ISSUED' | 'PENDING';
+  team: string;
+  completeChecklist: boolean;
+  supervisorSignOff?: boolean;
+  mitigationNotes?: string;
+}
+
+export const DEMO_BLUEPRINTS: Record<FacilityPresetId, DemoPermitBlueprint[]> = {
+  ENERGY_PLANT: [
+    {
+      summary: '[PTW] Fuel Manifold Line Purge & Isolation',
+      description:
+        'Depressurize and nitrogen-purge Zone B main hydrocarbon manifold before valve swap.',
+      zoneId: 'ZONE_B',
+      hazards: ['FLAMMABLE_LINE'],
+      offsetStartHours: 0,
+      durationHours: 2,
+      status: 'ISSUED',
+      team: 'Process Piping Crew',
+      completeChecklist: true,
+    },
+    {
+      summary: '[PTW] Emergency Flange Welding — Zone B Manifold',
+      description:
+        'TIG weld replacement pipe support bracket in Zone B (same-zone PROHIBITED collision with fuel purge).',
+      zoneId: 'ZONE_B',
+      hazards: ['HOT_WORK'],
+      offsetStartHours: 0.5,
+      durationHours: 2,
+      status: 'PENDING',
+      team: 'Mechanical Maintenance',
+      completeChecklist: false,
+    },
+    {
+      summary: '[PTW] Switchgear Busbar Torque & Insulation Testing (LOTO)',
+      description:
+        'De-energized substation busbar torque verification and insulation resistance testing in Zone C adjacent to Zone B purge (RESTRICTED — requires continuous gas monitoring & named supervisor sign-off).',
+      zoneId: 'ZONE_C',
+      hazards: ['ELECTRICAL_LOTO'],
+      offsetStartHours: 0.5,
+      durationHours: 1.5,
+      status: 'PENDING',
+      team: 'Medium-Voltage Electrical Crew',
+      completeChecklist: true,
+      supervisorSignOff: false,
+      mitigationNotes: '',
+    },
+    {
+      summary: '[PTW] Overhead Crane Rigging — Upper Pipe Gallery',
+      description:
+        'Hoist 4-ton heat exchanger bundle across Zone D overhead crane deck (vertical drop hazard over Zone A & B).',
+      zoneId: 'ZONE_D',
+      hazards: ['OVERHEAD_CRANE'],
+      offsetStartHours: 3,
+      durationHours: 2,
+      status: 'ISSUED',
+      team: 'Heavy Lifting Contractors',
+      completeChecklist: true,
+    },
+    {
+      summary: '[PTW] Compressor Bay Coupling Inspection & LOTO',
+      description:
+        'Lockout/tagout compressor drive motor in Zone A directly underneath Zone D crane deck (vertical PROHIBITED collision).',
+      zoneId: 'ZONE_A',
+      hazards: ['ELECTRICAL_LOTO'],
+      offsetStartHours: 3.5,
+      durationHours: 2,
+      status: 'PENDING',
+      team: 'Electrical Reliability Team',
+      completeChecklist: true,
+    },
+    {
+      summary: '[PTW] Tank Farm Vent Valve Hydrostatic NDT',
+      description:
+        'Isolated storage tank farm pressure test in Zone E (spatially independent — CLEAR).',
+      zoneId: 'ZONE_E',
+      hazards: ['PRESSURE_NDT'],
+      offsetStartHours: 0,
+      durationHours: 2,
+      status: 'ISSUED',
+      team: 'QA / NDT Inspectors',
+      completeChecklist: true,
+    },
+  ],
+  DATA_CENTER: [
+    {
+      summary: '[PTW] Rooftop Chiller #3 Crane Replacement Lift',
+      description:
+        'Mobile crane hoist of replacement chiller module on Rooftop Crane Deck directly above Server Hall A and Hall B (ASME B30.5 drop-zone exclusion).',
+      zoneId: 'DC_ROOF_CHILLER',
+      hazards: ['OVERHEAD_CRANE'],
+      offsetStartHours: 0,
+      durationHours: 2,
+      status: 'ISSUED',
+      team: 'HVAC Rigging Contractors',
+      completeChecklist: true,
+    },
+    {
+      summary: '[PTW] Server Hall A Busway Feeder LOTO Maintenance',
+      description:
+        'De-energize A-side PDU busway (Train-B live per Uptime Tier III) in Server Hall A directly underneath active rooftop crane lift (vertical PROHIBITED collision).',
+      zoneId: 'DC_HALL_A',
+      hazards: ['ELECTRICAL_LOTO'],
+      offsetStartHours: 0.5,
+      durationHours: 2,
+      status: 'PENDING',
+      team: 'Critical Power Engineering',
+      completeChecklist: true,
+    },
+    {
+      summary: '[PTW] AI Cluster Rear-Door Manifold Support Welding — Hall B',
+      description:
+        'TIG weld secondary structural cooling header bracket in Server Hall B after rooftop crane demobilization (NFPA 51B 0% LEL & spark containment).',
+      zoneId: 'DC_HALL_B',
+      hazards: ['HOT_WORK'],
+      offsetStartHours: 3.5,
+      durationHours: 2,
+      status: 'ISSUED',
+      team: 'Critical Facilities Mechanical',
+      completeChecklist: true,
+    },
+    {
+      summary: '[PTW] Hall B Underfloor Containment Plenum Entry',
+      description:
+        'Confined-space underfloor plenum inspection in Server Hall B during active Hall B welding (same-zone PROHIBITED collision — OSHA 1910.146 / NFPA 51B).',
+      zoneId: 'DC_HALL_B',
+      hazards: ['CONFINED_SPACE'],
+      offsetStartHours: 4,
+      durationHours: 1.5,
+      status: 'PENDING',
+      team: 'Cooling Operations Crew',
+      completeChecklist: false,
+    },
+    {
+      summary: '[PTW] UPS & Battery Room Subfloor Cable Vault Entry',
+      description:
+        'Confined-space MV/DC cable vault inspection in UPS, Battery & Medium-Voltage Switchgear Room adjacent to Hall B hot work (RESTRICTED — requires Uptime Tier III redundant Train-B check, NFPA 855 battery H2 extraction & sealed dampers).',
+      zoneId: 'DC_UPS_ROOM',
+      hazards: ['CONFINED_SPACE'],
+      offsetStartHours: 4,
+      durationHours: 1.5,
+      status: 'PENDING',
+      team: 'Critical Facilities Electrical',
+      completeChecklist: true,
+      supervisorSignOff: false,
+      mitigationNotes: '',
+    },
+    {
+      summary: '[PTW] Standby Diesel Generator Day-Tank Line Purge',
+      description:
+        'Depressurize and purge diesel fuel supply manifold to 0% LEL in isolated Standby Generator Yard (NFPA 110 — spatially independent CLEAR permit).',
+      zoneId: 'DC_GEN_YARD',
+      hazards: ['FLAMMABLE_LINE'],
+      offsetStartHours: 0,
+      durationHours: 2,
+      status: 'ISSUED',
+      team: 'Generator Operations',
+      completeChecklist: true,
+    },
+  ],
+};
+
+export async function seedDemoFacility(
+  input: { projectKey: string; presetId: FacilityPresetId },
+  deps: ServiceDeps = {},
+): Promise<SeedDemoResult> {
+  const storage = deps.storage ?? forgeKvsAdapter;
+  const jira = deps.jira ?? forgeJiraSyncAdapter;
+  const now = deps.now ? deps.now() : new Date();
+  const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
+
+  await assertProjectPermission(jira, normalizedProjectKey, 'EDIT_ISSUES');
+
+  // Preserve the project's configured safety buffer when reseeding/switching presets.
+  const [currentSettings, defaultIssueTypeId] = await Promise.all([
+    getProjectSettings(normalizedProjectKey, storage),
+    jira.resolveDefaultIssueTypeId(normalizedProjectKey),
+  ]);
+  const preservedBufferMinutes = currentSettings.bufferMinutes;
+  await saveProjectSettings(
+    normalizedProjectKey,
+    input.presetId,
+    preservedBufferMinutes,
+    storage,
+  );
+  const facility = getEffectiveFacility({
+    ...currentSettings,
+    presetId: input.presetId,
+    bufferMinutes: preservedBufferMinutes,
+  });
+  const blueprints = DEMO_BLUEPRINTS[input.presetId];
+  const baseShift = roundToNextHourUtc(now);
+
+  // Create demo Jira issues concurrently using the pre-resolved issueTypeId (avoids 12 sequential round-trips)
+  const creationResults = await Promise.all(
+    blueprints.map((bp) =>
+      jira.createIssue({
+        projectKey: normalizedProjectKey,
+        summary: bp.summary,
+        description: bp.description,
+        labels: ['safegate-demo'],
+        issueTypeId: defaultIssueTypeId,
+      }),
+    ),
+  );
+
+  let usedRealJiraIssues = true;
+  const realCreatedKeys = new Set<string>();
+  const createdPermits: PermitRecord[] = blueprints.map((bp, i) => {
+    const startMs = baseShift.getTime() + bp.offsetStartHours * 60 * 60 * 1000;
+    const endMs = startMs + bp.durationHours * 60 * 60 * 1000;
+    const created = creationResults[i];
+
+    let issueKey: string;
+    if (created?.issueKey) {
+      issueKey = created.issueKey;
+      realCreatedKeys.add(issueKey);
+    } else {
+      usedRealJiraIssues = false;
+      issueKey = `${normalizedProjectKey}-DEMO-${i + 1}`;
+    }
+
+    const completedChecklistIds = bp.completeChecklist
+      ? getRequiredChecklist(bp.hazards).map((item) => item.id)
+      : [];
+
+    return {
+      id: issueKey,
+      issueKey,
+      title: bp.summary,
+      zoneId: bp.zoneId,
+      hazards: bp.hazards,
+      startTime: new Date(startMs).toISOString(),
+      endTime: new Date(endMs).toISOString(),
+      status: bp.status,
+      completedChecklistIds,
+      supervisorSignOff: bp.supervisorSignOff ?? false,
+      mitigationNotes: bp.mitigationNotes ?? '',
+      team: bp.team,
+    };
+  });
+
+  await replaceProjectPermits(normalizedProjectKey, createdPermits, storage);
+
+  // Sync labels + structured issue properties concurrently on every real Jira issue that succeeded
+  const realPermits = createdPermits.filter((permit) => realCreatedKeys.has(permit.issueKey));
+  if (realPermits.length > 0) {
+    await Promise.all(
+      realPermits.map((permit) => {
+        const evaluation = evaluatePermit(permit, createdPermits, facility, {
+          bufferMinutes: preservedBufferMinutes,
+        });
+        return jira.syncPermitState(permit.issueKey, permit, evaluation);
+      }),
+    );
+  }
+
+  const controlRoom = await getControlRoomState({ projectKey: normalizedProjectKey }, deps);
+
+  return {
+    presetId: input.presetId,
+    createdIssueKeys: createdPermits.map((p) => p.issueKey),
+    realIssueKeys: Array.from(realCreatedKeys),
+    usedRealJiraIssues,
+    controlRoom,
+  };
+}

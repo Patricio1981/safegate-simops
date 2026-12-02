@@ -1,0 +1,103 @@
+export const TIME_SLOTS = Array.from({ length: 48 }, (_, idx) => {
+  const h = String(Math.floor(idx / 2)).padStart(2, '0');
+  const m = idx % 2 === 0 ? '00' : '30';
+  return `${h}:${m}`;
+});
+
+export interface UtcWindowParts {
+  startTime: string;
+  endTime: string;
+  crossesMidnight: boolean;
+  sameStartAndEnd: boolean;
+  isFullDay: boolean;
+  durationMinutes: number;
+}
+
+export function splitIsoToDateAndTime(iso: string): { date: string; time: string } {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    const now = new Date();
+    return {
+      date: now.toISOString().slice(0, 10),
+      time: '10:00',
+    };
+  }
+  return {
+    date: d.toISOString().slice(0, 10),
+    time: d.toISOString().slice(11, 16),
+  };
+}
+
+export function buildUtcWindow(
+  dateStr: string,
+  startHHMM: string,
+  endHHMM: string,
+  allowSameTimeAsFullDay = false,
+): UtcWindowParts {
+  const startIso = `${dateStr}T${startHHMM}:00.000Z`;
+  const startMs = Date.parse(startIso);
+  let endIso = `${dateStr}T${endHHMM}:00.000Z`;
+  let endMs = Date.parse(endIso);
+  let crossesMidnight = false;
+  let isFullDay = false;
+  const sameClockTime = Boolean(startHHMM && endHHMM && startHHMM === endHHMM);
+
+  if (sameClockTime && allowSameTimeAsFullDay && !Number.isNaN(startMs)) {
+    endMs = startMs + 24 * 60 * 60 * 1000;
+    endIso = new Date(endMs).toISOString();
+    crossesMidnight = true;
+    isFullDay = true;
+  } else if (!sameClockTime && !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs < startMs) {
+    endMs += 24 * 60 * 60 * 1000;
+    endIso = new Date(endMs).toISOString();
+    crossesMidnight = true;
+  }
+
+  const durationMinutes =
+    !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
+      ? Math.round((endMs - startMs) / 60000)
+      : 0;
+
+  return {
+    startTime: startIso,
+    endTime: endIso,
+    crossesMidnight,
+    sameStartAndEnd: sameClockTime && !isFullDay,
+    isFullDay,
+    durationMinutes,
+  };
+}
+
+export function getTimeSlots(...values: string[]): string[] {
+  const slots = new Set(TIME_SLOTS);
+  for (const value of values) {
+    if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+      slots.add(value);
+    }
+  }
+  return Array.from(slots).sort();
+}
+
+export function formatUtcWindow(startIso: string, endIso: string): string {
+  const s = new Date(startIso);
+  const e = new Date(endIso);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) {
+    return `${startIso} – ${endIso}`;
+  }
+  const sDate = s.toISOString().slice(0, 10);
+  const eDate = e.toISOString().slice(0, 10);
+  const sTime = s.toISOString().slice(11, 16);
+  const eTime = e.toISOString().slice(11, 16);
+  return sDate === eDate
+    ? `${sDate} ${sTime}–${eTime} UTC`
+    : `${sDate} ${sTime} – ${eDate} ${eTime} UTC`;
+}
+
+export function getDecisionLozengeAppearance(
+  decision?: string,
+): 'removed' | 'moved' | 'success' | 'default' {
+  if (decision === 'PROHIBITED') return 'removed';
+  if (decision === 'RESTRICTED') return 'moved';
+  if (decision === 'CLEAR') return 'success';
+  return 'default';
+}

@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { getFacilityPreset, getRequiredChecklist } from '../core';
+import { evaluatePermit, getFacilityPreset, getRequiredChecklist } from '../core';
 import {
   applySafeWindow,
   approveAndIssuePermit,
   cancelPermit,
+  clampEarliestStartToNow,
+  computeDesiredLabels,
   createMemoryStorageAdapter,
   createNoopJiraSyncAdapter,
   getControlRoomState,
   getIssuePermitState,
   inferDraftFromIssueTitle,
+  isPermitEffectivelyExpired,
   listProjectPermits,
   savePermitParameters,
   seedDemoFacility,
@@ -664,5 +667,215 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     expect(all.map((p) => p.issueKey).sort()).toEqual(['PLAT-1', 'PLAT-2']);
     expect(all.find((p) => p.issueKey === 'PLAT-1')?.startTime).toBe('2026-12-10T14:00:00.000Z');
     expect(all.find((p) => p.issueKey === 'PLAT-2')?.status).toBe('ISSUED');
+  });
+
+  it('v2.9.0: clamps live reschedule suggestions to future windows', async () => {
+    const storage = createMemoryStorageAdapter();
+    const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
+
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-70',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_B',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T07:00:00.000Z',
+        endTime: '2026-12-10T09:00:00.000Z',
+      },
+      deps,
+    );
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-71',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_B',
+        hazards: ['FLAMMABLE_LINE'],
+        startTime: '2026-12-10T08:00:00.000Z',
+        endTime: '2026-12-10T10:00:00.000Z',
+      },
+      deps,
+    );
+
+    const state = await getIssuePermitState({ issueKey: 'PLAT-70', projectKey: 'PLAT' }, deps);
+    expect(state.safeWindows.length).toBeGreaterThan(0);
+    for (const slot of state.safeWindows) {
+      expect(Date.parse(slot.startTime)).toBeGreaterThanOrEqual(
+        Date.parse('2026-12-10T09:30:00.000Z'),
+      );
+      expect(Date.parse(slot.endTime)).toBeGreaterThan(FIXED_NOW().getTime());
+    }
+
+    expect(clampEarliestStartToNow('2026-12-10T08:00:00.000Z', FIXED_NOW())).toBe(
+      '2026-12-10T09:30:00.000Z',
+    );
+    expect(clampEarliestStartToNow('2026-12-10T11:00:00.000Z', FIXED_NOW())).toBe(
+      '2026-12-10T11:00:00.000Z',
+    );
+  });
+
+  it('v2.9.0: refuses to resurrect CANCELLED permits through applySafeWindow', async () => {
+    const storage = createMemoryStorageAdapter();
+    const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
+
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-80',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T10:00:00.000Z',
+        endTime: '2026-12-10T12:00:00.000Z',
+      },
+      deps,
+    );
+    await cancelPermit({ issueKey: 'PLAT-80', projectKey: 'PLAT' }, deps);
+
+    const moved = await applySafeWindow(
+      {
+        issueKey: 'PLAT-80',
+        projectKey: 'PLAT',
+        startTime: '2026-12-10T13:00:00.000Z',
+        endTime: '2026-12-10T15:00:00.000Z',
+      },
+      deps,
+    );
+
+    expect(moved.rescheduled).toBe(false);
+    expect(moved.rejectionReason).toContain('Cancelled permits cannot be rescheduled');
+    expect(moved.permit?.status).toBe('CANCELLED');
+    const stored = await listProjectPermits('PLAT', storage);
+    expect(stored.find((permit) => permit.issueKey === 'PLAT-80')?.status).toBe('CANCELLED');
+  });
+
+  it('v2.9.0: overlays read-your-own-writes when KVS prefix indexes lag', async () => {
+    const base = createMemoryStorageAdapter();
+    let hiddenKey: string | null = null;
+    const eventuallyConsistent: StorageAdapter = {
+      get: base.get,
+      async set<T>(key: string, value: T) {
+        await base.set(key, value);
+        if (key.endsWith(':permit:PLAT-500')) {
+          hiddenKey = key;
+        }
+      },
+      delete: base.delete,
+      async listByPrefix<T>(prefix: string) {
+        const entries = await base.listByPrefix!<T>(prefix);
+        return hiddenKey ? entries.filter((entry) => entry.key !== hiddenKey) : entries;
+      },
+    };
+
+    const permits = await upsertProjectPermit(
+      'PLAT',
+      {
+        id: 'PLAT-500',
+        issueKey: 'PLAT-500',
+        title: 'Read-your-own-writes permit',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T10:00:00.000Z',
+        endTime: '2026-12-10T12:00:00.000Z',
+        status: 'PENDING',
+        completedChecklistIds: [],
+      },
+      eventuallyConsistent,
+    );
+
+    expect(permits.find((permit) => permit.issueKey === 'PLAT-500')?.title).toBe(
+      'Read-your-own-writes permit',
+    );
+  });
+
+  it('v2.9.0: preserves configured safety buffer across config updates and reseeding', async () => {
+    const storage = createMemoryStorageAdapter();
+    const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
+
+    await updateFacilityConfig(
+      { projectKey: 'BUF', presetId: 'ENERGY_PLANT', bufferMinutes: 60 },
+      deps,
+    );
+    const updated = await updateFacilityConfig(
+      { projectKey: 'BUF', presetId: 'DATA_CENTER' },
+      deps,
+    );
+    expect(updated.settings.bufferMinutes).toBe(60);
+
+    const seeded = await seedDemoFacility(
+      { projectKey: 'BUF', presetId: 'DATA_CENTER' },
+      deps,
+    );
+    expect(seeded.controlRoom.settings.bufferMinutes).toBe(60);
+  });
+
+  it('v2.9.0: ignores expired permits when inferring a zero-config draft window', () => {
+    const facility = getFacilityPreset('ENERGY_PLANT');
+    const expiredPermit = {
+      id: 'OLD-1',
+      issueKey: 'OLD-1',
+      title: 'Old hot work',
+      zoneId: 'ZONE_B',
+      hazards: ['HOT_WORK' as const],
+      startTime: '2026-12-01T08:00:00.000Z',
+      endTime: '2026-12-01T10:00:00.000Z',
+      status: 'ISSUED' as const,
+      completedChecklistIds: [],
+    };
+
+    const draft = inferDraftFromIssueTitle(
+      'Welding repair',
+      facility,
+      [expiredPermit],
+      FIXED_NOW(),
+    );
+
+    expect(Date.parse(draft.startTime)).toBeGreaterThanOrEqual(
+      Date.parse('2026-12-10T10:00:00.000Z'),
+    );
+    expect(Date.parse(draft.endTime)).toBeGreaterThan(FIXED_NOW().getTime());
+  });
+
+  it('v2.9.0: rejects a Jira issue whose real project differs from the requested project', async () => {
+    const storage = createMemoryStorageAdapter();
+    const mismatchedJira = {
+      ...createNoopJiraSyncAdapter(),
+      async fetchIssue(issueKey: string) {
+        return {
+          issueKey,
+          projectKey: 'OTHER',
+          summary: 'Cross-project permit',
+          statusName: 'To Do',
+          statusCategoryKey: 'new',
+          labels: [],
+          assigneeDisplayName: null,
+        };
+      },
+    };
+
+    await expect(
+      getIssuePermitState(
+        { issueKey: 'PLAT-1', projectKey: 'PLAT' },
+        { storage, jira: mismatchedJira, now: FIXED_NOW },
+      ),
+    ).rejects.toThrow(/Cross-project issue access denied/);
+  });
+
+  it('v2.9.0: treats live-expired ISSUED permits as expired during Jira sync', () => {
+    const permit = {
+      id: 'EXP-1',
+      issueKey: 'EXP-1',
+      title: 'Expired hot work',
+      zoneId: 'ZONE_E',
+      hazards: ['HOT_WORK' as const],
+      startTime: '2026-12-10T07:00:00.000Z',
+      endTime: '2026-12-10T09:00:00.000Z',
+      status: 'ISSUED' as const,
+      completedChecklistIds: getRequiredChecklist(['HOT_WORK']).map((item) => item.id),
+    };
+    const evaluation = evaluatePermit(permit, [], getFacilityPreset('ENERGY_PLANT'));
+
+    expect(isPermitEffectivelyExpired(permit, FIXED_NOW().getTime())).toBe(true);
+    expect(computeDesiredLabels(permit, evaluation, FIXED_NOW().getTime())).toEqual([
+      'ptw-expired',
+    ]);
   });
 });

@@ -3,6 +3,7 @@ import {
   createMemoryStorageAdapter,
   createNoopJiraSyncAdapter,
   seedDemoFacility,
+  upsertProjectPermit,
 } from '../services';
 import {
   checkPermitSafetyAction,
@@ -141,5 +142,75 @@ describe('Rovo & MCP shared actions (deterministic & read-only MCP invariants)',
     const deniedIssueCheck = await checkPermitSafetyAction({ issueKey: 'PLAT-101' }, deniedDeps);
     expect(deniedIssueCheck.ok).toBe(false);
     expect(deniedIssueCheck.error).toContain('Access denied');
+  });
+
+  it('v2.9.0: inherits omitted fields for partial hypothetical overrides', async () => {
+    const storage = createMemoryStorageAdapter();
+    const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
+    const seeded = await seedDemoFacility({ projectKey: 'PLAT', presetId: 'ENERGY_PLANT' }, deps);
+    const weldingKey = seeded.createdIssueKeys[1];
+
+    const partial = await checkPermitSafetyAction(
+      {
+        issueKey: weldingKey,
+        startTime: '2026-12-10T13:00:00.000Z',
+        endTime: '2026-12-10T14:00:00.000Z',
+      },
+      deps,
+    );
+
+    expect(partial.ok).toBe(true);
+    expect(partial.simopsStatus).not.toBe('INVALID');
+    const validationErrors =
+      'validationErrors' in partial && Array.isArray(partial.validationErrors)
+        ? partial.validationErrors
+        : [];
+    expect(validationErrors.some((error) => error.code === 'INVALID_ZONE')).toBe(false);
+    expect(validationErrors.some((error) => error.code === 'MISSING_HAZARDS')).toBe(false);
+  });
+
+  it('v2.9.0: clamps Rovo safe-window searches away from expired permit windows', async () => {
+    const storage = createMemoryStorageAdapter();
+    const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
+
+    await upsertProjectPermit(
+      'PLAT',
+      {
+        id: 'PLAT-70',
+        issueKey: 'PLAT-70',
+        title: 'Expired hot work',
+        zoneId: 'ZONE_B',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T07:00:00.000Z',
+        endTime: '2026-12-10T09:00:00.000Z',
+        status: 'PENDING',
+        completedChecklistIds: [],
+      },
+      storage,
+    );
+    await upsertProjectPermit(
+      'PLAT',
+      {
+        id: 'PLAT-71',
+        issueKey: 'PLAT-71',
+        title: 'Active fuel purge',
+        zoneId: 'ZONE_B',
+        hazards: ['FLAMMABLE_LINE'],
+        startTime: '2026-12-10T08:00:00.000Z',
+        endTime: '2026-12-10T10:00:00.000Z',
+        status: 'ISSUED',
+        completedChecklistIds: [],
+      },
+      storage,
+    );
+
+    const result = await findSafeWindowAction({ issueKey: 'PLAT-70' }, deps);
+    expect(result.ok).toBe(true);
+    expect(result.windows.length).toBeGreaterThan(0);
+    for (const slot of result.windows) {
+      expect(Date.parse(slot.startTime)).toBeGreaterThanOrEqual(
+        Date.parse('2026-12-10T09:30:00.000Z'),
+      );
+    }
   });
 });

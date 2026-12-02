@@ -15,7 +15,7 @@
 2. **Zero Paid Forge LLM Calls:** Never import or call paid Forge LLM APIs. All safety calculations are deterministic TypeScript; natural-language reasoning runs via Rovo (`rovo:skill`) and external MCP clients (`rovo:mcp`).
 3. **Zero-Config Judge Experience:**
    - Distributable via Forge **"Start sharing your app"** installation link.
-   - Stores structured permit metadata in **Forge Storage** (keyed by project/issue) while syncing human-readable labels, audit comments, and transitions to real Jira issues—requiring **zero manual Jira custom field or workflow admin setup** by judges.
+   - Stores structured permit metadata in **Forge Storage** (keyed by project/issue) while syncing human-readable labels, structured `safegate.simops` workflow properties, and audit comments to real Jira issues—requiring **zero manual Jira custom field or workflow admin setup** by judges.
    - Includes a 1-click **"Load Demo Facility"** seeder in the Project Page (presets: *Energy & Industrial Plant* and *Hyperscale Data Center*) while remaining 100% dynamic when judges create or edit any ticket.
 4. **Graceful Degradation:** Core Jira Issue Panel, Control Room, and SIMOPS engine work 100% standalone even if a test site lacks Rovo UI access.
 

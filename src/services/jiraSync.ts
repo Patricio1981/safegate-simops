@@ -70,9 +70,20 @@ export interface JiraSyncAdapter {
   createIssue(input: CreateJiraIssueInput): Promise<{ issueKey: string } | null>;
 }
 
+export function isPermitEffectivelyExpired(
+  permit: PermitRecord,
+  nowMs: number = Date.now(),
+): boolean {
+  if (permit.status === 'EXPIRED') return true;
+  if (permit.status === 'CANCELLED') return false;
+  const endMs = Date.parse(permit.endTime);
+  return !Number.isNaN(endMs) && endMs <= nowMs;
+}
+
 export function computeDesiredLabels(
   permit: PermitRecord,
   evaluation: PermitEvaluationResult,
+  nowMs: number = Date.now(),
 ): string[] {
   const labels: string[] = [];
 
@@ -81,7 +92,7 @@ export function computeDesiredLabels(
     return labels;
   }
 
-  if (permit.status === 'EXPIRED') {
+  if (isPermitEffectivelyExpired(permit, nowMs)) {
     labels.push('ptw-expired');
     return labels;
   }
@@ -326,7 +337,9 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     evaluation: PermitEvaluationResult,
     options: JiraSyncOptions = {},
   ): Promise<JiraSyncResult> {
-    const desiredLabels = computeDesiredLabels(permit, evaluation);
+    const syncNowMs = Date.now();
+    const desiredLabels = computeDesiredLabels(permit, evaluation, syncNowMs);
+    const effectivelyExpired = isPermitEffectivelyExpired(permit, syncNowMs);
     const requester = api.asUser();
     const warnings: string[] = [];
 
@@ -364,6 +377,7 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     // Governance invariant (UK HSE HSG250): ONLY an active ISSUED permit with CLEAR or RESTRICTED status can authorize workflow execution
     const canTransition =
       permit.status === 'ISSUED' &&
+      !effectivelyExpired &&
       (evaluation.simopsStatus === 'CLEAR' || evaluation.simopsStatus === 'RESTRICTED');
 
     const propertyTask = (async () => {
@@ -377,7 +391,7 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              status: permit.status,
+              status: effectivelyExpired ? 'EXPIRED' : permit.status,
               simopsStatus: evaluation.simopsStatus,
               decision: evaluation.decision,
               canTransition,
@@ -430,7 +444,7 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
 
     return {
       synced: labelsSynced || propertySynced,
-      labelsApplied: desiredLabels,
+      labelsApplied: labelsSynced ? desiredLabels : [],
       propertySynced,
       commentPosted,
       warning: warnings.length > 0 ? warnings.join(' ') : undefined,
@@ -532,7 +546,7 @@ export function createNoopJiraSyncAdapter(): JiraSyncAdapter {
     ): Promise<JiraSyncResult> {
       return {
         synced: true,
-        labelsApplied: computeDesiredLabels(permit, evaluation),
+        labelsApplied: computeDesiredLabels(permit, evaluation, Date.now()),
         propertySynced: true,
         commentPosted: Boolean(options?.auditEvent),
       };

@@ -1,10 +1,10 @@
 import { getMissingChecklistIds, getRequiredChecklist } from './checklists';
 import { DEFAULT_BUFFER_MINUTES, findZone, getZoneRelation } from './facilities';
 import { evaluateHazardPair } from './matrix';
+import { VALID_HAZARD_SET } from './display';
 import {
   ConflictDetail,
   FacilityConfig,
-  HAZARD_CLASSES,
   HazardClass,
   PermitEvaluationOptions,
   PermitEvaluationResult,
@@ -17,8 +17,6 @@ import {
 
 const ISO_WITH_TZ_REGEX =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
-
-const VALID_HAZARD_SET = new Set<string>(HAZARD_CLASSES);
 
 export function parseIsoTimestampMs(value: string): number | null {
   if (!value || !ISO_WITH_TZ_REGEX.test(value.trim())) {
@@ -498,13 +496,18 @@ export function findNextSafeWindow(
     if (suggestions.length >= maxSuggestions) break;
     if (blocked.endMs <= cursor) continue;
 
-    if (cursor + durationMs <= blocked.startMs && cursor + durationMs <= horizonEndMs) {
+    while (
+      suggestions.length < maxSuggestions &&
+      cursor + durationMs <= blocked.startMs &&
+      cursor + durationMs <= horizonEndMs
+    ) {
       suggestions.push({
         startTime: new Date(cursor).toISOString(),
         endTime: new Date(cursor + durationMs).toISOString(),
         durationMinutes: request.durationMinutes,
         simopsStatus: getSlotStatus(cursor, cursor + durationMs),
       });
+      cursor += durationMs;
     }
 
     cursor = Math.max(cursor, blocked.endMs);

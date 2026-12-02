@@ -1,7 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
-import './styles.css';
+import './styles/base.css';
+import './styles/command-and-kpis.css';
+import './styles/matrix.css';
+import './styles/collisions-and-drawer.css';
+import './styles/states.css';
 
 const rootEl = document.getElementById('root');
 if (rootEl) {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import type {
   FacilityConfig,
   PermitEvaluationResult,
@@ -9,8 +9,11 @@ import {
   formatUtcWindow,
   getPermitVisualVariant,
   HAZARD_LABELS,
+  isPermitLiveExpired,
+  isSyntheticDemoKey,
   openJiraIssue,
 } from '../utils';
+import { IssueKeyLink } from './IssueKeyLink';
 
 interface PermitInspectorDrawerProps {
   permit: PermitRecord | null;
@@ -27,17 +30,30 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
   onClose,
   onSelectPermit,
 }) => {
+  useEffect(() => {
+    if (!permit) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [permit, onClose]);
+
   if (!permit) {
     return null;
   }
 
   const zone = facility.zones.find((z) => z.id === permit.zoneId);
+  const liveExpired = isPermitLiveExpired(permit);
   const { variant, badge } = getPermitVisualVariant(permit, evaluation);
   const requiredChecklist = evaluation?.requiredChecklist ?? [];
   const completedSet = new Set(permit.completedChecklistIds);
   const completedCount = requiredChecklist.filter((c) => completedSet.has(c.id)).length;
   const conflicts = evaluation?.conflicts ?? [];
   const needsAction =
+    liveExpired ||
     evaluation?.simopsStatus === 'PROHIBITED' ||
     evaluation?.simopsStatus === 'RESTRICTED' ||
     permit.status === 'PENDING';
@@ -54,15 +70,14 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
         <div className="sg-drawer-header">
           <div className="sg-drawer-title-group">
             <div className="sg-drawer-badges">
-              <button
-                type="button"
+              <IssueKeyLink
+                issueKey={permit.issueKey}
                 className="sg-issue-link sg-issue-link-lg"
-                onClick={() => openJiraIssue(permit.issueKey)}
-              >
-                {permit.issueKey} ↗
-              </button>
+              />
               <span className={`sg-pill sg-pill-${variant}`}>{badge}</span>
-              <span className="sg-pill sg-pill-neutral">PTW: {permit.status}</span>
+              <span className="sg-pill sg-pill-neutral">
+                PTW: {liveExpired ? 'EXPIRED (OVERDUE)' : permit.status}
+              </span>
             </div>
             <h2 className="sg-drawer-title">{permit.title}</h2>
           </div>
@@ -112,6 +127,14 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
             </div>
           </dl>
 
+          {liveExpired && (
+            <div className="sg-callout sg-callout-warn" role="alert">
+              <strong>Permit EXPIRED (OVERDUE):</strong> the issued work window ended at{' '}
+              {formatUtcWindow(permit.startTime, permit.endTime)}. Halt work immediately and renew
+              or hand back the permit; it can no longer authorize execution.
+            </div>
+          )}
+
           {/* Hazards */}
           <div className="sg-drawer-section">
             <h3 className="sg-drawer-section-title">Declared Hazard Classes</h3>
@@ -159,13 +182,7 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
                           {conflict.severity}
                         </span>
                         <span className={`sg-pill sg-pill-rel-${rel.tone}`}>{rel.label}</span>
-                        <button
-                          type="button"
-                          className="sg-issue-link"
-                          onClick={() => openJiraIssue(conflict.conflictingIssueKey)}
-                        >
-                          {conflict.conflictingIssueKey} ↗
-                        </button>
+                        <IssueKeyLink issueKey={conflict.conflictingIssueKey} />
                         <button
                           type="button"
                           className="sg-link-subtle"
@@ -269,15 +286,21 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
         </div>
 
         <div className="sg-drawer-footer">
-          <button
-            type="button"
-            className="sg-btn sg-btn-primary sg-btn-full"
-            onClick={() => openJiraIssue(permit.issueKey)}
-          >
-            {needsAction
-              ? `Open ${permit.issueKey} in Jira to Reschedule / Approve ↗`
-              : `Open ${permit.issueKey} in Jira ↗`}
-          </button>
+          {isSyntheticDemoKey(permit.issueKey) ? (
+            <button type="button" className="sg-btn sg-btn-secondary sg-btn-full" disabled>
+              Local Demo Permit — No Jira Ticket
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="sg-btn sg-btn-primary sg-btn-full"
+              onClick={() => openJiraIssue(permit.issueKey)}
+            >
+              {needsAction
+                ? `Open ${permit.issueKey} in Jira to Reschedule / Approve ↗`
+                : `Open ${permit.issueKey} in Jira ↗`}
+            </button>
+          )}
         </div>
       </div>
     </aside>

@@ -166,6 +166,41 @@ describe('findNextSafeWindow & generateSiteSafetyBriefing', () => {
     expect(check.canApprove).toBe(true);
   });
 
+  it('emits every consecutive conflict-free slot before a blocked interval', () => {
+    const existing: PermitRecord[] = [
+      {
+        id: 'P-BLOCK',
+        issueKey: 'OPS-BLOCK',
+        title: 'Afternoon Fuel Purge',
+        zoneId: 'ZONE_B',
+        hazards: ['FLAMMABLE_LINE'],
+        startTime: '2026-12-10T16:00:00Z',
+        endTime: '2026-12-10T18:00:00Z',
+        status: 'ISSUED',
+        completedChecklistIds: ['fl_isolation_blind', 'fl_purge_inert', 'fl_vapor_barrier'],
+      },
+    ];
+
+    const slots = findNextSafeWindow(
+      {
+        zoneId: 'ZONE_B',
+        hazards: ['HOT_WORK'],
+        durationMinutes: 120,
+        earliestStart: '2026-12-10T08:00:00Z',
+        searchHorizonHours: 12,
+        maxSuggestions: 3,
+      },
+      existing,
+      ENERGY_PLANT_FACILITY,
+    );
+
+    expect(slots.map((slot) => slot.startTime)).toEqual([
+      '2026-12-10T08:00:00.000Z',
+      '2026-12-10T10:00:00.000Z',
+      '2026-12-10T12:00:00.000Z',
+    ]);
+  });
+
   it('produces an accurate shift-handover SiteSafetyBriefing', () => {
     const permits: PermitRecord[] = [
       {
@@ -301,5 +336,26 @@ describe('findNextSafeWindow & generateSiteSafetyBriefing', () => {
     const vertRes = evaluatePermit(upperConfined, [lowerHotWork], ENERGY_PLANT_FACILITY);
     expect(vertRes.simopsStatus).toBe('RESTRICTED');
     expect(vertRes.conflicts[0]?.relation).toBe('VERTICAL_BELOW');
+  });
+
+  it('v2.9.0: restricts adjacent OVERHEAD_CRANE pairs and lower-level OVERHEAD_CRANE beneath occupied upper decks', () => {
+    expect(evaluateHazardPair('OVERHEAD_CRANE', 'OVERHEAD_CRANE', 'ADJACENT_ZONE').compatibility).toBe(
+      'RESTRICTED',
+    );
+    expect(evaluateHazardPair('OVERHEAD_CRANE', 'HOT_WORK', 'ADJACENT_ZONE').compatibility).toBe(
+      'RESTRICTED',
+    );
+    expect(
+      evaluateHazardPair('OVERHEAD_CRANE', 'CONFINED_SPACE', 'ADJACENT_ZONE').compatibility,
+    ).toBe('RESTRICTED');
+    expect(
+      evaluateHazardPair('CONFINED_SPACE', 'OVERHEAD_CRANE', 'VERTICAL_BELOW').compatibility,
+    ).toBe('RESTRICTED');
+    expect(
+      evaluateHazardPair('ELECTRICAL_LOTO', 'OVERHEAD_CRANE', 'VERTICAL_BELOW').compatibility,
+    ).toBe('RESTRICTED');
+    expect(
+      evaluateHazardPair('OVERHEAD_CRANE', 'ELECTRICAL_LOTO', 'VERTICAL_ABOVE').compatibility,
+    ).toBe('RESTRICTED');
   });
 });

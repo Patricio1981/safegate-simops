@@ -13,7 +13,7 @@ SafeGate SIMOPS is engineered for a **zero-config 60-second judge evaluation** o
 1. Open the **Forge Installation Link** (*Start sharing your app*) provided in the Devpost submission.
 2. Select any Jira Cloud test site and click **Install** (requested scopes: `read:jira-work`, `write:jira-work`, `storage:app`).
 3. Open any Jira Software or Jira Service Management project in that site.
-4. In the left project navigation sidebar, click **SafeGate Control Room**.
+4. Open **SafeGate Control Room** from the project's top navigation bar (under **More** if collapsed on the new Jira navigation, or in the left project sidebar on classic navigation).
 
 ---
 
@@ -90,7 +90,8 @@ npm --prefix static/control-room install
 
 # 2. Run full deterministic verification gates
 npm run typecheck
-RUN_HELDOUT=1 npm test          # 51/51 tests (unit + 20 dev + 10 locked held-out scenarios)
+npm run lint
+RUN_HELDOUT=1 npm test          # 68/68 tests (unit + 20 dev + 10 locked held-out scenarios)
 npm run build:control-room      # Builds static/control-room/build (strict CSP bundle)
 forge lint                      # Expect: No issues found.
 

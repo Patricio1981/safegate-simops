@@ -1,6 +1,6 @@
 import React from 'react';
 import type { GovernanceAlert } from '../types';
-import { openJiraIssue } from '../utils';
+import { IssueKeyLink } from './IssueKeyLink';
 
 interface GovernanceAlertsBannerProps {
   alerts: GovernanceAlert[];
@@ -33,13 +33,7 @@ export const GovernanceAlertsBanner: React.FC<GovernanceAlertsBannerProps> = ({ 
         {alerts.map((alert) => (
           <li key={alert.issueKey} className="sg-governance-item">
             <div className="sg-governance-item-top">
-              <button
-                type="button"
-                className="sg-issue-link"
-                onClick={() => openJiraIssue(alert.issueKey)}
-              >
-                {alert.issueKey} ↗
-              </button>
+              <IssueKeyLink issueKey={alert.issueKey} />
               <span className="sg-pill sg-pill-danger">Jira: {alert.jiraStatusName}</span>
               <span className="sg-pill sg-pill-neutral">PTW: {alert.permitStatus}</span>
               <span

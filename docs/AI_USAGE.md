@@ -28,12 +28,12 @@ SafeGate SIMOPS was built with **Google Antigravity** (Gemini models) operating 
 2. **Official Atlassian Forge Skills:**
    - Development and verification used the official Atlassian Forge skill guidance (`forge-app-builder`, `forge-app-review`, `forge-security-review`, `forge-cost-optimizer`) to ensure Forge 16 API currency, minimal scopes, strict CSP compliance (zero inline styles), and **Runs on Atlassian** eligibility.
 3. **Anti-Overfitting Deterministic Evaluation (`eval/`):**
-   - A 30-scenario domain test suite (10 complete, 10 incomplete, 10 ambiguous/adversarial) was split into `eval/dev-scenarios.json` (20 development scenarios) and `eval/heldout-scenarios.json` (10 locked held-out scenarios evaluated only at milestone gates). All **51/51** tests (`RUN_HELDOUT=1 npm test`) pass deterministically with zero mocks of the core engine.
+   - A 30-scenario domain test suite (10 complete, 10 incomplete, 10 ambiguous/adversarial) was split into `eval/dev-scenarios.json` (20 development scenarios) and `eval/heldout-scenarios.json` (10 locked held-out scenarios evaluated only at milestone gates). All **68/68** tests (`RUN_HELDOUT=1 npm test`) pass deterministically with zero mocks of the core engine.
 4. **AI-Assisted Stage 1 Domain Audit & Technical Audit:**
    - An isolated, read-only AI audit subagent (`simops-domain-auditor`, governed by [`docs/DOMAIN_AUDITOR_CHARTER.md`](DOMAIN_AUDITOR_CHARTER.md)) cross-checked the demonstration ruleset against public industrial standards (*OSHA 29 CFR 1910.252/146/147/119/1096, NFPA 51B/70E/855/110, ASME B30/PCC-2, 10 CFR Part 34, API RP 2009, UK HSE HSG250, Uptime Institute, IOGP Report 577, and ISO 45001:2018 Clauses 6.1.2 & 8.1*). Findings (`AUD-01`–`AUD-21` and `AUD-R01`–`AUD-R03`) were fixed and verified closed (`PASS`, recorded in [`docs/DOMAIN_AUDIT_REPORT.md`](DOMAIN_AUDIT_REPORT.md)).
    - **Important Disclosure:** This AI-assisted domain audit enforces strict cross-checking against public standards for hackathon engineering rigor and **does not replace certified human EHS, Process Safety, or Licensed Professional Engineer sign-off**.
 5. **Human Direction & Live Verification:**
-   - Every architectural decision (`ADR-001`–`ADR-006`), Forge deployment, live Atlassian Cloud verification, and submission artifact was reviewed, authorized, and validated by the human author.
+   - Every architectural decision (`ADR-001`–`ADR-007`), Forge deployment, live Atlassian Cloud verification, and submission artifact was reviewed, authorized, and validated by the human author.
 
 ---
 

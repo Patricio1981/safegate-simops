@@ -1,5 +1,5 @@
 import Resolver from '@forge/resolver';
-import { FacilityPresetId, HazardClass } from '../core';
+import { HazardClass } from '../core';
 import {
   applySafeWindow,
   approveAndIssuePermit,
@@ -185,7 +185,7 @@ resolver.define('updateFacilityConfig', async (req) => {
   return updateFacilityConfig({
     projectKey,
     presetId: p.presetId,
-    bufferMinutes: typeof p.bufferMinutes === 'number' ? p.bufferMinutes : 30,
+    bufferMinutes: typeof p.bufferMinutes === 'number' ? p.bufferMinutes : undefined,
   });
 });
 

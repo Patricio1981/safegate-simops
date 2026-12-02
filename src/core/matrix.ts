@@ -235,15 +235,26 @@ export function evaluateHazardPair(
       };
     }
 
-    // Crane boom/load swing & minimum electrical approach clearance across adjacent bays (OSHA 1910.333 / 1926.1408)
-    if (
-      (candidateHazard === 'OVERHEAD_CRANE' && existingHazard === 'ELECTRICAL_LOTO') ||
-      (candidateHazard === 'ELECTRICAL_LOTO' && existingHazard === 'OVERHEAD_CRANE')
-    ) {
+    // Crane boom/load swing across adjacent bays (OSHA 1910.333 / 1926.1408 / ASME B30)
+    if (candidateHazard === 'OVERHEAD_CRANE' || existingHazard === 'OVERHEAD_CRANE') {
+      const other = candidateHazard === 'OVERHEAD_CRANE' ? existingHazard : candidateHazard;
+      if (other === 'ELECTRICAL_LOTO') {
+        return {
+          compatibility: 'RESTRICTED',
+          reason:
+            'Adjacent OVERHEAD_CRANE near ELECTRICAL_LOTO requires dedicated signalperson and minimum electrical approach boundary clearance.',
+        };
+      }
+      if (other === 'OVERHEAD_CRANE') {
+        return {
+          compatibility: 'RESTRICTED',
+          reason:
+            'Adjacent OVERHEAD_CRANE operations require coordinated lift plans, anti-collision slew limiters, and dedicated signalpersons across shared swing arcs (ASME B30).',
+        };
+      }
       return {
         compatibility: 'RESTRICTED',
-        reason:
-          'Adjacent OVERHEAD_CRANE near ELECTRICAL_LOTO requires dedicated signalperson and minimum electrical approach boundary clearance.',
+        reason: `Adjacent OVERHEAD_CRANE near ${other} requires swing-radius barricades, load-path exclusion, and a dedicated signalperson to prevent boom/load encroachment (ASME B30).`,
       };
     }
 
@@ -326,6 +337,14 @@ export function evaluateHazardPair(
     return {
       compatibility: 'RESTRICTED',
       reason: 'Vertical PRESSURE_NDT requires structural blast/radiation clearance verification.',
+    };
+  }
+
+  // Crane hoisting from a lower level beneath an occupied upper deck/gallery (ASME B30)
+  if (lowerHazard === 'OVERHEAD_CRANE') {
+    return {
+      compatibility: 'RESTRICTED',
+      reason: `Lower OVERHEAD_CRANE hoisting beneath ${upperHazard} requires verified vertical headroom clearance, hoist limiters, and upper-deck edge barricades (ASME B30).`,
     };
   }
 

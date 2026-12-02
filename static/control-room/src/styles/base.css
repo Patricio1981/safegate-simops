@@ -1,0 +1,72 @@
+/* SafeGate SIMOPS Control Room — External Stylesheet (Forge CSP style-src 'self' compliant) */
+
+:root {
+  --sg-bg: #f4f5f7;
+  --sg-surface: #ffffff;
+  --sg-surface-subtle: #f7f8f9;
+  --sg-border: #dfe1e6;
+  --sg-border-strong: #c1c7d0;
+  --sg-ink: #172b4d;
+  --sg-ink-secondary: #44546f;
+  --sg-ink-muted: #626f86;
+
+  --sg-brand: #0c66e4;
+  --sg-brand-hover: #0055cc;
+  --sg-brand-soft: #e9f2ff;
+
+  --sg-danger: #ae2e24;
+  --sg-danger-strong: #c9372c;
+  --sg-danger-soft: #ffeceb;
+  --sg-danger-border: #f87168;
+
+  --sg-warning: #974f0c;
+  --sg-warning-soft: #fff7d6;
+  --sg-warning-border: #f5cd47;
+
+  --sg-success: #216e4e;
+  --sg-success-soft: #dcfff1;
+  --sg-success-border: #4bce97;
+
+  --sg-info: #0055cc;
+  --sg-info-soft: #e9f2ff;
+  --sg-info-border: #579dff;
+
+  --sg-purple: #5e4db2;
+  --sg-purple-soft: #f3f0ff;
+
+  --sg-radius-sm: 4px;
+  --sg-radius-md: 8px;
+  --sg-radius-lg: 10px;
+  --sg-shadow-sm: 0 1px 2px rgba(9, 30, 66, 0.08);
+  --sg-shadow-md: 0 4px 12px rgba(9, 30, 66, 0.12);
+  --sg-shadow-drawer: -8px 0 28px rgba(9, 30, 66, 0.18);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--sg-bg);
+  color: var(--sg-ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu,
+    'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.sg-app {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 18px 20px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+

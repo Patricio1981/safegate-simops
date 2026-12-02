@@ -7,17 +7,13 @@ import { SimopsMatrix } from './components/SimopsMatrix';
 import { CollisionsPanel } from './components/CollisionsPanel';
 import { PermitInspectorDrawer } from './components/PermitInspectorDrawer';
 import type { ControlRoomState, FacilityPresetId, SeedDemoResult } from './types';
-import { openJiraIssue } from './utils';
+import { isSyntheticDemoKey, openJiraIssue } from './utils';
 
 interface SeedConfirmation {
   presetId: FacilityPresetId;
   createdIssueKeys: string[];
   realIssueKeys: string[];
   usedRealJiraIssues: boolean;
-}
-
-function isSyntheticDemoKey(issueKey: string): boolean {
-  return /-DEMO-\d+$/i.test(issueKey);
 }
 
 async function callResolver<T>(

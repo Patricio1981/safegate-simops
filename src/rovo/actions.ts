@@ -1,15 +1,17 @@
 import {
   evaluatePermit,
-  findNextSafeWindow,
   getFacilityPreset,
   HAZARD_CLASSES,
   HazardClass,
   PermitRecord,
+  VALID_HAZARD_SET,
 } from '../core';
 import {
   applySafeWindow,
   boundedString,
+  clampEarliestStartToNow,
   deriveProjectKeyFromIssueKey,
+  findSafeWindowWithRestrictedFallback,
   forgeJiraSyncAdapter,
   getControlRoomState,
   getIssuePermitState,
@@ -17,8 +19,6 @@ import {
   listProjectPermits,
   ServiceDeps,
 } from '../services';
-
-const VALID_HAZARD_SET = new Set<string>(HAZARD_CLASSES);
 
 function parseHazardsCsv(raw?: string): {
   validHazards: HazardClass[];
@@ -214,8 +214,12 @@ export async function checkPermitSafetyAction(
     const baseFacility = getFacilityPreset(settings.presetId);
     const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
 
-    const { validHazards: parsedHazards, unknownHazards } = parseHazardsCsv(payload?.hazards);
-    if (unknownHazards.length > 0) {
+    const existing = issueKey
+      ? existingPermits.find((permit) => permit.issueKey === issueKey)
+      : undefined;
+    const parsedInputHazards =
+      payload?.hazards !== undefined ? parseHazardsCsv(payload.hazards) : null;
+    if (parsedInputHazards && parsedInputHazards.unknownHazards.length > 0) {
       return {
         ok: false,
         mode: 'PRE_FLIGHT',
@@ -229,21 +233,26 @@ export async function checkPermitSafetyAction(
           {
             code: 'INVALID_HAZARD',
             field: 'hazards',
-            message: `Unknown hazard class(es): ${unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
+            message: `Unknown hazard class(es): ${parsedInputHazards.unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
           },
         ],
-        error: `Fail-closed rejection — unknown hazard class(es): ${unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
+        error: `Fail-closed rejection — unknown hazard class(es): ${parsedInputHazards.unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
       };
     }
 
+    // Partial hypothetical overrides inherit every omitted field from the existing permit.
     const candidate: PermitRecord = {
       id: issueKey || 'PROPOSED',
       issueKey: issueKey || 'PROPOSED',
-      title: 'Proposed Permit Pre-Flight Check',
-      zoneId: payload?.zoneId?.trim().toUpperCase() || '',
-      hazards: parsedHazards,
-      startTime: payload?.startTime?.trim() || '',
-      endTime: payload?.endTime?.trim() || '',
+      title: existing?.title ?? 'Proposed Permit Pre-Flight Check',
+      zoneId: payload?.zoneId?.trim().toUpperCase() || existing?.zoneId || '',
+      hazards: parsedInputHazards
+        ? parsedInputHazards.validHazards
+        : (existing?.hazards ?? []),
+      startTime: payload?.startTime?.trim() || existing?.startTime || '',
+      endTime: payload?.endTime?.trim() || existing?.endTime || '',
+      // This is a proposed-scope pre-flight: physical verifications must be re-established
+      // after any hypothetical change, so do not inherit lifecycle/checklist/sign-off state.
       status: 'PENDING',
       completedChecklistIds: [],
     };
@@ -252,7 +261,7 @@ export async function checkPermitSafetyAction(
       bufferMinutes: settings.bufferMinutes,
     });
 
-    let suggestedSafeWindows: ReturnType<typeof findNextSafeWindow> = [];
+    let suggestedSafeWindows: ReturnType<typeof findSafeWindowWithRestrictedFallback> = [];
     if (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') {
       const startMs = Date.parse(candidate.startTime);
       const endMs = Date.parse(candidate.endTime);
@@ -260,12 +269,13 @@ export async function checkPermitSafetyAction(
         !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
           ? Math.round((endMs - startMs) / 60000)
           : 120;
-      suggestedSafeWindows = findNextSafeWindow(
+      const now = deps.now ? deps.now() : new Date();
+      suggestedSafeWindows = findSafeWindowWithRestrictedFallback(
         {
           zoneId: candidate.zoneId,
           hazards: candidate.hazards,
           durationMinutes,
-          earliestStart: candidate.startTime,
+          earliestStart: clampEarliestStartToNow(candidate.startTime, now),
           bufferMinutes: settings.bufferMinutes,
           excludePermitId: issueKey || undefined,
           maxSuggestions: 3,
@@ -355,10 +365,10 @@ export async function findSafeWindowAction(
       };
     }
     const hazards = parsedInputHazards ? parsedInputHazards.validHazards : (existing?.hazards ?? []);
-    const earliestStart =
-      boundedString(payload?.earliestStart, 64) ||
-      existing?.startTime ||
-      (deps.now ? deps.now() : new Date()).toISOString();
+    const now = deps.now ? deps.now() : new Date();
+    const requestedEarliestStart =
+      boundedString(payload?.earliestStart, 64) || existing?.startTime || now.toISOString();
+    const earliestStart = clampEarliestStartToNow(requestedEarliestStart, now);
 
     let durationMinutes = Number(payload?.durationMinutes);
     if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
@@ -382,7 +392,7 @@ export async function findSafeWindowAction(
       };
     }
 
-    const windows = findNextSafeWindow(
+    const windows = findSafeWindowWithRestrictedFallback(
       {
         zoneId,
         hazards,

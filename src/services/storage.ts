@@ -1,16 +1,8 @@
 import { kvs, WhereConditions } from '@forge/kvs';
-import {
-  DEFAULT_BUFFER_MINUTES,
-  FacilityPresetId,
-  PermitRecord,
-} from '../core';
+import { DEFAULT_BUFFER_MINUTES } from '../core';
+import type { FacilityPresetId, PermitRecord, ProjectFacilitySettings } from '../core';
 
-export interface ProjectFacilitySettings {
-  projectKey: string;
-  presetId: FacilityPresetId;
-  bufferMinutes: number;
-  updatedAt: string;
-}
+export type { ProjectFacilitySettings } from '../core';
 
 export interface StorageAdapter {
   get<T>(key: string): Promise<T | undefined>;
@@ -22,7 +14,8 @@ export interface StorageAdapter {
 const MAX_PROJECT_PERMITS = 200;
 const MAX_KVS_VALUE_BYTES = 200_000; // Safe margin below Forge KVS 240 KB per-value limit
 
-// In-process per-project serialization queue for legacy single-key adapters that omit listByPrefix
+// In-process per-project serialization queue for custom legacy StorageAdapters that omit
+// `listByPrefix`. Production Forge KVS always uses per-permit keys and never relies on this queue.
 const projectWriteQueues = new Map<string, Promise<unknown>>();
 
 async function withProjectWriteLock<T>(projectKey: string, task: () => Promise<T>): Promise<T> {
@@ -46,6 +39,7 @@ function measureJsonUtf8Bytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), 'utf8');
 }
 
+/** Legacy single-key adapter budget guard (Forge KVS uses per-permit values). */
 function enforceKvsByteBudget(
   normalizedProject: string,
   map: Record<string, PermitRecord>,
@@ -268,7 +262,13 @@ export async function upsertProjectPermit(
       );
     }
     await storage.set(permitItemKey(normalizedProject, normalizedKey), record);
-    return listProjectPermits(normalizedProject, storage);
+    const listed = await listProjectPermits(normalizedProject, storage);
+    // Read-your-own-writes overlay: Forge KVS query indexes can be briefly eventually consistent.
+    const byIssueKey = new Map(listed.map((permit) => [permit.issueKey, permit]));
+    byIssueKey.set(normalizedKey, record);
+    return Array.from(byIssueKey.values()).sort((a, b) =>
+      a.startTime.localeCompare(b.startTime),
+    );
   }
 
   return withProjectWriteLock(normalizedProject, async () => {

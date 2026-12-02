@@ -1,6 +1,7 @@
 import React from 'react';
 import type { PermitRecord, SiteSafetyBriefing } from '../types';
-import { formatRelationBadge, formatUtcWindow, openJiraIssue } from '../utils';
+import { formatRelationBadge, formatUtcWindow } from '../utils';
+import { IssueKeyLink } from './IssueKeyLink';
 
 interface CollisionsPanelProps {
   briefing: SiteSafetyBriefing;
@@ -97,13 +98,7 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
                     </td>
                     <td>
                       <div className="sg-pair-cell">
-                        <button
-                          type="button"
-                          className="sg-issue-link"
-                          onClick={() => openJiraIssue(c.permitA)}
-                        >
-                          {c.permitA} ↗
-                        </button>
+                        <IssueKeyLink issueKey={c.permitA} />
                         <button
                           type="button"
                           className="sg-link-subtle"
@@ -111,21 +106,21 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
                         >
                           Inspect
                         </button>
-                        <span className="sg-pair-sep">×</span>
-                        <button
-                          type="button"
-                          className="sg-issue-link"
-                          onClick={() => openJiraIssue(c.permitB)}
-                        >
-                          {c.permitB} ↗
-                        </button>
-                        <button
-                          type="button"
-                          className="sg-link-subtle"
-                          onClick={() => onSelectPermit(c.permitB)}
-                        >
-                          Inspect
-                        </button>
+                        {c.permitA === c.permitB ? (
+                          <span className="sg-pair-sep">· Intra-Permit Scope</span>
+                        ) : (
+                          <>
+                            <span className="sg-pair-sep">×</span>
+                            <IssueKeyLink issueKey={c.permitB} />
+                            <button
+                              type="button"
+                              className="sg-link-subtle"
+                              onClick={() => onSelectPermit(c.permitB)}
+                            >
+                              Inspect
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                     <td className="sg-reason-cell">{c.reason}</td>
@@ -145,13 +140,7 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
           <div className="sg-expiring-list">
             {expiringWithinTwoHours.map((p) => (
               <div key={p.issueKey} className="sg-expiring-chip">
-                <button
-                  type="button"
-                  className="sg-issue-link"
-                  onClick={() => openJiraIssue(p.issueKey)}
-                >
-                  {p.issueKey} ↗
-                </button>
+                <IssueKeyLink issueKey={p.issueKey} />
                 <span className="sg-expiring-name">{p.title}</span>
                 <span className="sg-expiring-time">
                   {formatUtcWindow(p.startTime, p.endTime)}
@@ -170,13 +159,7 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
           <div className="sg-expiring-list">
             {overduePermits.map((p) => (
               <div key={p.issueKey} className="sg-expiring-chip">
-                <button
-                  type="button"
-                  className="sg-issue-link"
-                  onClick={() => openJiraIssue(p.issueKey)}
-                >
-                  {p.issueKey} ↗
-                </button>
+                <IssueKeyLink issueKey={p.issueKey} />
                 <span className="sg-expiring-name">{p.title}</span>
                 <span className="sg-expiring-time">
                   {formatUtcWindow(p.startTime, p.endTime)}

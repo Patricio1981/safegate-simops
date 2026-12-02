@@ -55,6 +55,13 @@ export interface FacilityConfig {
   zones: ZoneNode[];
 }
 
+export interface ProjectFacilitySettings {
+  projectKey: string;
+  presetId: FacilityPresetId;
+  bufferMinutes: number;
+  updatedAt: string;
+}
+
 export interface ChecklistItem {
   id: string;
   hazard: HazardClass;
