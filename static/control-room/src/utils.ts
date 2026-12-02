@@ -35,8 +35,9 @@ export function formatRelationBadge(relation: Exclude<ZoneRelation, 'NONE'>): {
     case 'SAME_ZONE':
       return { label: 'SAME ZONE', tone: 'same' };
     case 'VERTICAL_ABOVE':
+      return { label: 'VERTICAL ABOVE', tone: 'vertical' };
     case 'VERTICAL_BELOW':
-      return { label: 'VERTICAL DROP', tone: 'vertical' };
+      return { label: 'VERTICAL BELOW', tone: 'vertical' };
     case 'ADJACENT_ZONE':
       return { label: 'ADJACENT', tone: 'adjacent' };
   }

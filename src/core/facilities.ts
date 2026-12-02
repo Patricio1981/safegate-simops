@@ -69,11 +69,11 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
       level: 'GROUND',
       adjacentZones: ['DC_HALL_A', 'DC_UPS_ROOM'],
       zonesBelow: [],
-      zonesAbove: [],
+      zonesAbove: ['DC_ROOF_CHILLER'],
     },
     {
       id: 'DC_UPS_ROOM',
-      name: 'UPS & High-Voltage Switchgear Room',
+      name: 'UPS, Battery & Medium-Voltage Switchgear Room',
       level: 'GROUND',
       adjacentZones: ['DC_HALL_B'],
       zonesBelow: [],
@@ -84,7 +84,7 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
       name: 'Rooftop Chiller & Crane Deck',
       level: 'ROOF',
       adjacentZones: [],
-      zonesBelow: ['DC_HALL_A'],
+      zonesBelow: ['DC_HALL_A', 'DC_HALL_B'],
       zonesAbove: [],
     },
     {

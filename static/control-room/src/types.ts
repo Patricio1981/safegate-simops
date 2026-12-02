@@ -68,6 +68,8 @@ export interface PermitRecord {
   status: PermitLifecycleStatus;
   completedChecklistIds: string[];
   supervisorSignOff?: boolean;
+  supervisorName?: string;
+  issuedBy?: string;
   mitigationNotes?: string;
   assignee?: string;
   team?: string;
@@ -118,6 +120,7 @@ export interface SiteSafetyBriefing {
   prohibitedPairsCount: number;
   restrictedPairsCount: number;
   expiringWithinTwoHours: PermitRecord[];
+  overduePermits: PermitRecord[];
   redZones: string[];
   activeConflicts: ActiveBriefingConflict[];
 }

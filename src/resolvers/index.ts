@@ -17,22 +17,36 @@ const resolver = new Resolver();
 function resolveIssueContext(req: {
   payload?: Record<string, unknown>;
   context?: {
+    accountId?: string;
     extension?: {
       issue?: { key?: string };
       project?: { key?: string };
     };
   };
 }) {
-  const issueKey =
-    (typeof req.payload?.issueKey === 'string' && req.payload.issueKey.trim()) ||
-    req.context?.extension?.issue?.key ||
-    '';
-  const projectKey =
-    (typeof req.payload?.projectKey === 'string' && req.payload.projectKey.trim()) ||
-    req.context?.extension?.project?.key ||
-    (issueKey ? issueKey.split('-')[0] : '');
+  const contextIssueKey = req.context?.extension?.issue?.key?.trim() || '';
+  const payloadIssueKey =
+    typeof req.payload?.issueKey === 'string' ? req.payload.issueKey.trim() : '';
+  const issueKey = contextIssueKey || payloadIssueKey;
 
-  return { issueKey, projectKey };
+  const contextProjectKey = req.context?.extension?.project?.key?.trim() || '';
+  const payloadProjectKey =
+    typeof req.payload?.projectKey === 'string' ? req.payload.projectKey.trim() : '';
+  const projectKey =
+    contextProjectKey || payloadProjectKey || (issueKey ? issueKey.split('-')[0] : '');
+
+  if (
+    contextProjectKey &&
+    issueKey &&
+    issueKey.split('-')[0]?.toUpperCase() !== contextProjectKey.toUpperCase()
+  ) {
+    throw new Error(
+      `Cross-project issue access denied: issue "${issueKey}" does not belong to project "${contextProjectKey}".`,
+    );
+  }
+
+  const accountId = req.context?.accountId?.trim() || '';
+  return { issueKey, projectKey, accountId };
 }
 
 resolver.define('getSkeletonStatus', (req) => {
@@ -68,6 +82,7 @@ resolver.define('savePermitParameters', async (req) => {
     team?: string;
     completedChecklistIds?: string[];
     supervisorSignOff?: boolean;
+    supervisorName?: string;
     mitigationNotes?: string;
   };
 
@@ -84,12 +99,13 @@ resolver.define('savePermitParameters', async (req) => {
       ? p.completedChecklistIds
       : undefined,
     supervisorSignOff: p.supervisorSignOff,
+    supervisorName: p.supervisorName,
     mitigationNotes: p.mitigationNotes,
   });
 });
 
 resolver.define('approveAndIssuePermit', async (req) => {
-  const { issueKey, projectKey } = resolveIssueContext(req);
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
     throw new Error('Missing Jira issueKey or projectKey.');
   }
@@ -97,6 +113,7 @@ resolver.define('approveAndIssuePermit', async (req) => {
   const p = (req.payload ?? {}) as {
     completedChecklistIds?: string[];
     supervisorSignOff?: boolean;
+    supervisorName?: string;
     mitigationNotes?: string;
     actorName?: string;
   };
@@ -106,13 +123,14 @@ resolver.define('approveAndIssuePermit', async (req) => {
     projectKey,
     completedChecklistIds: Array.isArray(p.completedChecklistIds) ? p.completedChecklistIds : [],
     supervisorSignOff: Boolean(p.supervisorSignOff),
+    supervisorName: p.supervisorName,
     mitigationNotes: p.mitigationNotes,
-    actorName: p.actorName,
+    actorName: p.actorName?.trim() || (accountId ? `Jira Account ${accountId}` : undefined),
   });
 });
 
 resolver.define('applySafeWindow', async (req) => {
-  const { issueKey, projectKey } = resolveIssueContext(req);
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
     throw new Error('Missing Jira issueKey or projectKey.');
   }
@@ -132,12 +150,12 @@ resolver.define('applySafeWindow', async (req) => {
     projectKey,
     startTime: p.startTime,
     endTime: p.endTime,
-    actorName: p.actorName,
+    actorName: p.actorName?.trim() || (accountId ? `Jira Account ${accountId}` : undefined),
   });
 });
 
 resolver.define('cancelPermit', async (req) => {
-  const { issueKey, projectKey } = resolveIssueContext(req);
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
     throw new Error('Missing Jira issueKey or projectKey.');
   }
@@ -147,7 +165,7 @@ resolver.define('cancelPermit', async (req) => {
     issueKey,
     projectKey,
     reason: p.reason,
-    actorName: p.actorName,
+    actorName: p.actorName?.trim() || (accountId ? `Jira Account ${accountId}` : undefined),
   });
 });
 

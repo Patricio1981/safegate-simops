@@ -5,19 +5,21 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
     {
       id: 'hw_gas_test',
       hazard: 'HOT_WORK',
-      label: 'Continuous gas test verified (< 10% LEL)',
+      label: 'Continuous gas test verified gas-free (0% LEL) with calibrated detector',
       mandatory: true,
     },
     {
       id: 'hw_fire_watch',
       hazard: 'HOT_WORK',
-      label: 'Dedicated fire watch assigned for work + 60 min post-work',
+      label:
+        'Dedicated fire watch assigned for work + post-work watch (min 30 min OSHA 1910.252 / 60 min NFPA 51B)',
       mandatory: true,
     },
     {
       id: 'hw_combustibles_cleared',
       hazard: 'HOT_WORK',
-      label: 'Combustibles cleared or shielded within 11m radius',
+      label:
+        'Combustibles cleared/shielded within 11m (35ft), floor/wall openings & drains sealed, and fire extinguisher staged',
       mandatory: true,
     },
   ],
@@ -25,13 +27,14 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
     {
       id: 'fl_isolation_blind',
       hazard: 'FLAMMABLE_LINE',
-      label: 'Positive isolation / spade blind verified',
+      label: 'Positive isolation / double block & bleed or spade blind verified',
       mandatory: true,
     },
     {
       id: 'fl_purge_inert',
       hazard: 'FLAMMABLE_LINE',
-      label: 'Line depressurized, drained, and purged to < 10% LEL',
+      label:
+        'Line depressurized (zero energy at bleed), drained, and purged gas-free (0% LEL; IR/O2 verified if N2-inerted)',
       mandatory: true,
     },
     {
@@ -43,35 +46,49 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
   ],
   CONFINED_SPACE: [
     {
+      id: 'cs_isolation_ventilation',
+      hazard: 'CONFINED_SPACE',
+      label:
+        'All process/energy lines entering space isolated (LOTO/blinded) & continuous mechanical ventilation verified',
+      mandatory: true,
+    },
+    {
       id: 'cs_atmosphere_test',
       hazard: 'CONFINED_SPACE',
-      label: 'Atmosphere logged: O2 (19.5–23.5%), LEL (<10%), H2S/CO safe',
+      label: 'Atmosphere logged: O2 (19.5–23.5%), LEL (<10% cold entry), H2S/CO safe',
       mandatory: true,
     },
     {
       id: 'cs_rescue_plan',
       hazard: 'CONFINED_SPACE',
-      label: 'Standby attendant & confined-space rescue plan ready',
+      label: 'Dedicated standby attendant & non-entry/emergency confined-space rescue plan ready',
       mandatory: true,
     },
     {
       id: 'cs_entry_log',
       hazard: 'CONFINED_SPACE',
-      label: 'Entrant sign-in/out log initialized',
+      label: 'Entrant sign-in/out log & attendant comms initialized',
       mandatory: true,
     },
   ],
   ELECTRICAL_LOTO: [
     {
-      id: 'el_zero_energy',
+      id: 'el_loto_applied',
       hazard: 'ELECTRICAL_LOTO',
-      label: 'Live-Dead-Live zero-energy verification completed',
+      label: 'Personal locks and LOTO tags applied at all energy isolation points',
       mandatory: true,
     },
     {
-      id: 'el_loto_applied',
+      id: 'el_stored_energy_ppe',
       hazard: 'ELECTRICAL_LOTO',
-      label: 'Personal locks and LOTO tags applied at all isolation points',
+      label:
+        'Stored energy discharged/grounded (capacitors, springs, DC bus) & arc-flash/shock PPE worn for verification',
+      mandatory: true,
+    },
+    {
+      id: 'el_zero_energy',
+      hazard: 'ELECTRICAL_LOTO',
+      label: 'Live-Dead-Live zero-energy verification completed at point of work',
       mandatory: true,
     },
   ],
@@ -79,13 +96,20 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
     {
       id: 'oc_lift_plan',
       hazard: 'OVERHEAD_CRANE',
-      label: 'Engineered lift plan & rigging load rating verified',
+      label: 'Engineered lift plan, rigging inspection & rated load capacity verified',
+      mandatory: true,
+    },
+    {
+      id: 'oc_crew_wind',
+      hazard: 'OVERHEAD_CRANE',
+      label:
+        'Certified crane operator, dedicated signalperson comms & wind/weather limits verified',
       mandatory: true,
     },
     {
       id: 'oc_barricade_below',
       hazard: 'OVERHEAD_CRANE',
-      label: 'Drop zone and underneath areas barricaded and cleared',
+      label: 'Drop zone and underneath areas barricaded and cleared of all personnel',
       mandatory: true,
     },
   ],
@@ -93,13 +117,21 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
     {
       id: 'pn_exclusion_zone',
       hazard: 'PRESSURE_NDT',
-      label: 'Blast / radiation exclusion perimeter established',
+      label: 'Controlled blast / ionizing radiation exclusion perimeter (<2 mrem/hr) barricaded',
       mandatory: true,
     },
     {
       id: 'pn_relief_verified',
       hazard: 'PRESSURE_NDT',
-      label: 'Pressure relief valves & calibrated gauges verified',
+      label:
+        'Pressure test: relief valves, calibrated gauges & stored-energy limits verified (confirm N/A if radiography-only)',
+      mandatory: true,
+    },
+    {
+      id: 'pn_radiation_controls',
+      hazard: 'PRESSURE_NDT',
+      label:
+        'Radiography NDT: calibrated survey meter, personal dosimetry & 2-person boundary surveillance active (10 CFR 34.41; confirm N/A if pressure-test-only)',
       mandatory: true,
     },
   ],

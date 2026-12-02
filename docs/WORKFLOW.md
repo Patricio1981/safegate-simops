@@ -83,30 +83,25 @@ Split strictly into:
   - *Track A:* Storage/Jira sync services + `jira:issuePanel` (UI Kit).
   - *Track B:* `jira:projectPage` Control Room (Custom UI React + 1-click Demo Seeder, high visual polish).
   - *Track C:* `rovo:agent` + `rovo:mcp` + versioned `prompts/` + `SKILL.md` (with mandatory confirmation before mutating Jira issues).
-- **H4 — Audit, Held-Out Eval & Polish (Dec 14–16):** Full security/app/cost audit, locked `held-out` run, Browser QA as judge, UI polish, and **3-Judge Adversarial Panel #1 (Pre-Code-Freeze)**. **Code Freeze: Dec 17.**
-- **H5 — Submission Package (Dec 18–21):** Record < 3-min YouTube demo, finalize `docs/INSTALL.md` and `docs/AI_USAGE.md`, clean-room install test via *"Start sharing your app"*, **3-Judge Adversarial Panel #2 (Pre-Devpost Submission)**, and submit on Devpost by **Dec 21** (24h buffer).
+- **H4 — Domain Safety Audit, Tech Audit & Polish (Dec 14–16):**
+  1. **Stage 1 — Independent Industrial Safety & SIMOPS Domain Audit (`simops-domain-auditor`):** Isolated professional audit across 5 safety/operations disciplines (see `docs/DOMAIN_AUDITOR_CHARTER.md`) issuing a binding `PASS`/`FAIL` and surgical corrections.
+  2. **Technical Forge Audit & Held-Out Eval:** `forge-app-review`, `forge-security-review`, `forge-cost-optimizer`, locked `RUN_HELDOUT=1 npm test`, and live Browser QA on `one-atlas-txyi.atlassian.net`. **Code Freeze: Dec 17.**
+- **H5 — Submission Package & Codegeist Judges Panel (Dec 18–21):** Record < 3-min YouTube demo, finalize `docs/INSTALL.md` and `docs/AI_USAGE.md`, clean-room install test via *"Start sharing your app"*, run **Stage 2 — Adversarial Codegeist 2026 Judges Panel (Pre-Devpost Submission)**, and submit on Devpost by **Dec 21** (24h buffer).
 
 ---
 
-## 6. Adversarial 3-Judge Panel (Pre-Mortem Quality Gate)
+## 6. Two-Stage Independent Quality Gates
 
-To prevent blind spots and over-optimism while preserving token/quota budget, run an **independent, clean-context 3-Judge Adversarial Panel** at **exactly two gates**:
-1. **Gate 1 — End of H4 (before Dec 17 Code Freeze):** Audits code, `manifest.yml`, live Jira screenshots, `SKILL.md`, and `docs/INSTALL.md`.
-2. **Gate 2 — End of H5 (before Dec 21 Devpost Submission):** Audits final release build, clean-room install results, Devpost pitch text, and `< 3 min` demo script/video checklist.
+To keep professional domain rigor strictly separate from hackathon judging, SafeGate SIMOPS uses **two isolated, clean-context audit stages**:
 
-### Mandatory Pre-Mortem Format
-Each judge runs in a **clean read-only context** (zero builder bias), inspects **real repository evidence only** (code, manifest, live screenshots, docs, script), and **MUST output**:
-- **Top 3 concrete reasons why they would NOT award SafeGate SIMOPS a prize**, citing exact file paths, line numbers, screenshots, or missing judge flows.
-- **Severity rating (`BLOCKER` / `HIGH` / `MEDIUM`)** and minimal concrete fix for each finding.
-- Every `BLOCKER` must be resolved before crossing the gate.
+### Stage 1 — Independent Domain Safety & Operations Auditor (During H4, Pre-Code-Freeze)
+- **Charter & Bibliography:** Fully specified in `docs/DOMAIN_AUDITOR_CHARTER.md`.
+- **Isolation:** Runs in a clean, read-only subagent (`simops-domain-auditor`) strictly anchored to **5 professional disciplines** (PTW Coordinator, HSE Engineer, Electrical/LOTO Specialist, Hyperscale Data Center Facility Manager, Process Safety & Mechanical Integrity/NDT Specialist) and verified public standards (*OSHA 1910.252/146/147/119/1096, NFPA 51B/70E/75/855/110, ASME B30/PCC-2, 10 CFR Part 34, IOGP 577, UK HSE HSG250, Uptime Institute*).
+- **Authority:** Decides **`PASS` / `CONDITIONAL PASS` / `FAIL`** strictly on safety/operational validity — zero hackathon leniency — and lists exact surgical corrections. Every `CRITICAL` and `HIGH` finding must be fixed and re-verified before Code Freeze.
+- **Transparency rule:** Explicitly record in `docs/AI_USAGE.md` that this AI-assisted domain audit enforces strict public-standard cross-checking and **does not replace certified human EHS/safety sign-off**.
 
-### Panel Composition
-1. **Judge 1 — Atlassian / Forge Staff Engineer**
-   - Evaluates strictly through `.gemini/skills/` (`forge-app-review`, `forge-security-review`, `forge-cost-optimizer`).
-   - Checks *Runs on Atlassian* eligibility, minimal scopes (`read:jira-work`, `write:jira-work`, `storage:app`), zero paid Forge LLM calls, UI Kit 2 / Custom UI CSP compliance, tamper-resistant governance, and true zero-config installation.
-2. **Judge 2 — Rovo & Atlassian MCP Product Manager**
-   - Evaluates cross-team Jira context value, real end-to-end execution of `rovo:mcp` (read-only external posture) + `SKILL.md` from an external MCP client, `rovo:skill` confirmation guardrails, graceful degradation on sites without Rovo, and clarity of the first 30 seconds of the demo pitch/video.
-3. **Judge 3 — Specialized Industries & Safety Operations Specialist**
-   - Audits the 6×6 SIMOPS matrix, spatial/vertical propagation rules, mandatory checklists, and Shift Coordinator UX through **4 domain lenses**: (a) Permit-to-Work (PTW) Coordination, (b) HSE Safety Engineering, (c) Electrical / LOTO Maintenance, and (d) Hyperscale Data Center Operations.
-   - Must cross-check every cited rule against **verified public standards** (**OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147**, **NFPA 51B (2019/2024)**, **NFPA 70E**, **ASME B30**, **IOGP Report 577**).
-   - **Transparency rule:** Explicitly record in `docs/AI_USAGE.md` that this panel is an AI-assisted adversarial audit and **does not replace certified human EHS/safety validation**.
+### Stage 2 — Adversarial Codegeist 2026 Hackathon Judges Panel (End of H4 / H5, Pre-Submission)
+Runs only **after** Stage 1 passes and the app is deployed with live screenshots, `docs/INSTALL.md`, `SKILL.md`, and pitch/demo materials ready. Each judge runs in a **clean read-only context** and **MUST output** the **Top 3 concrete reasons why they would NOT award SafeGate SIMOPS a prize** (`BLOCKER` / `HIGH` / `MEDIUM`) citing real evidence:
+1. **Judge 1 — Atlassian / Forge Staff Engineer:** Evaluates via `.gemini/skills/` (`forge-app-review`, `forge-security-review`, `forge-cost-optimizer`), *Runs on Atlassian* eligibility, minimal scopes, CSP compliance, tamper-resistant governance, and true zero-config installation.
+2. **Judge 2 — Rovo & Atlassian MCP Product Manager:** Evaluates cross-team Jira context value, end-to-end execution of `rovo:mcp` (read-only external posture) + `SKILL.md`, `rovo:skill` confirmation guardrails, graceful degradation without Rovo, and first-30-second pitch clarity.
+3. **Judge 3 — Devpost Specialized Industries & Impact Judge:** Evaluates *Quality of the Idea*, *Implementation*, *Potential Impact*, real-world industry credibility (cross-checking against Stage 1 audit clearance), and `< 3 min` demo video storytelling.

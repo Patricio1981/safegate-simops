@@ -18,16 +18,24 @@ import {
 
 const VALID_HAZARD_SET = new Set<string>(HAZARD_CLASSES);
 
-function parseHazardsCsv(raw?: string): HazardClass[] {
-  if (!raw || typeof raw !== 'string') return [];
-  return Array.from(
+function parseHazardsCsv(raw?: string): {
+  validHazards: HazardClass[];
+  unknownHazards: string[];
+} {
+  if (!raw || typeof raw !== 'string') {
+    return { validHazards: [], unknownHazards: [] };
+  }
+  const tokens = Array.from(
     new Set(
       raw
         .split(/[,\s;]+/)
         .map((token) => token.trim().toUpperCase())
-        .filter((token): token is HazardClass => VALID_HAZARD_SET.has(token)),
+        .filter((token) => token.length > 0),
     ),
   );
+  const validHazards = tokens.filter((token): token is HazardClass => VALID_HAZARD_SET.has(token));
+  const unknownHazards = tokens.filter((token) => !VALID_HAZARD_SET.has(token));
+  return { validHazards, unknownHazards };
 }
 
 export interface CheckPermitSafetyInput {
@@ -158,7 +166,28 @@ export async function checkPermitSafetyAction(
   const baseFacility = getFacilityPreset(settings.presetId);
   const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
 
-  const parsedHazards = parseHazardsCsv(payload?.hazards);
+  const { validHazards: parsedHazards, unknownHazards } = parseHazardsCsv(payload?.hazards);
+  if (unknownHazards.length > 0) {
+    return {
+      ok: false,
+      mode: 'PRE_FLIGHT',
+      projectKey,
+      facility: facility.name,
+      verdict: 'INCOMPLETE',
+      simopsStatus: 'INVALID',
+      canApprove: false,
+      deterministic: true,
+      validationErrors: [
+        {
+          code: 'INVALID_HAZARD',
+          field: 'hazards',
+          message: `Unknown hazard class(es): ${unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
+        },
+      ],
+      error: `Fail-closed rejection — unknown hazard class(es): ${unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
+    };
+  }
+
   const candidate: PermitRecord = {
     id: issueKey || 'PROPOSED',
     issueKey: issueKey || 'PROPOSED',
@@ -247,7 +276,16 @@ export async function findSafeWindowAction(
   const existing = issueKey ? existingPermits.find((p) => p.issueKey === issueKey) : undefined;
 
   const zoneId = payload?.zoneId?.trim().toUpperCase() || existing?.zoneId || '';
-  const hazards = payload?.hazards ? parseHazardsCsv(payload.hazards) : (existing?.hazards ?? []);
+  const parsedInputHazards = payload?.hazards ? parseHazardsCsv(payload.hazards) : null;
+  if (parsedInputHazards && parsedInputHazards.unknownHazards.length > 0) {
+    return {
+      ok: false,
+      deterministic: true,
+      error: `Fail-closed rejection — unknown hazard class(es): ${parsedInputHazards.unknownHazards.join(', ')}. Valid hazards: ${HAZARD_CLASSES.join(', ')}.`,
+      windows: [],
+    };
+  }
+  const hazards = parsedInputHazards ? parsedInputHazards.validHazards : (existing?.hazards ?? []);
   const earliestStart =
     payload?.earliestStart?.trim() ||
     existing?.startTime ||
@@ -335,6 +373,13 @@ export async function getSiteSafetyBriefingAction(
       issueKey: p.issueKey,
       title: p.title,
       zoneId: p.zoneId,
+      endTime: p.endTime,
+    })),
+    overduePermits: room.briefing.overduePermits.map((p) => ({
+      issueKey: p.issueKey,
+      title: p.title,
+      zoneId: p.zoneId,
+      status: p.status,
       endTime: p.endTime,
     })),
     generatedAt: room.briefing.generatedAt,

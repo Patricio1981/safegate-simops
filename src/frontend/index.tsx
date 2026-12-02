@@ -36,9 +36,9 @@ const HAZARD_LABELS: Record<HazardClass, string> = {
 
 const RELATION_LABELS: Record<string, string> = {
   SAME_ZONE: 'SAME ZONE',
-  ADJACENT_ZONE: 'ADJACENT ZONE',
-  VERTICAL_ABOVE: 'VERTICAL DROP (ABOVE)',
-  VERTICAL_BELOW: 'VERTICAL (BELOW)',
+  ADJACENT_ZONE: 'ADJACENT',
+  VERTICAL_ABOVE: 'VERTICAL ABOVE',
+  VERTICAL_BELOW: 'VERTICAL BELOW',
 };
 
 const ALL_HAZARD_OPTIONS = (Object.keys(HAZARD_LABELS) as HazardClass[]).map((value) => ({
@@ -98,20 +98,32 @@ function buildUtcWindow(
   dateStr: string,
   startHHMM: string,
   endHHMM: string,
-): { startTime: string; endTime: string; crossesMidnight: boolean } {
+): {
+  startTime: string;
+  endTime: string;
+  crossesMidnight: boolean;
+  sameStartAndEnd: boolean;
+  durationMinutes: number;
+} {
   const startIso = `${dateStr}T${startHHMM}:00.000Z`;
   const startMs = Date.parse(startIso);
   let endIso = `${dateStr}T${endHHMM}:00.000Z`;
   let endMs = Date.parse(endIso);
   let crossesMidnight = false;
+  const sameStartAndEnd = Boolean(startHHMM && endHHMM && startHHMM === endHHMM);
 
-  if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs <= startMs) {
+  if (!sameStartAndEnd && !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs < startMs) {
     endMs += 24 * 60 * 60 * 1000;
     endIso = new Date(endMs).toISOString();
     crossesMidnight = true;
   }
 
-  return { startTime: startIso, endTime: endIso, crossesMidnight };
+  const durationMinutes =
+    !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
+      ? Math.round((endMs - startMs) / 60000)
+      : 0;
+
+  return { startTime: startIso, endTime: endIso, crossesMidnight, sameStartAndEnd, durationMinutes };
 }
 
 function formatUtcWindow(startIso: string, endIso: string): string {
@@ -158,6 +170,7 @@ const App = () => {
   const [team, setTeam] = useState<string>('Operations Crew');
   const [completedChecklistIds, setCompletedChecklistIds] = useState<string[]>([]);
   const [supervisorSignOff, setSupervisorSignOff] = useState<boolean>(false);
+  const [supervisorName, setSupervisorName] = useState<string>('');
   const [mitigationNotes, setMitigationNotes] = useState<string>('');
   const [showEditor, setShowEditor] = useState<boolean>(false);
 
@@ -175,11 +188,13 @@ const App = () => {
     if (next.permit) {
       setCompletedChecklistIds(next.permit.completedChecklistIds ?? []);
       setSupervisorSignOff(Boolean(next.permit.supervisorSignOff));
+      setSupervisorName(next.permit.supervisorName ?? '');
       setMitigationNotes(next.permit.mitigationNotes ?? '');
       setShowEditor(false);
     } else {
       setCompletedChecklistIds([]);
       setSupervisorSignOff(false);
+      setSupervisorName('');
       setMitigationNotes('');
       setShowEditor(true);
     }
@@ -230,6 +245,7 @@ const App = () => {
         team: useSuggestedDraft ? draft.team : team,
         completedChecklistIds,
         supervisorSignOff,
+        supervisorName,
         mitigationNotes,
       })) as IssuePermitState;
 
@@ -299,6 +315,7 @@ const App = () => {
       const next = (await invoke('approveAndIssuePermit', {
         completedChecklistIds,
         supervisorSignOff,
+        supervisorName,
         mitigationNotes,
       })) as IssuePermitState & { approved: boolean };
 
@@ -382,7 +399,9 @@ const App = () => {
     requiredChecklist.every((item) => completedChecklistIds.includes(item.id));
   const restrictedReady =
     evaluation?.simopsStatus !== 'RESTRICTED' ||
-    (supervisorSignOff && mitigationNotes.trim().length > 0);
+    (supervisorSignOff &&
+      supervisorName.trim().length > 0 &&
+      mitigationNotes.trim().length > 0);
   const canClickApprove =
     Boolean(permit) &&
     permit?.status !== 'ISSUED' &&
@@ -395,14 +414,28 @@ const App = () => {
   const selectedZoneOption = zoneOptions.find((o) => o.value === zoneId);
   const selectedHazardOptions = ALL_HAZARD_OPTIONS.filter((o) => hazards.includes(o.value));
   const previewWindow = buildUtcWindow(workDate, startHHMM, endHHMM);
+  const hasHotWorkWithShortBuffer =
+    (permit?.hazards.includes('HOT_WORK') || hazards.includes('HOT_WORK')) &&
+    state.settings.bufferMinutes < 60;
 
   return (
     <Stack space="space.200">
       {/* Header Status Bar */}
-      <Inline spread="space-between" alignBlock="center">
-        <Inline space="space.100" alignBlock="center">
+      <Stack space="space.100">
+        <Inline spread="space-between" alignBlock="center" shouldWrap rowSpace="space.050">
           <Heading as="h3">SafeGate SIMOPS</Heading>
+          <Button
+            appearance="subtle"
+            spacing="compact"
+            onClick={() => void loadState()}
+            isDisabled={busyAction !== null}
+          >
+            Refresh
+          </Button>
+        </Inline>
+        <Inline space="space.100" alignBlock="center" shouldWrap rowSpace="space.050">
           <Lozenge
+            maxWidth="100%"
             appearance={
               state.isConfigured
                 ? getDecisionLozengeAppearance(evaluation?.decision)
@@ -413,6 +446,7 @@ const App = () => {
           </Lozenge>
           {permit && (
             <Lozenge
+              maxWidth="100%"
               appearance={
                 permit.status === 'ISSUED'
                   ? 'success'
@@ -425,21 +459,19 @@ const App = () => {
             </Lozenge>
           )}
         </Inline>
-        <Inline space="space.100" alignBlock="center">
-          <Button
-            appearance="subtle"
-            spacing="compact"
-            onClick={() => void loadState()}
-            isDisabled={busyAction !== null}
-          >
-            Refresh
-          </Button>
-        </Inline>
-      </Inline>
+      </Stack>
 
       <Text size="small" color="color.text.subtlest">
-        {`${state.facility.name} · ${state.settings.bufferMinutes} min purge/cooldown buffer · ${state.totalProjectPermits} project permit(s) tracked`}
+        {`${state.facility.name} · ${state.settings.bufferMinutes} min minimum inter-permit separation buffer · ${state.totalProjectPermits} project permit(s) tracked`}
       </Text>
+
+      {hasHotWorkWithShortBuffer && (
+        <SectionMessage appearance="warning" title="NFPA 51B Post-Hot-Work Fire-Watch Advisory">
+          <Text size="small">
+            {`Active site buffer is ${state.settings.bufferMinutes} min (OSHA 29 CFR 1910.252(a)(2)(iii) federal minimum). NFPA 51B (2019/2024) specifies a 60-min post-hot-work fire watch — increase Safety Buffer Policy to 60 min in Control Room if NFPA 51B governs this facility.`}
+          </Text>
+        </SectionMessage>
+      )}
 
       {/* Error / Action Feedback */}
       {error && (
@@ -503,12 +535,12 @@ const App = () => {
                 {evaluation.conflicts.map((conflict) => (
                   <Box key={`${conflict.conflictingIssueKey}-${conflict.candidateHazard}`} xcss={conflictItemStyle}>
                     <Stack space="space.050">
-                      <Inline space="space.100" alignBlock="center">
+                      <Inline space="space.100" alignBlock="center" shouldWrap rowSpace="space.050">
                         <Link href={`/browse/${conflict.conflictingIssueKey}`} openNewTab>
                           {conflict.conflictingIssueKey}
                         </Link>
-                        <Lozenge appearance="removed">{conflict.severity}</Lozenge>
-                        <Lozenge appearance="default">
+                        <Lozenge maxWidth="100%" appearance="removed">{conflict.severity}</Lozenge>
+                        <Lozenge maxWidth="100%" appearance="default">
                           {RELATION_LABELS[conflict.relation] ?? conflict.relation}
                         </Lozenge>
                       </Inline>
@@ -532,12 +564,12 @@ const App = () => {
                 {evaluation.conflicts.map((conflict) => (
                   <Box key={`${conflict.conflictingIssueKey}-${conflict.candidateHazard}`} xcss={restrictedItemStyle}>
                     <Stack space="space.050">
-                      <Inline space="space.100" alignBlock="center">
+                      <Inline space="space.100" alignBlock="center" shouldWrap rowSpace="space.050">
                         <Link href={`/browse/${conflict.conflictingIssueKey}`} openNewTab>
                           {conflict.conflictingIssueKey}
                         </Link>
-                        <Lozenge appearance="moved">{conflict.severity}</Lozenge>
-                        <Lozenge appearance="default">
+                        <Lozenge maxWidth="100%" appearance="moved">{conflict.severity}</Lozenge>
+                        <Lozenge maxWidth="100%" appearance="default">
                           {RELATION_LABELS[conflict.relation] ?? conflict.relation}
                         </Lozenge>
                       </Inline>
@@ -577,6 +609,8 @@ const App = () => {
                     key={slot.startTime}
                     spread="space-between"
                     alignBlock="center"
+                    shouldWrap
+                    rowSpace="space.100"
                   >
                     <Text>{formatUtcWindow(slot.startTime, slot.endTime)}</Text>
                     <LoadingButton
@@ -597,7 +631,7 @@ const App = () => {
           {/* Current Permit Summary + Edit Toggle */}
           <Box xcss={cardStyle}>
             <Stack space="space.100">
-              <Inline spread="space-between" alignBlock="center">
+              <Inline spread="space-between" alignBlock="center" shouldWrap rowSpace="space.050">
                 <Heading as="h4">Permit Parameters</Heading>
                 <Button
                   appearance="subtle"
@@ -658,18 +692,20 @@ const App = () => {
               />
             </Stack>
 
-            <Inline space="space.100" alignBlock="end">
-              <Stack space="space.050">
-                <Label labelFor="sg-date">Shift Date (UTC)</Label>
-                <DatePicker
-                  id="sg-date"
-                  value={workDate}
-                  onChange={(val) => setWorkDate(val)}
-                />
-              </Stack>
+            <Stack space="space.050">
+              <Label labelFor="sg-date">Shift Date (UTC)</Label>
+              <DatePicker
+                id="sg-date"
+                value={workDate}
+                onChange={(val) => setWorkDate(val)}
+              />
+            </Stack>
+
+            <Inline space="space.150" rowSpace="space.100" alignBlock="end" shouldWrap>
               <Stack space="space.050">
                 <Label labelFor="sg-start">Start (UTC)</Label>
                 <TimePicker
+                  id="sg-start"
                   value={startHHMM}
                   times={TIME_SLOTS}
                   timeFormat="HH:mm"
@@ -679,6 +715,7 @@ const App = () => {
               <Stack space="space.050">
                 <Label labelFor="sg-end">End (UTC)</Label>
                 <TimePicker
+                  id="sg-end"
                   value={endHHMM}
                   times={TIME_SLOTS}
                   timeFormat="HH:mm"
@@ -686,10 +723,24 @@ const App = () => {
                 />
               </Stack>
             </Inline>
-            {previewWindow.crossesMidnight && (
+            {previewWindow.sameStartAndEnd && (
+              <SectionMessage appearance="error" title="Invalid Zero-Length Shift Window">
+                <Text size="small">
+                  Start (UTC) and End (UTC) cannot be identical. Select distinct start and end times (single-shift permits should not exceed 12 hours without handover revalidation).
+                </Text>
+              </SectionMessage>
+            )}
+            {previewWindow.crossesMidnight && !previewWindow.sameStartAndEnd && (
               <HelperMessage>
                 End time is earlier than start time — automatically scheduled across UTC midnight (+1 day).
               </HelperMessage>
+            )}
+            {previewWindow.durationMinutes > 12 * 60 && !previewWindow.sameStartAndEnd && (
+              <SectionMessage appearance="warning" title="Extended Shift Handover Revalidation (> 12h)">
+                <Text size="small">
+                  {`Selected window spans ${(previewWindow.durationMinutes / 60).toFixed(1)} hours. Per UK HSE HSG250 & IOGP Report 577, permits exceeding a 12-hour shift require formal oncoming Shift Supervisor handover revalidation.`}
+                </Text>
+              </SectionMessage>
             )}
 
             <Stack space="space.050">
@@ -702,11 +753,17 @@ const App = () => {
               />
             </Stack>
 
-            <Inline space="space.100">
+            <Inline space="space.100" rowSpace="space.100" shouldWrap>
               <LoadingButton
                 appearance="primary"
                 isLoading={busyAction === 'save'}
-                isDisabled={busyAction !== null || !zoneId || hazards.length === 0 || !workDate}
+                isDisabled={
+                  busyAction !== null ||
+                  !zoneId ||
+                  hazards.length === 0 ||
+                  !workDate ||
+                  previewWindow.sameStartAndEnd
+                }
                 onClick={() => void handleSaveParameters(false)}
               >
                 Save & Evaluate SIMOPS
@@ -725,9 +782,9 @@ const App = () => {
       {state.isConfigured && permit && evaluation && permit.status !== 'CANCELLED' && (
         <Box xcss={cardStyle}>
           <Stack space="space.150">
-            <Inline spread="space-between" alignBlock="center">
+            <Inline spread="space-between" alignBlock="center" shouldWrap rowSpace="space.050">
               <Heading as="h4">Mandatory Pre-Work Safety Gate</Heading>
-              <Lozenge appearance={allChecklistDone ? 'success' : 'default'}>
+              <Lozenge maxWidth="100%" appearance={allChecklistDone ? 'success' : 'default'}>
                 {`${completedChecklistIds.length}/${requiredChecklist.length} Verified`}
               </Lozenge>
             </Inline>
@@ -757,6 +814,18 @@ const App = () => {
                   placeholder="Document barriers, continuous gas monitoring, spotters, or group LOTO lockbox ID..."
                   onChange={(e) => setMitigationNotes(e.target.value)}
                 />
+                <Stack space="space.050">
+                  <Label labelFor="sg-supervisor-name">
+                    Authorizing Shift Supervisor (Full Name & Role / ID)
+                  </Label>
+                  <Textfield
+                    id="sg-supervisor-name"
+                    value={supervisorName}
+                    isDisabled={permit.status === 'ISSUED' || busyAction !== null}
+                    placeholder="e.g., M. Alvarez — On-Duty Shift Superintendent"
+                    onChange={(e) => setSupervisorName(e.target.value)}
+                  />
+                </Stack>
                 <Checkbox
                   name="sg-supervisor-signoff"
                   label="Shift Supervisor sign-off confirmed for RESTRICTED simultaneous operations"
@@ -767,7 +836,7 @@ const App = () => {
               </Stack>
             )}
 
-            <Inline space="space.100" alignBlock="center">
+            <Inline space="space.100" rowSpace="space.100" alignBlock="center" shouldWrap>
               <LoadingButton
                 appearance="primary"
                 isLoading={busyAction === 'approve'}
@@ -793,7 +862,7 @@ const App = () => {
                   ? 'Hard safety block: PROHIBITED collisions cannot be overridden. Apply a safe window first.'
                   : !allChecklistDone
                     ? 'Complete every mandatory pre-work checklist item to enable permit issuance.'
-                    : 'Document mitigation controls and confirm supervisor sign-off to enable issuance.'}
+                    : 'Document mitigation controls, enter the authorizing Shift Supervisor name, and confirm sign-off to enable issuance.'}
               </Text>
             )}
           </Stack>

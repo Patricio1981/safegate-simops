@@ -102,12 +102,14 @@ const SAME_ZONE_MATRIX: Record<HazardClass, Record<HazardClass, HazardPairEvalua
       reason: 'Concurrent electrical LOTO permits require multi-craft group lockout coordination.',
     },
     OVERHEAD_CRANE: {
-      compatibility: 'RESTRICTED',
-      reason: 'Crane operation near electrical LOTO requires dedicated spotter and minimum approach clearance.',
+      compatibility: 'PROHIBITED',
+      reason:
+        'Overhead crane lifting in the same bay exposes electrical LOTO personnel and open busbars/switchgear to load swing, dropped rigging, and arc-flash hazards.',
     },
     PRESSURE_NDT: {
-      compatibility: 'RESTRICTED',
-      reason: 'Pressure testing near switchgear requires spray shielding and moisture protection controls.',
+      compatibility: 'PROHIBITED',
+      reason:
+        'High-pressure blast/jet hazard and ionizing radiography radiation prohibit electrical LOTO personnel in the same zone.',
     },
   },
   OVERHEAD_CRANE: {
@@ -124,8 +126,9 @@ const SAME_ZONE_MATRIX: Record<HazardClass, Record<HazardClass, HazardPairEvalua
       reason: 'Overhead crane lifting is prohibited over active confined-space entry points.',
     },
     ELECTRICAL_LOTO: {
-      compatibility: 'RESTRICTED',
-      reason: 'Overhead crane near electrical LOTO requires dedicated spotter and energized-clearance check.',
+      compatibility: 'PROHIBITED',
+      reason:
+        'Overhead crane lifting in the same bay exposes electrical LOTO personnel and open busbars/switchgear to load swing, dropped rigging, and arc-flash hazards.',
     },
     OVERHEAD_CRANE: {
       compatibility: 'PROHIBITED',
@@ -150,8 +153,9 @@ const SAME_ZONE_MATRIX: Record<HazardClass, Record<HazardClass, HazardPairEvalua
       reason: 'Pressure testing / NDT is prohibited while personnel are inside a confined space.',
     },
     ELECTRICAL_LOTO: {
-      compatibility: 'RESTRICTED',
-      reason: 'Pressure testing near electrical LOTO requires spray shielding and boundary controls.',
+      compatibility: 'PROHIBITED',
+      reason:
+        'High-pressure blast/jet hazard and ionizing radiography radiation prohibit electrical LOTO personnel in the same zone.',
     },
     OVERHEAD_CRANE: {
       compatibility: 'PROHIBITED',
@@ -219,6 +223,30 @@ export function evaluateHazardPair(
       };
     }
 
+    // Welding fumes, heat transfer & spark ingress to adjacent confined space (NFPA 51B / OSHA 1910.146)
+    if (
+      (candidateHazard === 'HOT_WORK' && existingHazard === 'CONFINED_SPACE') ||
+      (candidateHazard === 'CONFINED_SPACE' && existingHazard === 'HOT_WORK')
+    ) {
+      return {
+        compatibility: 'RESTRICTED',
+        reason:
+          'Adjacent HOT_WORK requires sealing shared openings, isolating confined-space ventilation intakes, and continuous CO/fume monitoring.',
+      };
+    }
+
+    // Crane boom/load swing & minimum electrical approach clearance across adjacent bays (OSHA 1910.333 / 1926.1408)
+    if (
+      (candidateHazard === 'OVERHEAD_CRANE' && existingHazard === 'ELECTRICAL_LOTO') ||
+      (candidateHazard === 'ELECTRICAL_LOTO' && existingHazard === 'OVERHEAD_CRANE')
+    ) {
+      return {
+        compatibility: 'RESTRICTED',
+        reason:
+          'Adjacent OVERHEAD_CRANE near ELECTRICAL_LOTO requires dedicated signalperson and minimum electrical approach boundary clearance.',
+      };
+    }
+
     return { compatibility: 'ALLOWED', reason: 'No cross-zone hazard propagation between adjacent bays.' };
   }
 
@@ -265,6 +293,22 @@ export function evaluateHazardPair(
     return {
       compatibility: 'RESTRICTED',
       reason: 'Upper FLAMMABLE_LINE requires drip containment and lower-level gas monitoring.',
+    };
+  }
+
+  // Rising buoyant hydrocarbon/purge vapors (methane, H2, N2 displacement) from lower flammable line
+  if (lowerHazard === 'FLAMMABLE_LINE') {
+    if (upperHazard === 'CONFINED_SPACE') {
+      return {
+        compatibility: 'PROHIBITED',
+        reason:
+          'Rising flammable/asphyxiant vapors from lower FLAMMABLE_LINE prohibit CONFINED_SPACE directly above.',
+      };
+    }
+    return {
+      compatibility: 'RESTRICTED',
+      reason:
+        'Lower FLAMMABLE_LINE requires upper-level continuous gas monitoring and ignition-source control.',
     };
   }
 

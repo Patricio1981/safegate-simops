@@ -131,7 +131,7 @@
           "startTime": "2026-12-10T14:00:00Z",
           "endTime": "2026-12-10T16:00:00Z",
           "status": "ISSUED",
-          "completedChecklistIds": ["oc_lift_plan", "oc_barricade_below"]
+          "completedChecklistIds": ["oc_lift_plan", "oc_crew_wind", "oc_barricade_below"]
         }
       ],
       "candidate": {
@@ -167,7 +167,7 @@
           "startTime": "2026-12-10T08:00:00Z",
           "endTime": "2026-12-10T10:00:00Z",
           "status": "ISSUED",
-          "completedChecklistIds": ["el_zero_energy", "el_loto_applied"]
+          "completedChecklistIds": ["el_loto_applied", "el_stored_energy_ppe", "el_zero_energy"]
         }
       ],
       "candidate": {
@@ -205,7 +205,7 @@
           "startTime": "2026-12-10T08:00:00Z",
           "endTime": "2026-12-10T10:00:00Z",
           "status": "ISSUED",
-          "completedChecklistIds": ["el_zero_energy", "el_loto_applied"]
+          "completedChecklistIds": ["el_loto_applied", "el_stored_energy_ppe", "el_zero_energy"]
         }
       ],
       "candidate": {
@@ -425,7 +425,7 @@
           "startTime": "2026-12-10T10:00:00Z",
           "endTime": "2026-12-10T12:00:00Z",
           "status": "ISSUED",
-          "completedChecklistIds": ["el_zero_energy", "el_loto_applied"]
+          "completedChecklistIds": ["el_loto_applied", "el_stored_energy_ppe", "el_zero_energy"]
         }
       ],
       "candidate": {
@@ -633,7 +633,7 @@
           "startTime": "2026-12-10T10:00:00Z",
           "endTime": "2026-12-10T12:00:00Z",
           "status": "ISSUED",
-          "completedChecklistIds": ["oc_lift_plan", "oc_barricade_below"]
+          "completedChecklistIds": ["oc_lift_plan", "oc_crew_wind", "oc_barricade_below"]
         }
       ],
       "candidate": {
@@ -645,7 +645,7 @@
         "startTime": "2026-12-10T10:00:00Z",
         "endTime": "2026-12-10T12:30:00Z",
         "status": "ISSUED",
-        "completedChecklistIds": ["oc_lift_plan", "oc_barricade_below"]
+        "completedChecklistIds": ["oc_lift_plan", "oc_crew_wind", "oc_barricade_below"]
       },
       "expected": {
         "decision": "CLEAR",

@@ -43,8 +43,73 @@ describe('SIMOPS 6x6 Matrix & Zone Graph invariants', () => {
     expect(getZoneRelation(ENERGY_PLANT_FACILITY, 'ZONE_B', 'ZONE_E')).toBe('NONE');
 
     expect(getZoneRelation(DATA_CENTER_FACILITY, 'DC_HALL_A', 'DC_ROOF_CHILLER')).toBe('VERTICAL_ABOVE');
+    expect(getZoneRelation(DATA_CENTER_FACILITY, 'DC_HALL_B', 'DC_ROOF_CHILLER')).toBe('VERTICAL_ABOVE');
     expect(getZoneRelation(DATA_CENTER_FACILITY, 'DC_HALL_A', 'DC_HALL_B')).toBe('ADJACENT_ZONE');
     expect(getZoneRelation(DATA_CENTER_FACILITY, 'DC_HALL_A', 'DC_GEN_YARD')).toBe('NONE');
+  });
+
+  it('enforces Stage 1 industrial safety audit rules (0% LEL, LOTO order, NDT/Crane/HotWork matrix & rising vapor)', () => {
+    // AUD-01: 0% LEL gas-free requirement on HOT_WORK and FLAMMABLE_LINE
+    const hwChecklist = getRequiredChecklist(['HOT_WORK']);
+    expect(hwChecklist.find((c) => c.id === 'hw_gas_test')?.label).toContain('0% LEL');
+    const flChecklist = getRequiredChecklist(['FLAMMABLE_LINE']);
+    expect(flChecklist.find((c) => c.id === 'fl_purge_inert')?.label).toContain('0% LEL');
+
+    // AUD-10: Legal OSHA 1910.147 / NFPA 70E LOTO order (locks -> stored energy/PPE -> Live-Dead-Live)
+    const lotoIds = getRequiredChecklist(['ELECTRICAL_LOTO']).map((c) => c.id);
+    expect(lotoIds).toEqual(['el_loto_applied', 'el_stored_energy_ppe', 'el_zero_energy']);
+
+    // AUD-02 & AUD-06: ELECTRICAL_LOTO x PRESSURE_NDT and x OVERHEAD_CRANE are PROHIBITED in SAME_ZONE
+    expect(evaluateHazardPair('ELECTRICAL_LOTO', 'PRESSURE_NDT', 'SAME_ZONE').compatibility).toBe('PROHIBITED');
+    expect(evaluateHazardPair('PRESSURE_NDT', 'ELECTRICAL_LOTO', 'SAME_ZONE').compatibility).toBe('PROHIBITED');
+    expect(evaluateHazardPair('ELECTRICAL_LOTO', 'OVERHEAD_CRANE', 'SAME_ZONE').compatibility).toBe('PROHIBITED');
+    expect(evaluateHazardPair('OVERHEAD_CRANE', 'ELECTRICAL_LOTO', 'ADJACENT_ZONE').compatibility).toBe('RESTRICTED');
+
+    // AUD-07: HOT_WORK x CONFINED_SPACE in ADJACENT_ZONE is RESTRICTED
+    expect(evaluateHazardPair('HOT_WORK', 'CONFINED_SPACE', 'ADJACENT_ZONE').compatibility).toBe('RESTRICTED');
+
+    // AUD-04: Rising vapor from lower FLAMMABLE_LINE into upper CONFINED_SPACE / ELECTRICAL_LOTO
+    expect(evaluateHazardPair('CONFINED_SPACE', 'FLAMMABLE_LINE', 'VERTICAL_BELOW').compatibility).toBe('PROHIBITED');
+    expect(evaluateHazardPair('ELECTRICAL_LOTO', 'FLAMMABLE_LINE', 'VERTICAL_BELOW').compatibility).toBe('RESTRICTED');
+  });
+
+  it('blocks intra-permit mutually PROHIBITED hazards and multi-day (>24h) windows', () => {
+    const intraConflict = evaluatePermit(
+      {
+        id: 'INTRA-1',
+        issueKey: 'OPS-INTRA',
+        title: 'Weld on Open Fuel Line',
+        zoneId: 'ZONE_B',
+        hazards: ['HOT_WORK', 'FLAMMABLE_LINE'],
+        startTime: '2026-12-10T10:00:00Z',
+        endTime: '2026-12-10T12:00:00Z',
+        status: 'PENDING',
+        completedChecklistIds: getRequiredChecklist(['HOT_WORK', 'FLAMMABLE_LINE']).map((c) => c.id),
+      },
+      [],
+      ENERGY_PLANT_FACILITY,
+    );
+    expect(intraConflict.decision).toBe('PROHIBITED');
+    expect(intraConflict.canApprove).toBe(false);
+    expect(intraConflict.conflicts).toHaveLength(1);
+
+    const multiDay = evaluatePermit(
+      {
+        id: 'LONG-1',
+        issueKey: 'OPS-LONG',
+        title: '36h Unbroken Shift',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T08:00:00Z',
+        endTime: '2026-12-11T20:00:00Z',
+        status: 'PENDING',
+        completedChecklistIds: getRequiredChecklist(['HOT_WORK']).map((c) => c.id),
+      },
+      [],
+      ENERGY_PLANT_FACILITY,
+    );
+    expect(multiDay.decision).toBe('INCOMPLETE');
+    expect(multiDay.validationErrors.some((e) => e.code === 'INVALID_TIME_WINDOW')).toBe(true);
   });
 });
 
@@ -60,7 +125,7 @@ describe('findNextSafeWindow & generateSiteSafetyBriefing', () => {
         startTime: '2026-12-10T09:00:00Z',
         endTime: '2026-12-10T11:00:00Z',
         status: 'ISSUED',
-        completedChecklistIds: ['oc_lift_plan', 'oc_barricade_below'],
+        completedChecklistIds: ['oc_lift_plan', 'oc_crew_wind', 'oc_barricade_below'],
       },
     ];
 
@@ -79,6 +144,7 @@ describe('findNextSafeWindow & generateSiteSafetyBriefing', () => {
     expect(slots).toHaveLength(2);
     expect(slots[0].startTime).toBe('2026-12-10T11:30:00.000Z');
     expect(slots[0].endTime).toBe('2026-12-10T12:30:00.000Z');
+    expect(slots[0].simopsStatus).toBe('CLEAR');
 
     // Re-evaluate proposed slot against the engine to guarantee 100% consistency
     const check = evaluatePermit(
@@ -91,7 +157,7 @@ describe('findNextSafeWindow & generateSiteSafetyBriefing', () => {
         startTime: slots[0].startTime,
         endTime: slots[0].endTime,
         status: 'PENDING',
-        completedChecklistIds: ['el_zero_energy', 'el_loto_applied'],
+        completedChecklistIds: ['el_loto_applied', 'el_stored_energy_ppe', 'el_zero_energy'],
       },
       existing,
       DATA_CENTER_FACILITY,

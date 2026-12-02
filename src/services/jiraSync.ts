@@ -8,6 +8,7 @@ export const SAFEGATE_MANAGED_LABELS = [
   'ptw-issued',
   'ptw-pending',
   'ptw-cancelled',
+  'ptw-expired',
 ] as const;
 
 export const SAFEGATE_ISSUE_PROPERTY_KEY = 'safegate.simops';
@@ -69,8 +70,13 @@ export function computeDesiredLabels(
 ): string[] {
   const labels: string[] = [];
 
-  if (permit.status === 'CANCELLED' || permit.status === 'EXPIRED') {
+  if (permit.status === 'CANCELLED') {
     labels.push('ptw-cancelled');
+    return labels;
+  }
+
+  if (permit.status === 'EXPIRED') {
+    labels.push('ptw-expired');
     return labels;
   }
 
@@ -112,9 +118,20 @@ function buildAuditAdfComment(
     `Deterministic Verdict: ${evaluation.decision} (SIMOPS: ${evaluation.simopsStatus})`,
   ];
 
-  if (options.actorName) {
-    lines.push(`Recorded by: ${options.actorName}`);
+  const actorLabel = options.actorName || permit.issuedBy;
+  if (actorLabel) {
+    lines.push(`Recorded by (Issuing / Acting Authority): ${actorLabel}`);
   }
+  if (evaluation.simopsStatus === 'RESTRICTED' || permit.supervisorName) {
+    lines.push(
+      `Authorizing Shift Supervisor: ${permit.supervisorName || (permit.supervisorSignOff ? 'Confirmed (unnamed)' : 'Pending')}`,
+    );
+  }
+  lines.push(
+    `Verified Pre-Work Checklist (${permit.completedChecklistIds.length}/${evaluation.requiredChecklist.length}): ${
+      permit.completedChecklistIds.length > 0 ? permit.completedChecklistIds.join(', ') : 'None'
+    }`,
+  );
   if (permit.mitigationNotes && evaluation.simopsStatus === 'RESTRICTED') {
     lines.push(`Mitigation Controls: ${permit.mitigationNotes}`);
   }
@@ -288,9 +305,9 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
 
     // 2. Tamper-resistant Jira Issue Property for optional jira:workflowValidator
     try {
+      // Governance invariant (UK HSE HSG250): ONLY an active ISSUED permit without PROHIBITED collisions can authorize workflow execution
       const canTransition =
-        permit.status === 'CANCELLED' ||
-        (permit.status === 'ISSUED' && evaluation.simopsStatus !== 'PROHIBITED');
+        permit.status === 'ISSUED' && evaluation.simopsStatus !== 'PROHIBITED';
 
       const propRes = await requester.requestJira(
         route`/rest/api/3/issue/${issueKey}/properties/${SAFEGATE_ISSUE_PROPERTY_KEY}`,

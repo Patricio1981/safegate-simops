@@ -91,5 +91,30 @@ describe('Rovo & MCP shared actions (deterministic & read-only MCP invariants)',
     expect(safeReschedule.rescheduled).toBe(true);
     expect(safeReschedule.simopsStatus).toBe('CLEAR');
     expect(safeReschedule.permitStatus).toBe('PENDING');
+
+    // 8. Fail-closed rejection when unknown hazard codes are passed in CSV (AUD-13)
+    const badCheck = await checkPermitSafetyAction(
+      {
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_E',
+        hazards: 'HOT_WORK, HYDROCARBON_LINE',
+        startTime: '2026-12-10T14:00:00.000Z',
+        endTime: '2026-12-10T15:00:00.000Z',
+      },
+      deps,
+    );
+    expect(badCheck.ok).toBe(false);
+    expect(badCheck.simopsStatus).toBe('INVALID');
+
+    const badWindow = await findSafeWindowAction(
+      {
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_E',
+        hazards: 'UNKNOWN_HAZARD_CODE',
+        durationMinutes: 60,
+      },
+      deps,
+    );
+    expect(badWindow.ok).toBe(false);
   });
 });

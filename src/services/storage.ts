@@ -77,7 +77,14 @@ export async function getProjectSettings(
   const normalized = normalizeProjectKey(projectKey);
   const existing = await storage.get<ProjectFacilitySettings>(settingsKey(normalized));
   if (existing && (existing.presetId === 'ENERGY_PLANT' || existing.presetId === 'DATA_CENTER')) {
-    return existing;
+    const rawBuffer = Number(existing.bufferMinutes);
+    return {
+      ...existing,
+      bufferMinutes: Math.max(
+        DEFAULT_BUFFER_MINUTES,
+        Math.min(180, Number.isFinite(rawBuffer) ? Math.round(rawBuffer) : DEFAULT_BUFFER_MINUTES),
+      ),
+    };
   }
   return {
     projectKey: normalized,
@@ -94,7 +101,12 @@ export async function saveProjectSettings(
   storage: StorageAdapter = forgeKvsAdapter,
 ): Promise<ProjectFacilitySettings> {
   const normalized = normalizeProjectKey(projectKey);
-  const safeBuffer = Math.max(0, Math.min(240, Math.round(bufferMinutes)));
+  const rawBuffer = Number(bufferMinutes);
+  // Enforce minimum 30-min federal baseline floor (OSHA 29 CFR 1910.252(a)(2)(iii)(B))
+  const safeBuffer = Math.max(
+    DEFAULT_BUFFER_MINUTES,
+    Math.min(180, Number.isFinite(rawBuffer) ? Math.round(rawBuffer) : DEFAULT_BUFFER_MINUTES),
+  );
   const settings: ProjectFacilitySettings = {
     projectKey: normalized,
     presetId,

@@ -1,4 +1,5 @@
 import {
+  evaluateHazardPair,
   evaluatePermit,
   FacilityConfig,
   FacilityPresetId,
@@ -72,6 +73,7 @@ export interface SavePermitParamsInput {
   team?: string;
   completedChecklistIds?: string[];
   supervisorSignOff?: boolean;
+  supervisorName?: string;
   mitigationNotes?: string;
 }
 
@@ -80,6 +82,7 @@ export interface ApprovePermitInput {
   projectKey: string;
   completedChecklistIds: string[];
   supervisorSignOff?: boolean;
+  supervisorName?: string;
   mitigationNotes?: string;
   actorName?: string;
 }
@@ -171,8 +174,20 @@ export function inferDraftFromIssueTitle(
   }
 
   const matchedByKeyword = hazards.length > 0;
-  // Fail-closed: if no hazard keyword matches, leave hazards empty so the permit stays INCOMPLETE
-  // until the coordinator explicitly selects the applicable hazard class(es).
+  // Fail-closed if inferred hazards contain mutually PROHIBITED intra-permit pairs (IOGP 577)
+  let incompatiblePairFound: string | null = null;
+  for (let i = 0; i < hazards.length; i += 1) {
+    for (let j = i + 1; j < hazards.length; j += 1) {
+      if (evaluateHazardPair(hazards[i], hazards[j], 'SAME_ZONE').compatibility === 'PROHIBITED') {
+        incompatiblePairFound = `${hazards[i]} × ${hazards[j]}`;
+        break;
+      }
+    }
+    if (incompatiblePairFound) break;
+  }
+  const safeSuggestedHazards = incompatiblePairFound ? [] : hazards;
+  // Fail-closed: if no hazard keyword matches (or mutually incompatible hazards appear in title),
+  // leave hazards empty so the permit stays INCOMPLETE until the coordinator selects valid scope.
 
   // Match zone from title keywords or default to the facility's primary active zone
   let zoneId = facility.zones[1]?.id ?? facility.zones[0].id;
@@ -213,13 +228,15 @@ export function inferDraftFromIssueTitle(
 
   return {
     zoneId,
-    hazards,
+    hazards: safeSuggestedHazards,
     startTime: start.toISOString(),
     endTime: end.toISOString(),
     team: 'Operations Crew',
-    reason: matchedByKeyword
-      ? `Suggested from Jira summary keywords (${hazards.join(', ')}). Confirm parameters and click Save to evaluate.`
-      : 'No hazard class detected from title (fail-closed). Select zone, hazard class(es), and shift window below.',
+    reason: incompatiblePairFound
+      ? `Title references mutually PROHIBITED SIMOPS hazards (${incompatiblePairFound}). Split into sequential permits separated by the safety buffer, or configure the single active hazard scope below.`
+      : matchedByKeyword
+        ? `Suggested from Jira summary keywords (${safeSuggestedHazards.join(', ')}). Confirm parameters and click Save to evaluate.`
+        : 'No hazard class detected from title (fail-closed). Select zone, hazard class(es), and shift window below.',
   };
 }
 
@@ -229,7 +246,13 @@ function computeGovernanceWarning(
   jiraIssue: JiraIssueSnapshot | null,
 ): string | null {
   if (!permit || !jiraIssue) return null;
-  if (permit.status === 'CANCELLED' || permit.status === 'EXPIRED') return null;
+
+  if (permit.status === 'CANCELLED' || permit.status === 'EXPIRED') {
+    if (jiraIssue.statusCategoryKey === 'indeterminate') {
+      return `Governance alert: Jira issue status is "${jiraIssue.statusName}" while SafeGate PTW is ${permit.status}. Halt unauthorized work immediately — a ${permit.status.toLowerCase()} permit cannot authorize active execution.`;
+    }
+    return null;
+  }
 
   const isActiveOrDoneInJira =
     jiraIssue.statusCategoryKey === 'indeterminate' || jiraIssue.statusCategoryKey === 'done';
@@ -287,6 +310,25 @@ function buildIssueState(params: {
   const evaluation = evaluatePermit(permit, allPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
+
+  if (permit.status !== 'ISSUED' && permit.status !== 'CANCELLED') {
+    const endMs = Date.parse(permit.endTime);
+    if (Number.isNaN(endMs) || endMs <= now.getTime()) {
+      evaluation.canApprove = false;
+      evaluation.blockReasons.push(
+        'Permit shift window has already expired (endTime <= current UTC time). Reschedule to a future window before issuing.',
+      );
+    }
+    if (
+      evaluation.simopsStatus === 'RESTRICTED' &&
+      !(permit.supervisorName && permit.supervisorName.trim().length > 0)
+    ) {
+      evaluation.canApprove = false;
+      evaluation.blockReasons.push(
+        'Named Shift Supervisor identification is required to authorize RESTRICTED SIMOPS operations (UK HSE HSG250).',
+      );
+    }
+  }
 
   let safeWindows: SafeWindowSlot[] = [];
   if (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') {
@@ -403,8 +445,13 @@ export async function savePermitParameters(
   const nextStatus =
     existing?.status === 'ISSUED' && !scopeChanged ? 'ISSUED' : 'PENDING';
 
+  // UK HSE HSG250 / IOGP 577 invariant: changing zone, window, or hazard scope on an existing permit
+  // invalidates prior physical gas-tests/LOTO checks and supervisor sign-off.
+  const invalidatePhysicalVerifications = Boolean(existing && scopeChanged);
   const validChecklistIds = new Set(getRequiredChecklist(input.hazards).map((c) => c.id));
-  const rawCompleted = input.completedChecklistIds ?? existing?.completedChecklistIds ?? [];
+  const rawCompleted = invalidatePhysicalVerifications
+    ? []
+    : (input.completedChecklistIds ?? existing?.completedChecklistIds ?? []);
   const filteredCompleted = rawCompleted.filter((id) => validChecklistIds.has(id));
 
   const updatedPermit: PermitRecord = {
@@ -417,8 +464,16 @@ export async function savePermitParameters(
     endTime: input.endTime,
     status: nextStatus,
     completedChecklistIds: filteredCompleted,
-    supervisorSignOff: input.supervisorSignOff ?? existing?.supervisorSignOff ?? false,
-    mitigationNotes: input.mitigationNotes ?? existing?.mitigationNotes ?? '',
+    supervisorSignOff: invalidatePhysicalVerifications
+      ? false
+      : (input.supervisorSignOff ?? existing?.supervisorSignOff ?? false),
+    supervisorName: invalidatePhysicalVerifications
+      ? undefined
+      : (input.supervisorName?.trim() || existing?.supervisorName),
+    issuedBy: nextStatus === 'ISSUED' ? existing?.issuedBy : undefined,
+    mitigationNotes: invalidatePhysicalVerifications
+      ? ''
+      : (input.mitigationNotes ?? existing?.mitigationNotes ?? ''),
     assignee: jiraIssue?.assigneeDisplayName ?? existing?.assignee,
     team: input.team?.trim() || existing?.team || 'Operations Crew',
   };
@@ -469,6 +524,7 @@ export async function approveAndIssuePermit(
     ...existing,
     completedChecklistIds: Array.from(new Set(input.completedChecklistIds)),
     supervisorSignOff: Boolean(input.supervisorSignOff),
+    supervisorName: input.supervisorName?.trim() || existing.supervisorName,
     mitigationNotes: input.mitigationNotes?.trim() ?? existing.mitigationNotes ?? '',
   };
 
@@ -477,8 +533,27 @@ export async function approveAndIssuePermit(
     bufferMinutes: settings.bufferMinutes,
   });
 
+  const endMs = Date.parse(candidate.endTime);
+  const isExpiredWindow = Number.isNaN(endMs) || endMs <= now.getTime();
+  if (isExpiredWindow) {
+    evaluation.canApprove = false;
+    evaluation.blockReasons.push(
+      'Permit shift window has already expired (endTime <= current UTC time). Reschedule to a future window before issuing.',
+    );
+  }
+
+  const missingSupervisorName =
+    evaluation.simopsStatus === 'RESTRICTED' &&
+    !(candidate.supervisorName && candidate.supervisorName.trim().length > 0);
+  if (missingSupervisorName) {
+    evaluation.canApprove = false;
+    evaluation.blockReasons.push(
+      'Named Shift Supervisor identification is required to authorize RESTRICTED SIMOPS operations (UK HSE HSG250).',
+    );
+  }
+
   if (!evaluation.canApprove) {
-    const keptPending: PermitRecord = { ...candidate, status: 'PENDING' };
+    const keptPending: PermitRecord = { ...candidate, status: 'PENDING', issuedBy: undefined };
     const allPermits = await upsertProjectPermit(normalizedProjectKey, keptPending, storage);
     const lastSync = await jira.syncPermitState(normalizedIssueKey, keptPending, evaluation, {
       auditEvent: 'BLOCKED',
@@ -502,11 +577,16 @@ export async function approveAndIssuePermit(
     };
   }
 
-  const issuedPermit: PermitRecord = { ...candidate, status: 'ISSUED' };
+  const resolvedActor = input.actorName?.trim() || 'Jira Permit Coordinator';
+  const issuedPermit: PermitRecord = {
+    ...candidate,
+    status: 'ISSUED',
+    issuedBy: resolvedActor,
+  };
   const allPermits = await upsertProjectPermit(normalizedProjectKey, issuedPermit, storage);
   const lastSync = await jira.syncPermitState(normalizedIssueKey, issuedPermit, evaluation, {
     auditEvent: 'ISSUED',
-    actorName: input.actorName,
+    actorName: resolvedActor,
   });
 
   return {
@@ -547,13 +627,18 @@ export async function applySafeWindow(
     throw new Error(`Permit ${normalizedIssueKey} is not configured yet.`);
   }
 
-  // Re-verify candidate window deterministically before mutating anything
+  // Re-verify candidate window deterministically before mutating anything;
+  // rescheduling to a new time window resets physical pre-work verifications & supervisor sign-off (HSG250).
   const proposed: PermitRecord = {
     ...existing,
     startTime: input.startTime,
     endTime: input.endTime,
-    // Rescheduling always requires explicit human re-issuance (status = PENDING)
     status: 'PENDING',
+    completedChecklistIds: [],
+    supervisorSignOff: false,
+    supervisorName: undefined,
+    issuedBy: undefined,
+    mitigationNotes: '',
   };
 
   const preCheck = evaluatePermit(proposed, existingPermits, facility, {
@@ -578,10 +663,14 @@ export async function applySafeWindow(
   }
 
   const allPermits = await upsertProjectPermit(normalizedProjectKey, proposed, storage);
+  const slotStatusLabel =
+    preCheck.simopsStatus === 'RESTRICTED'
+      ? 'RESTRICTED slot (requires mitigation controls, checklist re-verification & named supervisor sign-off)'
+      : 'verified conflict-free (CLEAR) slot (physical pre-work checklist re-verification required)';
   const lastSync = await jira.syncPermitState(normalizedIssueKey, proposed, preCheck, {
     auditEvent: 'RESCHEDULED',
     actorName: input.actorName,
-    note: `Previous window ${existing.startTime}–${existing.endTime} moved to verified safe slot ${proposed.startTime}–${proposed.endTime}.`,
+    note: `Previous window ${existing.startTime}–${existing.endTime} moved to ${slotStatusLabel}: ${proposed.startTime}–${proposed.endTime}.`,
   });
 
   return {
@@ -669,14 +758,11 @@ export async function getControlRoomState(
     });
   }
 
-  const activeIssueKeys = permits
-    .filter((p) => p.status !== 'CANCELLED' && p.status !== 'EXPIRED')
-    .map((p) => p.issueKey);
-  const jiraStatusMap = await jira.fetchIssuesStatusMap(activeIssueKeys);
+  const trackedIssueKeys = permits.map((p) => p.issueKey);
+  const jiraStatusMap = await jira.fetchIssuesStatusMap(trackedIssueKeys);
 
   const governanceAlerts: ControlRoomState['governanceAlerts'] = [];
   for (const permit of permits) {
-    if (permit.status === 'CANCELLED' || permit.status === 'EXPIRED') continue;
     const liveStatus = jiraStatusMap[permit.issueKey];
     if (!liveStatus) continue;
     const warning = computeGovernanceWarning(permit, evaluations[permit.issueKey], {
@@ -773,14 +859,15 @@ const DEMO_BLUEPRINTS: Record<FacilityPresetId, DemoPermitBlueprint[]> = {
       completeChecklist: false,
     },
     {
-      summary: '[PTW] Switchgear Busbar Thermal Inspection (LOTO)',
-      description: 'Substation electrical isolation in Zone C adjacent to Zone B purge (RESTRICTED — requires vapor monitoring & supervisor sign-off).',
+      summary: '[PTW] Switchgear Busbar Torque & Insulation Testing (LOTO)',
+      description:
+        'De-energized substation busbar torque verification and insulation resistance testing in Zone C adjacent to Zone B purge (RESTRICTED — requires continuous gas monitoring & named supervisor sign-off).',
       zoneId: 'ZONE_C',
       hazards: ['ELECTRICAL_LOTO'],
       offsetStartHours: 0.5,
       durationHours: 1.5,
       status: 'PENDING',
-      team: 'High Voltage Team',
+      team: 'Medium-Voltage Electrical Crew',
       completeChecklist: true,
       supervisorSignOff: false,
       mitigationNotes: '',
@@ -822,7 +909,8 @@ const DEMO_BLUEPRINTS: Record<FacilityPresetId, DemoPermitBlueprint[]> = {
   DATA_CENTER: [
     {
       summary: '[PTW] Rooftop Chiller #3 Crane Replacement Lift',
-      description: 'Mobile crane hoist of replacement chiller module on Rooftop Crane Deck directly above Server Hall A.',
+      description:
+        'Mobile crane hoist of replacement chiller module on Rooftop Crane Deck directly above Server Hall A and Hall B (ASME B30.5 drop-zone exclusion).',
       zoneId: 'DC_ROOF_CHILLER',
       hazards: ['OVERHEAD_CRANE'],
       offsetStartHours: 0,
@@ -833,7 +921,8 @@ const DEMO_BLUEPRINTS: Record<FacilityPresetId, DemoPermitBlueprint[]> = {
     },
     {
       summary: '[PTW] Server Hall A Busway Feeder LOTO Maintenance',
-      description: 'De-energize A-side PDU busway in Server Hall A directly underneath active rooftop crane lift (vertical drop-zone PROHIBITED collision).',
+      description:
+        'De-energize A-side PDU busway (Train-B live per Uptime Tier III) in Server Hall A directly underneath active rooftop crane lift (vertical PROHIBITED collision).',
       zoneId: 'DC_HALL_A',
       hazards: ['ELECTRICAL_LOTO'],
       offsetStartHours: 0.5,
@@ -843,8 +932,47 @@ const DEMO_BLUEPRINTS: Record<FacilityPresetId, DemoPermitBlueprint[]> = {
       completeChecklist: true,
     },
     {
-      summary: '[PTW] Diesel Fuel Polishing & Transfer Line Purge',
-      description: 'Open diesel fuel supply manifold in Standby Generator Yard for filter assembly replacement.',
+      summary: '[PTW] AI Cluster Rear-Door Manifold Support Welding — Hall B',
+      description:
+        'TIG weld secondary structural cooling header bracket in Server Hall B after rooftop crane demobilization (NFPA 51B 0% LEL & spark containment).',
+      zoneId: 'DC_HALL_B',
+      hazards: ['HOT_WORK'],
+      offsetStartHours: 3.5,
+      durationHours: 2,
+      status: 'ISSUED',
+      team: 'Critical Facilities Mechanical',
+      completeChecklist: true,
+    },
+    {
+      summary: '[PTW] Hall B Underfloor Containment Plenum Entry',
+      description:
+        'Confined-space underfloor plenum inspection in Server Hall B during active Hall B welding (same-zone PROHIBITED collision — OSHA 1910.146 / NFPA 51B).',
+      zoneId: 'DC_HALL_B',
+      hazards: ['CONFINED_SPACE'],
+      offsetStartHours: 4,
+      durationHours: 1.5,
+      status: 'PENDING',
+      team: 'Cooling Operations Crew',
+      completeChecklist: false,
+    },
+    {
+      summary: '[PTW] UPS & Battery Room Subfloor Cable Vault Entry',
+      description:
+        'Confined-space MV/DC cable vault inspection in UPS, Battery & Medium-Voltage Switchgear Room adjacent to Hall B hot work (RESTRICTED — requires Uptime Tier III redundant Train-B check, NFPA 855 battery H2 extraction & sealed dampers).',
+      zoneId: 'DC_UPS_ROOM',
+      hazards: ['CONFINED_SPACE'],
+      offsetStartHours: 4,
+      durationHours: 1.5,
+      status: 'PENDING',
+      team: 'Critical Facilities Electrical',
+      completeChecklist: true,
+      supervisorSignOff: false,
+      mitigationNotes: '',
+    },
+    {
+      summary: '[PTW] Standby Diesel Generator Day-Tank Line Purge',
+      description:
+        'Depressurize and purge diesel fuel supply manifold to 0% LEL in isolated Standby Generator Yard (NFPA 110 — spatially independent CLEAR permit).',
       zoneId: 'DC_GEN_YARD',
       hazards: ['FLAMMABLE_LINE'],
       offsetStartHours: 0,
@@ -852,41 +980,6 @@ const DEMO_BLUEPRINTS: Record<FacilityPresetId, DemoPermitBlueprint[]> = {
       status: 'ISSUED',
       team: 'Generator Operations',
       completeChecklist: true,
-    },
-    {
-      summary: '[PTW] Exhaust Stack Bracket Welding — Generator Yard',
-      description: 'Arc welding repair on exhaust support in Standby Generator Yard during diesel line purge (same-zone PROHIBITED collision).',
-      zoneId: 'DC_GEN_YARD',
-      hazards: ['HOT_WORK'],
-      offsetStartHours: 0.5,
-      durationHours: 1.5,
-      status: 'PENDING',
-      team: 'Structural Fabrication',
-      completeChecklist: false,
-    },
-    {
-      summary: '[PTW] UPS Battery Bank Breakers LOTO Swap',
-      description: 'Electrical LOTO in UPS Room for battery string replacement (baseline ISSUED permit).',
-      zoneId: 'DC_UPS_ROOM',
-      hazards: ['ELECTRICAL_LOTO'],
-      offsetStartHours: 1,
-      durationHours: 2,
-      status: 'ISSUED',
-      team: 'UPS Field Service',
-      completeChecklist: true,
-    },
-    {
-      summary: '[PTW] UPS Subfloor Cable Vault Inspection (Confined Space)',
-      description: 'Confined-space cable vault inspection in UPS Room during electrical LOTO (RESTRICTED — requires group LOTO sign-off).',
-      zoneId: 'DC_UPS_ROOM',
-      hazards: ['CONFINED_SPACE'],
-      offsetStartHours: 1.5,
-      durationHours: 1.5,
-      status: 'PENDING',
-      team: 'Network Infrastructure',
-      completeChecklist: true,
-      supervisorSignOff: false,
-      mitigationNotes: '',
     },
   ],
 };

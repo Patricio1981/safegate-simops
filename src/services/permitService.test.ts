@@ -213,5 +213,142 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
 
     const room = await getControlRoomState({ projectKey: 'DCX' }, { storage: storageB, now: FIXED_NOW });
     expect(room.permits).toHaveLength(6);
+    expect(
+      room.briefing.activeConflicts.some((c) => c.relation === 'ADJACENT_ZONE'),
+    ).toBe(true);
+    expect(
+      Object.values(room.evaluations).some((ev) => ev.decision === 'CLEAR' && ev.canApprove),
+    ).toBe(true);
+  });
+
+  it('enforces HSG250 PTW governance: checklist reset on scope change, expired block, named supervisor, cancelled alert & 30m buffer floor', async () => {
+    const storage = createMemoryStorageAdapter();
+    const baseJira = createNoopJiraSyncAdapter();
+    let liveStatusCategory = 'new';
+    let liveStatusName = 'To Do';
+    const customJira = {
+      ...baseJira,
+      async fetchIssue(issueKey: string) {
+        return {
+          issueKey,
+          projectKey: 'PLAT',
+          summary: `Permit ${issueKey}`,
+          statusName: liveStatusName,
+          statusCategoryKey: liveStatusCategory,
+          labels: [],
+          assigneeDisplayName: 'Coordinator',
+        };
+      },
+      async fetchIssuesStatusMap(keys: string[]) {
+        const out: Record<string, { statusName: string; statusCategoryKey: string }> = {};
+        for (const k of keys) {
+          out[k] = { statusName: liveStatusName, statusCategoryKey: liveStatusCategory };
+        }
+        return out;
+      },
+    };
+    const deps = { storage, jira: customJira, now: FIXED_NOW };
+
+    // AUD-09: Expired window cannot be issued
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-50',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T07:00:00.000Z',
+        endTime: '2026-12-10T09:00:00.000Z', // <= FIXED_NOW (09:15Z)
+      },
+      deps,
+    );
+    const expiredAttempt = await approveAndIssuePermit(
+      {
+        issueKey: 'PLAT-50',
+        projectKey: 'PLAT',
+        completedChecklistIds: ['hw_gas_test', 'hw_fire_watch', 'hw_combustibles_cleared'],
+      },
+      deps,
+    );
+    expect(expiredAttempt.approved).toBe(false);
+    expect(expiredAttempt.evaluation?.blockReasons.join(' ')).toContain('expired');
+
+    // AUD-14: RESTRICTED permit requires named supervisor
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-51',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_C',
+        hazards: ['ELECTRICAL_LOTO'],
+        startTime: '2026-12-10T10:00:00.000Z',
+        endTime: '2026-12-10T12:00:00.000Z',
+      },
+      deps,
+    );
+    await approveAndIssuePermit(
+      {
+        issueKey: 'PLAT-51',
+        projectKey: 'PLAT',
+        completedChecklistIds: ['el_loto_applied', 'el_stored_energy_ppe', 'el_zero_energy'],
+        actorName: 'Account-1',
+      },
+      deps,
+    );
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-52',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_C',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T10:30:00.000Z',
+        endTime: '2026-12-10T11:30:00.000Z',
+      },
+      deps,
+    );
+    const unnamedSup = await approveAndIssuePermit(
+      {
+        issueKey: 'PLAT-52',
+        projectKey: 'PLAT',
+        completedChecklistIds: ['hw_gas_test', 'hw_fire_watch', 'hw_combustibles_cleared'],
+        supervisorSignOff: true,
+        mitigationNotes: 'Spark barrier installed',
+      },
+      deps,
+    );
+    expect(unnamedSup.approved).toBe(false);
+
+    const namedSup = await approveAndIssuePermit(
+      {
+        issueKey: 'PLAT-52',
+        projectKey: 'PLAT',
+        completedChecklistIds: ['hw_gas_test', 'hw_fire_watch', 'hw_combustibles_cleared'],
+        supervisorSignOff: true,
+        supervisorName: 'M. Alvarez (Shift Superintendent)',
+        mitigationNotes: 'Spark barrier installed',
+        actorName: 'Account-2',
+      },
+      deps,
+    );
+    expect(namedSup.approved).toBe(true);
+    expect(namedSup.permit?.supervisorName).toBe('M. Alvarez (Shift Superintendent)');
+
+    // AUD-08: Rescheduling resets checklist & sign-off
+    const moved = await applySafeWindow(
+      {
+        issueKey: 'PLAT-52',
+        projectKey: 'PLAT',
+        startTime: '2026-12-10T13:00:00.000Z',
+        endTime: '2026-12-10T14:00:00.000Z',
+      },
+      deps,
+    );
+    expect(moved.permit?.completedChecklistIds).toEqual([]);
+    expect(moved.permit?.supervisorSignOff).toBe(false);
+    expect(moved.permit?.mitigationNotes).toBe('');
+
+    // AUD-05: Cancelled permit in Jira "In Progress" raises Governance Alert
+    liveStatusCategory = 'indeterminate';
+    liveStatusName = 'In Progress';
+    const cancelledState = await cancelPermit({ issueKey: 'PLAT-52', projectKey: 'PLAT' }, deps);
+    expect(cancelledState.governanceWarning).toContain('CANCELLED');
   });
 });

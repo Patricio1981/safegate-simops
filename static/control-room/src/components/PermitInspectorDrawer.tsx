@@ -238,7 +238,9 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
               >
                 <div>
                   <strong>Supervisor Sign-Off:</strong>{' '}
-                  {permit.supervisorSignOff ? 'Confirmed' : 'Pending confirmation'}
+                  {permit.supervisorSignOff
+                    ? `Confirmed${permit.supervisorName ? ` (${permit.supervisorName})` : ''}`
+                    : 'Pending named Shift Supervisor confirmation'}
                 </div>
                 {permit.mitigationNotes ? (
                   <div className="sg-mitigation-note">

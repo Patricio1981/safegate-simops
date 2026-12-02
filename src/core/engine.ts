@@ -48,11 +48,19 @@ export function validatePermitInput(
 
   const startMs = parseIsoTimestampMs(candidate.startTime);
   const endMs = parseIsoTimestampMs(candidate.endTime);
+  const maxPermitDurationMs = 24 * 60 * 60 * 1000;
   if (startMs === null || endMs === null || endMs <= startMs) {
     errors.push({
       code: 'INVALID_TIME_WINDOW',
       field: 'startTime/endTime',
       message: 'Valid ISO-8601 UTC/offset startTime and endTime with endTime > startTime are required.',
+    });
+  } else if (endMs - startMs > maxPermitDurationMs) {
+    errors.push({
+      code: 'INVALID_TIME_WINDOW',
+      field: 'startTime/endTime',
+      message:
+        'Single Permit-to-Work shift window cannot exceed 24 hours without formal shift handover revalidation (UK HSE HSG250 / IOGP Report 577).',
     });
   }
 
@@ -121,6 +129,31 @@ export function evaluatePermit(
   const candStartMs = parseIsoTimestampMs(candidate.startTime)!;
   const candEndMs = parseIsoTimestampMs(candidate.endTime)!;
   const conflicts: ConflictDetail[] = [];
+
+  // Intra-permit scope check: prohibit mutually incompatible hazards declared on the same permit (IOGP 577)
+  const uniqueCandidateHazards = Array.from(new Set(validHazards));
+  for (let i = 0; i < uniqueCandidateHazards.length; i += 1) {
+    for (let j = i + 1; j < uniqueCandidateHazards.length; j += 1) {
+      const hA = uniqueCandidateHazards[i];
+      const hB = uniqueCandidateHazards[j];
+      const intraPair = evaluateHazardPair(hA, hB, 'SAME_ZONE');
+      if (intraPair.compatibility === 'PROHIBITED') {
+        conflicts.push({
+          conflictingPermitId: candidate.id,
+          conflictingIssueKey: candidate.issueKey,
+          conflictingTitle: `${candidate.title} (Intra-Permit Scope Conflict)`,
+          conflictingZoneId: candidate.zoneId,
+          severity: 'PROHIBITED',
+          relation: 'SAME_ZONE',
+          candidateHazard: hA,
+          existingHazard: hB,
+          reason: `Incompatible hazards declared on the same permit (${hA} × ${hB}): ${intraPair.reason} Split into sequential permits separated by the safety buffer.`,
+          overlapStart: new Date(candStartMs).toISOString(),
+          overlapEnd: new Date(candEndMs).toISOString(),
+        });
+      }
+    }
+  }
 
   for (const existing of existingPermits) {
     if (existing.id === candidate.id) continue;
@@ -293,12 +326,23 @@ export function findNextSafeWindow(
   if (
     earliestMs === null ||
     request.durationMinutes <= 0 ||
+    request.durationMinutes > 24 * 60 ||
     !findZone(facility, request.zoneId) ||
     !Array.isArray(request.hazards) ||
     request.hazards.length === 0 ||
     request.hazards.some((h) => !VALID_HAZARD_SET.has(h))
   ) {
     return [];
+  }
+
+  // Cannot compute a safe window if the permit's own hazard set is internally PROHIBITED
+  const uniqueReqHazards = Array.from(new Set(request.hazards));
+  for (let i = 0; i < uniqueReqHazards.length; i += 1) {
+    for (let j = i + 1; j < uniqueReqHazards.length; j += 1) {
+      if (evaluateHazardPair(uniqueReqHazards[i], uniqueReqHazards[j], 'SAME_ZONE').compatibility === 'PROHIBITED') {
+        return [];
+      }
+    }
   }
 
   const bufferMinutes =
@@ -311,6 +355,7 @@ export function findNextSafeWindow(
   const allowRestricted = request.allowRestricted ?? false;
 
   const blockedIntervals: TimeInterval[] = [];
+  const restrictedIntervals: TimeInterval[] = [];
 
   for (const existing of existingPermits) {
     if (request.excludePermitId && existing.id === request.excludePermitId) continue;
@@ -323,29 +368,43 @@ export function findNextSafeWindow(
     const relation = getZoneRelation(facility, request.zoneId, existing.zoneId);
     if (relation === 'NONE') continue;
 
-    let blocks = false;
+    let hasProhibited = false;
+    let hasRestricted = false;
     for (const candHazard of request.hazards) {
       for (const exHazard of existing.hazards) {
         if (!VALID_HAZARD_SET.has(exHazard)) continue;
         const pair = evaluateHazardPair(candHazard, exHazard, relation);
-        if (
-          pair.compatibility === 'PROHIBITED' ||
-          (!allowRestricted && pair.compatibility === 'RESTRICTED')
-        ) {
-          blocks = true;
+        if (pair.compatibility === 'PROHIBITED') {
+          hasProhibited = true;
           break;
         }
+        if (pair.compatibility === 'RESTRICTED') {
+          hasRestricted = true;
+        }
       }
-      if (blocks) break;
+      if (hasProhibited) break;
     }
 
-    if (blocks) {
+    if (hasProhibited || (!allowRestricted && hasRestricted)) {
       blockedIntervals.push({
+        startMs: exStartMs - bufferMs,
+        endMs: exEndMs + bufferMs,
+      });
+    } else if (allowRestricted && hasRestricted) {
+      restrictedIntervals.push({
         startMs: exStartMs - bufferMs,
         endMs: exEndMs + bufferMs,
       });
     }
   }
+
+  const getSlotStatus = (slotStart: number, slotEnd: number): 'CLEAR' | 'RESTRICTED' => {
+    if (!allowRestricted) return 'CLEAR';
+    const overlapsRestricted = restrictedIntervals.some(
+      (r) => slotStart < r.endMs && r.startMs < slotEnd,
+    );
+    return overlapsRestricted ? 'RESTRICTED' : 'CLEAR';
+  };
 
   blockedIntervals.sort((a, b) => a.startMs - b.startMs);
 
@@ -374,7 +433,7 @@ export function findNextSafeWindow(
         startTime: new Date(cursor).toISOString(),
         endTime: new Date(cursor + durationMs).toISOString(),
         durationMinutes: request.durationMinutes,
-        simopsStatus: allowRestricted ? 'RESTRICTED' : 'CLEAR',
+        simopsStatus: getSlotStatus(cursor, cursor + durationMs),
       });
     }
 
@@ -387,7 +446,7 @@ export function findNextSafeWindow(
       startTime: new Date(cursor).toISOString(),
       endTime: new Date(cursor + durationMs).toISOString(),
       durationMinutes: request.durationMinutes,
-      simopsStatus: allowRestricted ? 'RESTRICTED' : 'CLEAR',
+      simopsStatus: getSlotStatus(cursor, cursor + durationMs),
     });
     cursor += durationMs;
   }
@@ -414,7 +473,10 @@ export function generateSiteSafetyBriefing(
   for (const permit of activePermits) {
     const result = evaluatePermit(permit, activePermits, facility);
     for (const conflict of result.conflicts) {
-      const pairKey = [permit.issueKey, conflict.conflictingIssueKey].sort().join('::');
+      const pairKey =
+        permit.issueKey === conflict.conflictingIssueKey
+          ? `INTRA::${permit.issueKey}::${[conflict.candidateHazard, conflict.existingHazard].sort().join('::')}`
+          : [permit.issueKey, conflict.conflictingIssueKey].sort().join('::');
       if (seenPairs.has(pairKey)) continue;
       seenPairs.add(pairKey);
 
@@ -438,6 +500,11 @@ export function generateSiteSafetyBriefing(
     return endMs !== null && endMs > nowMs && endMs <= nowMs + twoHoursMs;
   });
 
+  const overduePermits = activePermits.filter((p) => {
+    const endMs = parseIsoTimestampMs(p.endTime);
+    return endMs !== null && endMs <= nowMs;
+  });
+
   return {
     facilityId: facility.id,
     facilityName: facility.name,
@@ -446,6 +513,7 @@ export function generateSiteSafetyBriefing(
     prohibitedPairsCount: activeConflicts.filter((c) => c.severity === 'PROHIBITED').length,
     restrictedPairsCount: activeConflicts.filter((c) => c.severity === 'RESTRICTED').length,
     expiringWithinTwoHours,
+    overduePermits,
     redZones: Array.from(redZonesSet).sort(),
     activeConflicts,
   };
