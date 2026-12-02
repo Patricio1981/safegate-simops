@@ -5,7 +5,19 @@ description: Read-only Atlassian MCP skill for deterministic SIMOPS (Simultaneou
 
 # SafeGate SIMOPS — External Atlassian MCP Skill
 
-Connect any MCP-compatible client (Claude Desktop, Rovo Studio, Cursor, IDE/CLI) to the **SafeGate SIMOPS** Atlassian Forge MCP server (`rovo:mcp`) to run deterministic industrial pre-flight safety checks against live Jira Permit-to-Work data.
+Connect any MCP-compatible client (Claude Desktop, Claude Code, Rovo Studio, Cursor, IDE/CLI) to the **SafeGate SIMOPS** Atlassian Forge MCP server (`rovo:mcp`) to run deterministic industrial pre-flight safety checks against live Jira Permit-to-Work data.
+
+## Connection & Admin Enablement (Atlassian Forge MCP)
+1. **Enable External MCP Tools (Site Admin — disabled by default in Forge):**
+   - Open **Atlassian Administration** (`https://admin.atlassian.com`) → **Apps** → **Sites** → **[Your Site]** → **Connected apps** → **SafeGate SIMOPS** → **Tools**.
+   - Enable **"Expose tools to MCP-compatible apps"** for the installed Jira site.
+2. **Connect Your MCP Client (OAuth 2.1):**
+   - Remote MCP Endpoint URL: `https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9`
+   - Example (Claude Code CLI):
+     ```bash
+     claude mcp add --transport http safegate-simops https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9
+     ```
+   - Complete the Atlassian OAuth sign-in prompt. All tool calls execute strictly under the authenticated caller's Jira permissions (`BROWSE_PROJECTS` verified fail-closed via `mypermissions`).
 
 ## Security & Least-Privilege Posture
 - **100% Read-Only External MCP Surface:** External MCP clients can inspect permits, detect spatial-temporal collisions, compute conflict-free windows, and generate shift briefings, but **cannot create, modify, or issue permits** externally.
@@ -27,4 +39,4 @@ Connect any MCP-compatible client (Claude Desktop, Rovo Studio, Cursor, IDE/CLI)
 - *"Give me the shift-handover safety briefing for project PLAT, including any red zones and governance alerts."*
 
 ## Disclaimer
-Demonstration ruleset inspired by public safety standards (**OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147**, **NFPA 51B (2019/2024)**, and **IOGP Report 577**). SafeGate SIMOPS is a decision-support conflict checker and does not replace certified physical LOTO, isolation certificates, or on-site gas testing.
+Demonstration ruleset inspired by public safety standards (**OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147**, **NFPA 51B (2019/2024)**, **IOGP Report 577**, and **ISO 45001:2018 Clauses 6.1.2 & 8.1** operational control framing). SafeGate SIMOPS is a decision-support conflict checker and does not replace certified physical LOTO, isolation certificates, or on-site gas testing.

@@ -59,13 +59,17 @@ SafeGate SIMOPS is engineered for a **zero-config 60-second judge evaluation** o
 ### Step 6 — Test Rovo Skill & Read-Only Atlassian MCP
 > **Graceful Degradation:** If your evaluation site does not have Rovo enabled, Steps 1–5 above continue to work 100% standalone.
 
-- **In Rovo Chat (`simops-safety-coordinator` skill):**
+- **In Rovo Chat / Rovo Studio (`safegate-simops-safety-coordinator` skill):**
+  - Ensure Rovo / Atlassian Intelligence is enabled on your site (skill namespace tag: `safegate`).
   - *"Run a shift-handover safety briefing for project `<YOUR_PROJECT_KEY>`."*
   - *"Check whether `<BLOCKED_ISSUE_KEY>` is safe to execute and find the next conflict-free 2-hour window."*
   - *"Reschedule `<BLOCKED_ISSUE_KEY>` to the first verified safe window."* (Verify that the agent displays the exact UTC slot and asks for explicit human confirmation before calling `reschedule-permit-window`, keeps status `PENDING`, and refuses to autonomously issue the permit.)
 - **From an External MCP Client (`rovo:mcp` + [`SKILL.md`](../SKILL.md)):**
-  - Connect to the app's Atlassian MCP server (`safegate-mcp`) and invoke the 3 read-only `GET` tools: `check-permit-safety`, `find-safe-window`, and `get-site-safety-briefing`.
-  - Confirm that no write/mutation tools are exposed on the external MCP surface.
+  1. **Enable External MCP Exposure (disabled by default in Atlassian Forge):** In **Atlassian Administration** (`https://admin.atlassian.com`) → **Apps** → **Sites** → **[Your Site]** → **Connected apps** → **SafeGate SIMOPS** → **Tools**, toggle ON **"Expose tools to MCP-compatible apps"**.
+  2. **Connect to the App's Forge MCP Endpoint (OAuth 2.1):**
+     - Endpoint URL: `https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9`
+     - Example (Claude Code): `claude mcp add --transport http safegate-simops https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9`
+  3. Invoke the 3 read-only `GET` tools: `check-permit-safety`, `find-safe-window`, and `get-site-safety-briefing`, and confirm that no write/mutation tools are exposed on the external MCP surface.
 
 ---
 
