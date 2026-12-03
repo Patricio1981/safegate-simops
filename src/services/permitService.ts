@@ -15,12 +15,14 @@ import {
   JiraIssueSnapshot,
   JiraSyncAdapter,
   JiraSyncResult,
+  resolveActorDisplayLabel,
 } from './jiraSync';
 import { assertIssueEditAccess, assertProjectPermission } from './permissions';
 import { clampEarliestStartToNow, findSafeWindowWithRestrictedFallback } from './safeWindows';
 import {
   ApprovePermitInput,
   ApplySafeWindowInput,
+  FourEyesStatus,
   IssuePermitState,
   SavePermitParamsInput,
   ServiceDeps,
@@ -34,6 +36,11 @@ import {
   StorageAdapter,
   upsertProjectPermit,
 } from './storage';
+import {
+  isRealJiraIssueKey,
+  redactEvaluationConflicts,
+  resolveIssueVisibility,
+} from './visibility';
 
 export type {
   ApprovePermitInput,
@@ -57,7 +64,7 @@ export {
 export { clampEarliestStartToNow, findSafeWindowWithRestrictedFallback } from './safeWindows';
 export { getEffectiveFacility } from './facilityService';
 
-function buildIssueState(params: {
+async function buildIssueState(params: {
   issueKey: string;
   projectKey: string;
   permit: PermitRecord | null;
@@ -65,11 +72,24 @@ function buildIssueState(params: {
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
   jiraIssue: JiraIssueSnapshot | null;
+  jira: JiraSyncAdapter;
+  actorAccountId?: string;
   now: Date;
   lastSync?: JiraSyncResult;
-}): IssuePermitState {
-  const { issueKey, projectKey, permit, allPermits, facility, settings, jiraIssue, now, lastSync } =
-    params;
+}): Promise<IssuePermitState> {
+  const {
+    issueKey,
+    projectKey,
+    permit,
+    allPermits,
+    facility,
+    settings,
+    jiraIssue,
+    jira,
+    actorAccountId,
+    now,
+    lastSync,
+  } = params;
 
   const suggestedDraft = inferDraftFromIssueTitle(
     jiraIssue?.summary ?? issueKey,
@@ -96,27 +116,51 @@ function buildIssueState(params: {
     };
   }
 
-  const evaluation = evaluatePermit(permit, allPermits, facility, {
+  const rawEvaluation = evaluatePermit(permit, allPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
 
   if (permit.status !== 'ISSUED' && permit.status !== 'CANCELLED') {
     const endMs = Date.parse(permit.endTime);
     if (Number.isNaN(endMs) || endMs <= now.getTime()) {
-      evaluation.canApprove = false;
-      evaluation.blockReasons.push(
+      rawEvaluation.canApprove = false;
+      rawEvaluation.blockReasons.push(
         'Permit shift window has already expired (endTime <= current UTC time). Reschedule to a future window before issuing.',
       );
     }
     if (
-      evaluation.simopsStatus === 'RESTRICTED' &&
+      rawEvaluation.simopsStatus === 'RESTRICTED' &&
       !(permit.supervisorName && permit.supervisorName.trim().length > 0)
     ) {
-      evaluation.canApprove = false;
-      evaluation.blockReasons.push(
+      rawEvaluation.canApprove = false;
+      rawEvaluation.blockReasons.push(
         'Named Shift Supervisor identification is required to authorize RESTRICTED SIMOPS operations (UK HSE HSG250).',
       );
     }
+  }
+
+  // Enforce Jira Issue Security Level visibility on conflicting neighbor tickets (H6)
+  const realConflictKeys = rawEvaluation.conflicts
+    .map((c) => c.conflictingIssueKey)
+    .filter((k) => k !== issueKey && isRealJiraIssueKey(k));
+  const { visibleKeys } =
+    realConflictKeys.length > 0
+      ? await resolveIssueVisibility(realConflictKeys, jira)
+      : { visibleKeys: null };
+  const evaluation = redactEvaluationConflicts(rawEvaluation, issueKey, visibleKeys);
+
+  let fourEyes: FourEyesStatus | undefined;
+  const normalizedActor = actorAccountId?.trim() || '';
+  if (permit.requestedBy && normalizedActor) {
+    const isSelfRequester = permit.requestedBy === normalizedActor;
+    const canAdminSelfApprove = isSelfRequester
+      ? await jira.checkProjectPermission(projectKey, 'ADMINISTER_PROJECTS')
+      : false;
+    fourEyes = {
+      isSelfRequester,
+      canAdminSelfApprove,
+      requestedBy: permit.requestedBy,
+    };
   }
 
   let safeWindows: SafeWindowSlot[] = [];
@@ -157,6 +201,7 @@ function buildIssueState(params: {
     settings,
     jiraIssue,
     governanceWarning,
+    fourEyes,
     totalProjectPermits: allPermits.length,
     lastSync,
   };
@@ -207,7 +252,7 @@ async function resyncAffectedNeighbors(
 }
 
 export async function getIssuePermitState(
-  input: { issueKey: string; projectKey?: string },
+  input: { issueKey: string; projectKey?: string; actorAccountId?: string },
   deps: ServiceDeps = {},
 ): Promise<IssuePermitState> {
   const storage = deps.storage ?? forgeKvsAdapter;
@@ -259,6 +304,8 @@ export async function getIssuePermitState(
     facility,
     settings,
     jiraIssue,
+    jira,
+    actorAccountId: input.actorAccountId,
     now,
   });
 }
@@ -368,6 +415,14 @@ export async function savePermitParameters(
     bufferMinutes: settings.bufferMinutes,
   });
 
+  const downgradeActor = autoDowngraded
+    ? await resolveActorDisplayLabel({
+        actorAccountId: input.actorAccountId,
+        jira,
+        jiraIssue,
+      })
+    : undefined;
+
   const [lastSync] = await Promise.all([
     jira.syncPermitState(
       normalizedIssueKey,
@@ -376,7 +431,7 @@ export async function savePermitParameters(
       autoDowngraded
         ? {
             auditEvent: 'REVOKED',
-            actorName: input.actorAccountId ? `Jira Account ${input.actorAccountId}` : undefined,
+            actorName: downgradeActor,
             note: `Auto-downgraded from ISSUED to PENDING because mandatory safety controls are no longer satisfied: ${preCheckEval.blockReasons.join(' | ')}`,
           }
         : undefined,
@@ -399,6 +454,8 @@ export async function savePermitParameters(
     facility,
     settings,
     jiraIssue,
+    jira,
+    actorAccountId: input.actorAccountId,
     now,
     lastSync,
   });
@@ -494,18 +551,26 @@ export async function approveAndIssuePermit(
     }
   }
 
+  const resolvedActorLabel =
+    (await resolveActorDisplayLabel({
+      actorAccountId: input.actorAccountId,
+      explicitActorName: input.actorName,
+      jira,
+      jiraIssue,
+    })) || 'Jira Permit Coordinator';
+
   if (!evaluation.canApprove) {
     const keptPending: PermitRecord = { ...candidate, status: 'PENDING', issuedBy: undefined };
     const allPermits = await upsertProjectPermit(normalizedProjectKey, keptPending, storage);
     const lastSync = await jira.syncPermitState(normalizedIssueKey, keptPending, evaluation, {
       auditEvent: 'BLOCKED',
-      actorName: input.actorName,
+      actorName: resolvedActorLabel,
       note: evaluation.blockReasons.join(' | '),
     });
 
     return {
       approved: false,
-      ...buildIssueState({
+      ...(await buildIssueState({
         issueKey: normalizedIssueKey,
         projectKey: normalizedProjectKey,
         permit: keptPending,
@@ -513,13 +578,15 @@ export async function approveAndIssuePermit(
         facility,
         settings,
         jiraIssue,
+        jira,
+        actorAccountId: input.actorAccountId,
         now,
         lastSync,
-      }),
+      })),
     };
   }
 
-  const resolvedActor = input.actorName?.trim() || 'Jira Permit Coordinator';
+  const resolvedActor = resolvedActorLabel;
   const issuedPermit: PermitRecord = {
     ...candidate,
     status: 'ISSUED',
@@ -550,7 +617,7 @@ export async function approveAndIssuePermit(
     );
     return {
       approved: false,
-      ...buildIssueState({
+      ...(await buildIssueState({
         issueKey: normalizedIssueKey,
         projectKey: normalizedProjectKey,
         permit: revertedPending,
@@ -558,9 +625,11 @@ export async function approveAndIssuePermit(
         facility,
         settings,
         jiraIssue,
+        jira,
+        actorAccountId: input.actorAccountId,
         now,
         lastSync,
-      }),
+      })),
     };
   }
 
@@ -584,7 +653,7 @@ export async function approveAndIssuePermit(
 
   return {
     approved: true,
-    ...buildIssueState({
+    ...(await buildIssueState({
       issueKey: normalizedIssueKey,
       projectKey: normalizedProjectKey,
       permit: issuedPermit,
@@ -592,9 +661,11 @@ export async function approveAndIssuePermit(
       facility,
       settings,
       jiraIssue,
+      jira,
+      actorAccountId: input.actorAccountId,
       now,
       lastSync,
-    }),
+    })),
   };
 }
 
@@ -631,7 +702,7 @@ export async function applySafeWindow(
       rescheduled: false,
       rejectionReason:
         'Cancelled permits cannot be rescheduled. Reopen the permit explicitly via Save Permit Parameters before selecting a new window.',
-      ...buildIssueState({
+      ...(await buildIssueState({
         issueKey: normalizedIssueKey,
         projectKey: normalizedProjectKey,
         permit: existing,
@@ -639,8 +710,10 @@ export async function applySafeWindow(
         facility,
         settings,
         jiraIssue,
+        jira,
+        actorAccountId: input.actorAccountId,
         now,
-      }),
+      })),
     };
   }
 
@@ -676,7 +749,7 @@ export async function applySafeWindow(
       ? 'Proposed shift window has already expired (endTime <= current UTC time).'
       : '';
     const restrictedReason = blockedByRestrictedPolicy
-      ? 'Autonomous Rovo reschedule only accepts verified conflict-free (CLEAR) slots; RESTRICTED slots must be reviewed and applied in the Jira SafeGate panel.'
+      ? 'Only verified conflict-free (CLEAR) slots are allowed under this policy; RESTRICTED slots must be reviewed and applied in the Jira SafeGate panel.'
       : '';
     const combinedReasons = [expiryReason, restrictedReason, ...preCheck.blockReasons]
       .filter(Boolean)
@@ -684,7 +757,7 @@ export async function applySafeWindow(
     return {
       rescheduled: false,
       rejectionReason: `Proposed window is not safe (${isExpiredWindow ? 'EXPIRED' : preCheck.simopsStatus}): ${combinedReasons}`,
-      ...buildIssueState({
+      ...(await buildIssueState({
         issueKey: normalizedIssueKey,
         projectKey: normalizedProjectKey,
         permit: existing,
@@ -692,10 +765,19 @@ export async function applySafeWindow(
         facility,
         settings,
         jiraIssue,
+        jira,
+        actorAccountId: input.actorAccountId,
         now,
-      }),
+      })),
     };
   }
+
+  const resolvedActor = await resolveActorDisplayLabel({
+    actorAccountId: input.actorAccountId,
+    explicitActorName: input.actorName,
+    jira,
+    jiraIssue,
+  });
 
   const allPermits = await upsertProjectPermit(normalizedProjectKey, proposed, storage);
   const slotStatusLabel =
@@ -705,7 +787,7 @@ export async function applySafeWindow(
   const [lastSync] = await Promise.all([
     jira.syncPermitState(normalizedIssueKey, proposed, preCheck, {
       auditEvent: 'RESCHEDULED',
-      actorName: input.actorName,
+      actorName: resolvedActor,
       note: `Previous window ${existing.startTime}–${existing.endTime} moved to ${slotStatusLabel}: ${proposed.startTime}–${proposed.endTime}.`,
     }),
     resyncAffectedNeighbors(
@@ -720,7 +802,7 @@ export async function applySafeWindow(
 
   return {
     rescheduled: true,
-    ...buildIssueState({
+    ...(await buildIssueState({
       issueKey: normalizedIssueKey,
       projectKey: normalizedProjectKey,
       permit: proposed,
@@ -728,14 +810,22 @@ export async function applySafeWindow(
       facility,
       settings,
       jiraIssue,
+      jira,
+      actorAccountId: input.actorAccountId,
       now,
       lastSync,
-    }),
+    })),
   };
 }
 
 export async function cancelPermit(
-  input: { issueKey: string; projectKey: string; actorName?: string; reason?: string },
+  input: {
+    issueKey: string;
+    projectKey: string;
+    actorName?: string;
+    actorAccountId?: string;
+    reason?: string;
+  },
   deps: ServiceDeps = {},
 ): Promise<IssuePermitState> {
   const storage = deps.storage ?? forgeKvsAdapter;
@@ -762,6 +852,13 @@ export async function cancelPermit(
     throw new Error(`Permit ${normalizedIssueKey} is not configured.`);
   }
 
+  const resolvedActor = await resolveActorDisplayLabel({
+    actorAccountId: input.actorAccountId,
+    explicitActorName: input.actorName,
+    jira,
+    jiraIssue,
+  });
+
   const cancelled: PermitRecord = { ...existing, status: 'CANCELLED' };
   const allPermits = await upsertProjectPermit(normalizedProjectKey, cancelled, storage);
   const evaluation = evaluatePermit(cancelled, allPermits, facility, {
@@ -771,7 +868,7 @@ export async function cancelPermit(
   const [lastSync] = await Promise.all([
     jira.syncPermitState(normalizedIssueKey, cancelled, evaluation, {
       auditEvent: 'CANCELLED',
-      actorName: input.actorName,
+      actorName: resolvedActor,
       note: boundedString(input.reason, 500) || 'Permit revoked from SafeGate panel.',
     }),
     resyncAffectedNeighbors(
@@ -792,6 +889,8 @@ export async function cancelPermit(
     facility,
     settings,
     jiraIssue,
+    jira,
+    actorAccountId: input.actorAccountId,
     now,
     lastSync,
   });

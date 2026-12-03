@@ -83,6 +83,26 @@ export function formatUtcDateLabel(ms: number): string {
   return `${mon} ${day}, ${d.getUTCFullYear()} UTC`;
 }
 
+export function getLocalTimezoneBadge(now: Date = new Date()): string {
+  try {
+    const tzName =
+      new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
+        .formatToParts(now)
+        .find((part) => part.type === 'timeZoneName')?.value ?? '';
+    const offsetMinutes = -now.getTimezoneOffset();
+    const sign = offsetMinutes >= 0 ? '+' : '-';
+    const absMin = Math.abs(offsetMinutes);
+    const hh = String(Math.floor(absMin / 60)).padStart(2, '0');
+    const mm = String(absMin % 60).padStart(2, '0');
+    const offsetStr = `UTC${sign}${hh}:${mm}`;
+    return tzName && tzName !== 'UTC' && tzName !== 'GMT'
+      ? `All times UTC · Local: ${tzName} (${offsetStr})`
+      : `All times UTC · Local: ${offsetStr}`;
+  } catch {
+    return 'All times UTC';
+  }
+}
+
 export function openJiraIssue(issueKey: string): void {
   if (isSyntheticDemoKey(issueKey)) {
     return;

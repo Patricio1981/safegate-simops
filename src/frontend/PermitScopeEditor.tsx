@@ -17,7 +17,12 @@ import {
 } from '@forge/react';
 import type { HazardClass } from '../core';
 import { ALL_HAZARD_OPTIONS, cardStyle } from './constants';
-import { buildUtcWindow, getTimeSlots } from './timeUtils';
+import {
+  buildUtcWindow,
+  formatLocalWindowPreview,
+  formatUtcWindow,
+  getTimeSlots,
+} from './timeUtils';
 
 export interface PermitFormValues {
   zoneId: string;
@@ -64,6 +69,9 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
     values.endHHMM,
     values.allowSameTimeAsFullDay,
   );
+  const localPreview = !previewWindow.sameStartAndEnd
+    ? formatLocalWindowPreview(previewWindow.startTime, previewWindow.endTime)
+    : null;
 
   const handleTimeChange = (patch: Partial<PermitFormValues>) => {
     onChange({ ...patch, allowSameTimeAsFullDay: false });
@@ -136,6 +144,20 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
             />
           </Stack>
         </Inline>
+
+        {!previewWindow.sameStartAndEnd && values.workDate && (
+          <HelperMessage>
+            {localPreview
+              ? `Scheduled UTC window: ${formatUtcWindow(
+                  previewWindow.startTime,
+                  previewWindow.endTime,
+                )} · Browser local equivalent: ${localPreview}`
+              : `Scheduled UTC window: ${formatUtcWindow(
+                  previewWindow.startTime,
+                  previewWindow.endTime,
+                )}`}
+          </HelperMessage>
+        )}
 
         {previewWindow.isFullDay && (
           <HelperMessage>

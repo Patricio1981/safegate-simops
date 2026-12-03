@@ -15,6 +15,12 @@ import {
   listProjectPermits,
   saveProjectSettings,
 } from './storage';
+import {
+  isIssueVisibleToCaller,
+  redactEvaluationConflicts,
+  resolveIssueVisibility,
+  RESTRICTED_ISSUE_KEY,
+} from './visibility';
 
 export async function getControlRoomState(
   input: { projectKey: string },
@@ -26,34 +32,51 @@ export async function getControlRoomState(
   const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
   await assertProjectPermission(jira, normalizedProjectKey, 'BROWSE_PROJECTS');
 
-  const [settings, permits] = await Promise.all([
+  const [settings, allPermits] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
     listProjectPermits(normalizedProjectKey, storage),
   ]);
   const facility = getEffectiveFacility(settings);
 
-  const facilityZoneIds = new Set(facility.zones.map((z) => z.id));
-  const unmappedPermits = permits.filter(
-    (p) => p.status !== 'CANCELLED' && p.status !== 'EXPIRED' && !facilityZoneIds.has(p.zoneId),
-  );
-
-  const evaluations: Record<string, ReturnType<typeof evaluatePermit>> = {};
-  for (const permit of permits) {
-    evaluations[permit.issueKey] = evaluatePermit(permit, permits, facility, {
+  // Evaluate SIMOPS across ALL active permits in KVS first so physical safety never drops
+  // hidden/restricted hazards, then enforce Jira Issue Security Level visibility on outputs (H6).
+  const rawEvaluations: Record<string, ReturnType<typeof evaluatePermit>> = {};
+  for (const permit of allPermits) {
+    rawEvaluations[permit.issueKey] = evaluatePermit(permit, allPermits, facility, {
       bufferMinutes: settings.bufferMinutes,
     });
   }
 
-  // Prioritize active ISSUED/PENDING permits first so Jira's 100-key JQL cap always covers live permits
+  // Prioritize active ISSUED/PENDING permits first so Jira JQL covers live permits cleanly
   const prioritizedPermits = [
-    ...permits.filter((p) => p.status === 'ISSUED' || p.status === 'PENDING'),
-    ...permits.filter((p) => p.status !== 'ISSUED' && p.status !== 'PENDING'),
+    ...allPermits.filter((p) => p.status === 'ISSUED' || p.status === 'PENDING'),
+    ...allPermits.filter((p) => p.status !== 'ISSUED' && p.status !== 'PENDING'),
   ];
   const trackedIssueKeys = prioritizedPermits.map((p) => p.issueKey);
-  const jiraStatusMap = await jira.fetchIssuesStatusMap(trackedIssueKeys);
+  const { statusMap: jiraStatusMap, visibleKeys } = await resolveIssueVisibility(
+    trackedIssueKeys,
+    jira,
+  );
+
+  const visiblePermits = allPermits.filter((p) =>
+    isIssueVisibleToCaller(p.issueKey, visibleKeys),
+  );
+  const evaluations: Record<string, ReturnType<typeof evaluatePermit>> = {};
+  for (const permit of visiblePermits) {
+    evaluations[permit.issueKey] = redactEvaluationConflicts(
+      rawEvaluations[permit.issueKey],
+      permit.issueKey,
+      visibleKeys,
+    );
+  }
+
+  const facilityZoneIds = new Set(facility.zones.map((z) => z.id));
+  const unmappedPermits = visiblePermits.filter(
+    (p) => p.status !== 'CANCELLED' && p.status !== 'EXPIRED' && !facilityZoneIds.has(p.zoneId),
+  );
 
   const governanceAlerts: ControlRoomState['governanceAlerts'] = [];
-  for (const permit of permits) {
+  for (const permit of visiblePermits) {
     const liveStatus = jiraStatusMap[permit.issueKey];
     if (!liveStatus) continue;
     const warning = computeGovernanceWarning(
@@ -81,20 +104,61 @@ export async function getControlRoomState(
     }
   }
 
-  const briefing = generateSiteSafetyBriefing(permits, facility, now.toISOString());
+  const rawBriefing = generateSiteSafetyBriefing(allPermits, facility, now.toISOString());
+  const visibleActiveConflicts = rawBriefing.activeConflicts
+    .filter(
+      (c) =>
+        isIssueVisibleToCaller(c.permitA, visibleKeys) ||
+        isIssueVisibleToCaller(c.permitB, visibleKeys),
+    )
+    .map((c) => ({
+      ...c,
+      permitA: isIssueVisibleToCaller(c.permitA, visibleKeys) ? c.permitA : RESTRICTED_ISSUE_KEY,
+      permitB: isIssueVisibleToCaller(c.permitB, visibleKeys) ? c.permitB : RESTRICTED_ISSUE_KEY,
+    }));
+
+  const visibleRedZonesSet = new Set<string>();
+  for (const permit of visiblePermits) {
+    const ev = evaluations[permit.issueKey];
+    if (ev?.conflicts.some((c) => c.severity === 'PROHIBITED')) {
+      visibleRedZonesSet.add(permit.zoneId);
+      for (const c of ev.conflicts) {
+        if (c.severity === 'PROHIBITED') {
+          visibleRedZonesSet.add(c.conflictingZoneId);
+        }
+      }
+    }
+  }
+
+  const briefing = {
+    ...rawBriefing,
+    activePermitsCount: visiblePermits.filter(
+      (p) => p.status === 'ISSUED' || p.status === 'PENDING',
+    ).length,
+    prohibitedPairsCount: visibleActiveConflicts.filter((c) => c.severity === 'PROHIBITED').length,
+    restrictedPairsCount: visibleActiveConflicts.filter((c) => c.severity === 'RESTRICTED').length,
+    expiringWithinTwoHours: rawBriefing.expiringWithinTwoHours.filter((p) =>
+      isIssueVisibleToCaller(p.issueKey, visibleKeys),
+    ),
+    overduePermits: rawBriefing.overduePermits.filter((p) =>
+      isIssueVisibleToCaller(p.issueKey, visibleKeys),
+    ),
+    redZones: Array.from(visibleRedZonesSet).sort(),
+    activeConflicts: visibleActiveConflicts,
+  };
 
   return {
     projectKey: normalizedProjectKey,
     facility,
     settings,
-    permits,
+    permits: visiblePermits,
     unmappedPermits,
     evaluations,
     briefing,
     governanceAlerts,
     kpis: {
       activePermits: briefing.activePermitsCount,
-      issuedPermits: permits.filter((p) => p.status === 'ISSUED').length,
+      issuedPermits: visiblePermits.filter((p) => p.status === 'ISSUED').length,
       prohibitedCollisions: briefing.prohibitedPairsCount,
       restrictedGates: briefing.restrictedPairsCount,
       expiringSoon: briefing.expiringWithinTwoHours.length,

@@ -30,6 +30,14 @@ export const ENERGY_PLANT_FACILITY: FacilityConfig = {
       adjacentZones: ['ZONE_B'],
       zonesBelow: [],
       zonesAbove: [],
+      intrinsicRestrictions: [
+        {
+          hazard: 'FLAMMABLE_LINE',
+          severity: 'PROHIBITED',
+          reason:
+            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside an energized Main Substation & Switchgear room (NFPA 70E / NFPA 51B).',
+        },
+      ],
     },
     {
       id: 'ZONE_D',
@@ -62,6 +70,14 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
       adjacentZones: ['DC_HALL_B'],
       zonesBelow: [],
       zonesAbove: ['DC_ROOF_CHILLER'],
+      intrinsicRestrictions: [
+        {
+          hazard: 'FLAMMABLE_LINE',
+          severity: 'PROHIBITED',
+          reason:
+            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside a live critical Server Hall (Uptime Institute / NFPA 75).',
+        },
+      ],
     },
     {
       id: 'DC_HALL_B',
@@ -70,6 +86,14 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
       adjacentZones: ['DC_HALL_A', 'DC_UPS_ROOM'],
       zonesBelow: [],
       zonesAbove: ['DC_ROOF_CHILLER'],
+      intrinsicRestrictions: [
+        {
+          hazard: 'FLAMMABLE_LINE',
+          severity: 'PROHIBITED',
+          reason:
+            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside a live critical Server Hall (Uptime Institute / NFPA 75).',
+        },
+      ],
     },
     {
       id: 'DC_UPS_ROOM',
@@ -78,6 +102,20 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
       adjacentZones: ['DC_HALL_B'],
       zonesBelow: [],
       zonesAbove: [],
+      intrinsicRestrictions: [
+        {
+          hazard: 'FLAMMABLE_LINE',
+          severity: 'PROHIBITED',
+          reason:
+            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside the UPS, Battery & Medium-Voltage Switchgear Room (NFPA 855 / NFPA 70E).',
+        },
+        {
+          hazard: 'HOT_WORK',
+          severity: 'RESTRICTED',
+          reason:
+            'Intrinsic zone hazard: hot work inside the UPS & Battery Room requires battery off-gas/hydrogen monitoring, fire barriers, and Shift Supervisor sign-off (NFPA 855 / NFPA 51B).',
+        },
+      ],
     },
     {
       id: 'DC_ROOF_CHILLER',
@@ -94,6 +132,14 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
       adjacentZones: [],
       zonesBelow: [],
       zonesAbove: [],
+      intrinsicRestrictions: [
+        {
+          hazard: 'HOT_WORK',
+          severity: 'RESTRICTED',
+          reason:
+            'Intrinsic zone hazard: hot work in the Standby Diesel Generator & Fuel Yard requires continuous LEL gas testing, fuel isolation verification, and Shift Supervisor sign-off (NFPA 51B / NFPA 110).',
+        },
+      ],
     },
   ],
 };

@@ -197,8 +197,28 @@ export function evaluatePermit(
   const candEndMs = parseIsoTimestampMs(candidate.endTime)!;
   const conflicts: ConflictDetail[] = [];
 
-  // Intra-permit scope check: evaluate mutually incompatible or restricted hazards declared on the same permit (IOGP 577)
+  // Intrinsic zone hazard restrictions (H8): enforce permanent physical constraints of the target zone
+  const candidateZone = findZone(facility, candidate.zoneId)!;
   const uniqueCandidateHazards = Array.from(new Set(validHazards));
+  for (const rule of candidateZone.intrinsicRestrictions ?? []) {
+    if (uniqueCandidateHazards.includes(rule.hazard)) {
+      conflicts.push({
+        conflictingPermitId: candidate.id,
+        conflictingIssueKey: candidate.issueKey,
+        conflictingTitle: `${candidateZone.name} (Intrinsic Zone Restriction)`,
+        conflictingZoneId: candidateZone.id,
+        severity: rule.severity,
+        relation: 'SAME_ZONE',
+        candidateHazard: rule.hazard,
+        existingHazard: rule.hazard,
+        reason: rule.reason,
+        overlapStart: new Date(candStartMs).toISOString(),
+        overlapEnd: new Date(candEndMs).toISOString(),
+      });
+    }
+  }
+
+  // Intra-permit scope check: evaluate mutually incompatible or restricted hazards declared on the same permit (IOGP 577)
   for (let i = 0; i < uniqueCandidateHazards.length; i += 1) {
     for (let j = i + 1; j < uniqueCandidateHazards.length; j += 1) {
       const hA = uniqueCandidateHazards[i];
@@ -446,9 +466,20 @@ export function findNextSafeWindow(
     return [];
   }
 
-  // Cannot compute a safe window if the permit's own hazard set is internally PROHIBITED (or RESTRICTED when allowRestricted=false)
+  // Cannot compute a safe window if the target zone intrinsically prohibits a requested hazard
+  // or if the permit's own hazard set is internally PROHIBITED (or RESTRICTED when allowRestricted=false)
+  const targetZone = findZone(facility, request.zoneId)!;
   const uniqueReqHazards = Array.from(new Set(request.hazards));
-  let hasIntraRestricted = false;
+  let hasIntrinsicOrIntraRestricted = false;
+  for (const rule of targetZone.intrinsicRestrictions ?? []) {
+    if (!uniqueReqHazards.includes(rule.hazard)) continue;
+    if (rule.severity === 'PROHIBITED') {
+      return [];
+    }
+    if (rule.severity === 'RESTRICTED') {
+      hasIntrinsicOrIntraRestricted = true;
+    }
+  }
   for (let i = 0; i < uniqueReqHazards.length; i += 1) {
     for (let j = i + 1; j < uniqueReqHazards.length; j += 1) {
       const intra = evaluateHazardPair(uniqueReqHazards[i], uniqueReqHazards[j], 'SAME_ZONE');
@@ -456,11 +487,11 @@ export function findNextSafeWindow(
         return [];
       }
       if (intra.compatibility === 'RESTRICTED') {
-        hasIntraRestricted = true;
+        hasIntrinsicOrIntraRestricted = true;
       }
     }
   }
-  if (hasIntraRestricted && !allowRestricted) {
+  if (hasIntrinsicOrIntraRestricted && !allowRestricted) {
     return [];
   }
 
@@ -517,7 +548,7 @@ export function findNextSafeWindow(
   }
 
   const getSlotStatus = (slotStart: number, slotEnd: number): 'CLEAR' | 'RESTRICTED' => {
-    if (hasIntraRestricted) return 'RESTRICTED';
+    if (hasIntrinsicOrIntraRestricted) return 'RESTRICTED';
     if (!allowRestricted) return 'CLEAR';
     const overlapsRestricted = restrictedIntervals.some(
       (r) => slotStart < r.endMs && r.startMs < slotEnd,
@@ -599,7 +630,7 @@ export function generateSiteSafetyBriefing(
     for (const conflict of result.conflicts) {
       const pairKey =
         permit.issueKey === conflict.conflictingIssueKey
-          ? `INTRA::${permit.issueKey}::${[conflict.candidateHazard, conflict.existingHazard].sort().join('::')}`
+          ? `SELF::${permit.issueKey}::${conflict.conflictingTitle}::${[conflict.candidateHazard, conflict.existingHazard].sort().join('::')}`
           : [permit.issueKey, conflict.conflictingIssueKey].sort().join('::');
       if (seenPairs.has(pairKey)) continue;
       seenPairs.add(pairKey);

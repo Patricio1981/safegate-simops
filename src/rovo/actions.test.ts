@@ -9,7 +9,6 @@ import {
   checkPermitSafetyAction,
   findSafeWindowAction,
   getSiteSafetyBriefingAction,
-  reschedulePermitWindowAction,
 } from './actions';
 
 const FIXED_NOW = () => new Date('2026-12-10T09:15:00Z');
@@ -55,45 +54,7 @@ describe('Rovo & MCP shared actions (deterministic & read-only MCP invariants)',
     expect(briefing.kpis?.prohibitedCollisions).toBe(2);
     expect(briefing.redZones).toContain('ZONE_B');
 
-    // 5. Reschedule WITHOUT confirmed=true MUST be rejected
-    const unconfirmed = await reschedulePermitWindowAction(
-      {
-        issueKey: weldingKey,
-        startTime: windowsRes.windows[0].startTime,
-        endTime: windowsRes.windows[0].endTime,
-      },
-      deps,
-    );
-    expect(unconfirmed.rescheduled).toBe(false);
-    expect(unconfirmed.requiresConfirmation).toBe(true);
-
-    // 6. Reschedule INTO a still-PROHIBITED slot MUST be rejected even with confirmed=true
-    const unsafeSlot = await reschedulePermitWindowAction(
-      {
-        issueKey: weldingKey,
-        startTime: '2026-12-10T10:30:00.000Z',
-        endTime: '2026-12-10T12:00:00.000Z',
-        confirmed: true,
-      },
-      deps,
-    );
-    expect(unsafeSlot.rescheduled).toBe(false);
-
-    // 7. Reschedule INTO verified safe slot with confirmed=true succeeds and stays PENDING (never auto-ISSUED)
-    const safeReschedule = await reschedulePermitWindowAction(
-      {
-        issueKey: weldingKey,
-        startTime: windowsRes.windows[0].startTime,
-        endTime: windowsRes.windows[0].endTime,
-        confirmed: true,
-      },
-      deps,
-    );
-    expect(safeReschedule.rescheduled).toBe(true);
-    expect(safeReschedule.simopsStatus).toBe('CLEAR');
-    expect(safeReschedule.permitStatus).toBe('PENDING');
-
-    // 8. Fail-closed rejection when unknown hazard codes are passed in CSV (AUD-13)
+    // 5. Fail-closed rejection when unknown hazard codes are passed in CSV (AUD-13)
     const badCheck = await checkPermitSafetyAction(
       {
         projectKey: 'PLAT',

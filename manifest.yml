@@ -30,17 +30,6 @@ modules:
         - find-safe-window
         - get-site-safety-briefing
 
-  rovo:skill:
-    - key: simops-safety-skill
-      source:
-        dir: skills/simops-safety-coordinator
-      dependencies:
-        tools:
-          - check-permit-safety
-          - find-safe-window
-          - get-site-safety-briefing
-          - reschedule-permit-window
-
   action:
     - key: check-permit-safety
       name: Check Permit Safety
@@ -128,33 +117,6 @@ modules:
           required: true
           description: Jira project key (for example, PLAT).
 
-    - key: reschedule-permit-window
-      name: Reschedule Permit Window
-      function: fn-reschedule-permit
-      actionVerb: UPDATE
-      description: Reschedules an existing blocked permit into a deterministically verified conflict-free window (keeps status PENDING; requires explicit human confirmation and never autonomously issues permits).
-      inputs:
-        issueKey:
-          title: Issue Key
-          type: string
-          required: true
-          description: Existing Jira issue key to reschedule (for example, PLAT-2).
-        startTime:
-          title: Verified Start Time (ISO-8601 UTC)
-          type: string
-          required: true
-          description: Conflict-free start timestamp in ISO-8601 UTC.
-        endTime:
-          title: Verified End Time (ISO-8601 UTC)
-          type: string
-          required: true
-          description: Conflict-free end timestamp in ISO-8601 UTC.
-        confirmed:
-          title: Coordinator Confirmed
-          type: boolean
-          required: true
-          description: Must be true only after the Permit Coordinator explicitly confirms the proposed UTC window.
-
   function:
     - key: resolver
       handler: index.handler
@@ -166,8 +128,6 @@ modules:
       handler: index.findSafeWindowAction
     - key: fn-site-briefing
       handler: index.getSiteSafetyBriefingAction
-    - key: fn-reschedule-permit
-      handler: index.reschedulePermitWindowAction
 
 resources:
   - key: issue-panel
@@ -178,6 +138,7 @@ resources:
 permissions:
   scopes:
     - read:jira-work
+    - read:jira-user
     - write:jira-work
     - storage:app
 

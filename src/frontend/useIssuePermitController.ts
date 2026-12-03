@@ -31,6 +31,7 @@ export function useIssuePermitController() {
   const [supervisorSignOff, setSupervisorSignOff] = useState(false);
   const [supervisorName, setSupervisorName] = useState('');
   const [mitigationNotes, setMitigationNotes] = useState('');
+  const [allowSelfApprovalOverride, setAllowSelfApprovalOverride] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
 
   const hydrateFormFromState = useCallback((next: IssuePermitState) => {
@@ -61,12 +62,14 @@ export function useIssuePermitController() {
       setSupervisorSignOff(Boolean(next.permit.supervisorSignOff));
       setSupervisorName(next.permit.supervisorName ?? '');
       setMitigationNotes(next.permit.mitigationNotes ?? '');
+      setAllowSelfApprovalOverride(false);
       setShowEditor(false);
     } else {
       setCompletedChecklistIds([]);
       setSupervisorSignOff(false);
       setSupervisorName('');
       setMitigationNotes('');
+      setAllowSelfApprovalOverride(false);
       setShowEditor(true);
     }
   }, []);
@@ -143,7 +146,7 @@ export function useIssuePermitController() {
                 ? 'Active SIMOPS collision detected. Review conflicting permits or apply a safe window below.'
                 : simopsStatus === 'RESTRICTED'
                   ? 'Restricted SIMOPS overlap detected. Complete mitigation controls, supervisor sign-off, and checklist before issuing.'
-                  : 'No SIMOPS conflicts detected. Complete pre-work checklist to approve and issue permit.',
+                  : 'No SIMOPS pair conflicts detected. Complete mandatory pre-work checklist to approve and issue permit.',
         });
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -212,6 +215,7 @@ export function useIssuePermitController() {
         supervisorSignOff,
         supervisorName,
         mitigationNotes,
+        allowSelfApprovalOverride,
       })) as IssuePermitState & { approved: boolean };
 
       setState(next);
@@ -248,6 +252,7 @@ export function useIssuePermitController() {
     supervisorSignOff,
     supervisorName,
     mitigationNotes,
+    allowSelfApprovalOverride,
     hydrateFormFromState,
   ]);
 
@@ -291,12 +296,14 @@ export function useIssuePermitController() {
     supervisorSignOff,
     supervisorName,
     mitigationNotes,
+    allowSelfApprovalOverride,
     showEditor,
     setShowEditor,
     updateForm,
     setSupervisorSignOff,
     setSupervisorName,
     setMitigationNotes,
+    setAllowSelfApprovalOverride,
     loadState,
     handleSaveParameters,
     handleApplySafeWindow,

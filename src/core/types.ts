@@ -38,6 +38,12 @@ export interface ValidationError {
   message: string;
 }
 
+export interface ZoneHazardRestriction {
+  hazard: HazardClass;
+  severity: 'RESTRICTED' | 'PROHIBITED';
+  reason: string;
+}
+
 export interface ZoneNode {
   id: string;
   name: string;
@@ -45,6 +51,7 @@ export interface ZoneNode {
   adjacentZones: string[];
   zonesBelow: string[];
   zonesAbove: string[];
+  intrinsicRestrictions?: ZoneHazardRestriction[];
 }
 
 export type FacilityPresetId = 'ENERGY_PLANT' | 'DATA_CENTER';

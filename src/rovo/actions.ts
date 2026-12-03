@@ -7,7 +7,6 @@ import {
   VALID_HAZARD_SET,
 } from '../core';
 import {
-  applySafeWindow,
   boundedString,
   clampEarliestStartToNow,
   deriveProjectKeyFromIssueKey,
@@ -19,6 +18,11 @@ import {
   listProjectPermits,
   ServiceDeps,
 } from '../services';
+import {
+  isRealJiraIssueKey,
+  redactEvaluationConflicts,
+  resolveIssueVisibility,
+} from '../services/visibility';
 
 function parseHazardsCsv(raw?: string): {
   validHazards: HazardClass[];
@@ -60,13 +64,6 @@ export interface FindSafeWindowInput {
 
 export interface GetSiteSafetyBriefingInput {
   projectKey: string;
-}
-
-export interface ReschedulePermitWindowInput {
-  issueKey: string;
-  startTime: string;
-  endTime: string;
-  confirmed?: boolean;
 }
 
 export interface ForgeActionContext {
@@ -257,9 +254,17 @@ export async function checkPermitSafetyAction(
       completedChecklistIds: [],
     };
 
-    const evaluation = evaluatePermit(candidate, existingPermits, facility, {
+    const rawEvaluation = evaluatePermit(candidate, existingPermits, facility, {
       bufferMinutes: settings.bufferMinutes,
     });
+    const realConflictKeys = rawEvaluation.conflicts
+      .map((c) => c.conflictingIssueKey)
+      .filter((k) => k !== candidate.issueKey && isRealJiraIssueKey(k));
+    const { visibleKeys } =
+      realConflictKeys.length > 0
+        ? await resolveIssueVisibility(realConflictKeys, jira)
+        : { visibleKeys: null };
+    const evaluation = redactEvaluationConflicts(rawEvaluation, candidate.issueKey, visibleKeys);
 
     let suggestedSafeWindows: ReturnType<typeof findSafeWindowWithRestrictedFallback> = [];
     if (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') {
@@ -499,92 +504,7 @@ export async function getSiteSafetyBriefingAction(
 }
 
 /**
- * Controlled internal Rovo Skill action (NOT exposed on external rovo:mcp):
- * Reschedules an existing permit into a deterministically verified conflict-free window.
- * Safety invariants:
- * - Requires explicit confirmation (`confirmed: true`).
- * - Derives actor identity strictly from Forge execution context (CWE-290).
- * - Re-evaluates target slot via src/core/evaluatePermit (rejects PROHIBITED/INVALID).
- * - Always leaves permit status as PENDING — NEVER issues (ISSUED) a permit autonomously.
- */
-export async function reschedulePermitWindowAction(
-  payload: ReschedulePermitWindowInput,
-  deps: ActionDeps = {},
-) {
-  try {
-    const issueKey = boundedString(payload?.issueKey, 64).toUpperCase();
-    const startTime = boundedString(payload?.startTime, 64);
-    const endTime = boundedString(payload?.endTime, 64);
-
-    if (!issueKey || !startTime || !endTime) {
-      return {
-        ok: false,
-        rescheduled: false,
-        deterministic: true,
-        error: 'issueKey, startTime (ISO-8601 UTC), and endTime (ISO-8601 UTC) are required.',
-      };
-    }
-
-    if (payload?.confirmed !== true) {
-      return {
-        ok: false,
-        rescheduled: false,
-        requiresConfirmation: true,
-        deterministic: true,
-        message: `Explicit confirmation is required before rescheduling ${issueKey} to ${startTime} – ${endTime}. Ask the Permit Coordinator to confirm and re-invoke with confirmed=true.`,
-      };
-    }
-
-    const projectKey = deriveProjectKeyFromIssueKey(issueKey);
-    if (!projectKey) {
-      return {
-        ok: false,
-        rescheduled: false,
-        deterministic: true,
-        error: `Invalid Jira issueKey format: "${issueKey}".`,
-      };
-    }
-
-    const actorName = deps.actorAccountId
-      ? `Jira Account ${deps.actorAccountId} (via Rovo SafeGate, Confirmed)`
-      : 'Rovo SafeGate Coordinator (Confirmed)';
-
-    const result = await applySafeWindow(
-      {
-        issueKey,
-        projectKey,
-        startTime,
-        endTime,
-        actorName,
-        requireClearOnly: true,
-      },
-      deps,
-    );
-
-    return {
-      ok: result.rescheduled,
-      rescheduled: result.rescheduled,
-      deterministic: true,
-      issueKey,
-      permitStatus: result.permit?.status ?? 'PENDING',
-      simopsStatus: result.evaluation?.simopsStatus ?? 'INVALID',
-      rejectionReason: result.rejectionReason ?? null,
-      nextStep: result.rescheduled
-        ? `Permit ${issueKey} rescheduled to verified safe window (${startTime} – ${endTime}). Status remains PENDING — human Permit Coordinator must verify pre-work checklist and click Approve & Issue Permit in Jira.`
-        : result.rejectionReason,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      rescheduled: false,
-      deterministic: true,
-      error: formatActionError(err),
-    };
-  }
-}
-
-/**
- * Forge manifest action entrypoints accepting standard `(payload, context)` signature.
+ * Forge manifest read-only MCP action entrypoints accepting standard `(payload, context)` signature.
  * Ensures Forge runtime context is never confused with test ServiceDeps and derives
  * actor identity strictly server-side from `context.accountId` / `context.principal`.
  */
@@ -611,15 +531,6 @@ export async function handleGetSiteSafetyBriefing(
   context?: ForgeActionContext,
 ) {
   return getSiteSafetyBriefingAction(payload, {
-    actorAccountId: extractActorAccountId(context),
-  });
-}
-
-export async function handleReschedulePermitWindow(
-  payload: ReschedulePermitWindowInput,
-  context?: ForgeActionContext,
-) {
-  return reschedulePermitWindowAction(payload, {
     actorAccountId: extractActorAccountId(context),
   });
 }

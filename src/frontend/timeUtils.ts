@@ -93,6 +93,38 @@ export function formatUtcWindow(startIso: string, endIso: string): string {
     : `${sDate} ${sTime} – ${eDate} ${eTime} UTC`;
 }
 
+export function formatLocalWindowPreview(startIso: string, endIso: string): string | null {
+  const s = new Date(startIso);
+  const e = new Date(endIso);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) {
+    return null;
+  }
+  try {
+    const tzName =
+      new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
+        .formatToParts(s)
+        .find((part) => part.type === 'timeZoneName')?.value ?? 'Local';
+    const dateFmt = new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: '2-digit',
+    });
+    const timeFmt = new Intl.DateTimeFormat('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const sDate = dateFmt.format(s);
+    const eDate = dateFmt.format(e);
+    const sTime = timeFmt.format(s);
+    const eTime = timeFmt.format(e);
+    return sDate === eDate
+      ? `${sDate} ${sTime}–${eTime} ${tzName}`
+      : `${sDate} ${sTime} – ${eDate} ${eTime} ${tzName}`;
+  } catch {
+    return null;
+  }
+}
+
 export function getDecisionLozengeAppearance(
   decision?: string,
 ): 'removed' | 'moved' | 'success' | 'default' {

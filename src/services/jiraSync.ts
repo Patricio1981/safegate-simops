@@ -21,6 +21,9 @@ export interface JiraIssueSnapshot {
   statusCategoryKey: string;
   labels: string[];
   assigneeDisplayName: string | null;
+  assigneeAccountId?: string | null;
+  reporterDisplayName?: string | null;
+  reporterAccountId?: string | null;
 }
 
 export interface JiraSyncOptions {
@@ -56,10 +59,15 @@ export interface JiraSyncAdapter {
     issueKey: string,
     permission: JiraProjectPermission,
   ): Promise<boolean>;
+  fetchCurrentUserDisplayName?(): Promise<string | null>;
   fetchIssue(issueKey: string): Promise<JiraIssueSnapshot | null>;
   fetchIssuesStatusMap(
     issueKeys: string[],
   ): Promise<Record<string, { statusName: string; statusCategoryKey: string }>>;
+  fetchIssuesVisibilityAndStatus?(issueKeys: string[]): Promise<{
+    statusMap: Record<string, { statusName: string; statusCategoryKey: string }>;
+    visibleKeys: Set<string>;
+  }>;
   syncPermitState(
     issueKey: string,
     permit: PermitRecord,
@@ -68,6 +76,47 @@ export interface JiraSyncAdapter {
   ): Promise<JiraSyncResult>;
   resolveDefaultIssueTypeId(projectKey: string): Promise<string | null>;
   createIssue(input: CreateJiraIssueInput): Promise<{ issueKey: string } | null>;
+}
+
+/**
+ * Formats an auditable actor label combining the human-readable Jira displayName
+ * (when resolvable via /rest/api/3/myself or issue fields) with the immutable accountId.
+ */
+export async function resolveActorDisplayLabel(params: {
+  actorAccountId?: string;
+  explicitActorName?: string;
+  jira: JiraSyncAdapter;
+  jiraIssue?: JiraIssueSnapshot | null;
+}): Promise<string | undefined> {
+  const explicit = params.explicitActorName?.trim();
+  const accountId = params.actorAccountId?.trim();
+  if (explicit && !explicit.startsWith('Jira Account ')) {
+    return explicit;
+  }
+  if (!accountId) {
+    return explicit || undefined;
+  }
+
+  let displayName: string | null = null;
+  if (params.jira.fetchCurrentUserDisplayName) {
+    try {
+      displayName = (await params.jira.fetchCurrentUserDisplayName())?.trim() || null;
+    } catch {
+      displayName = null;
+    }
+  }
+  if (!displayName && params.jiraIssue) {
+    if (params.jiraIssue.reporterAccountId === accountId && params.jiraIssue.reporterDisplayName) {
+      displayName = params.jiraIssue.reporterDisplayName.trim();
+    } else if (
+      params.jiraIssue.assigneeAccountId === accountId &&
+      params.jiraIssue.assigneeDisplayName
+    ) {
+      displayName = params.jiraIssue.assigneeDisplayName.trim();
+    }
+  }
+
+  return displayName ? `${displayName} (${accountId})` : `Jira Account ${accountId}`;
 }
 
 export function isPermitEffectivelyExpired(
@@ -256,10 +305,23 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     }
   },
 
+  async fetchCurrentUserDisplayName(): Promise<string | null> {
+    try {
+      const response = await api.asUser().requestJira(route`/rest/api/3/myself`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) return null;
+      const data = (await response.json()) as { displayName?: string };
+      return data.displayName?.trim() || null;
+    } catch {
+      return null;
+    }
+  },
+
   async fetchIssue(issueKey: string): Promise<JiraIssueSnapshot | null> {
     try {
       const response = await api.asUser().requestJira(
-        route`/rest/api/3/issue/${issueKey}?fields=summary,status,labels,project,assignee`,
+        route`/rest/api/3/issue/${issueKey}?fields=summary,status,labels,project,assignee,reporter`,
         { headers: { Accept: 'application/json' } },
       );
 
@@ -274,7 +336,8 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
           labels?: string[];
           project?: { key?: string };
           status?: { name?: string; statusCategory?: { key?: string } };
-          assignee?: { displayName?: string } | null;
+          assignee?: { accountId?: string; displayName?: string } | null;
+          reporter?: { accountId?: string; displayName?: string } | null;
         };
       };
 
@@ -287,15 +350,19 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
         statusCategoryKey: data.fields?.status?.statusCategory?.key ?? 'new',
         labels: Array.isArray(data.fields?.labels) ? data.fields.labels : [],
         assigneeDisplayName: data.fields?.assignee?.displayName ?? null,
+        assigneeAccountId: data.fields?.assignee?.accountId ?? null,
+        reporterDisplayName: data.fields?.reporter?.displayName ?? null,
+        reporterAccountId: data.fields?.reporter?.accountId ?? null,
       };
     } catch {
       return null;
     }
   },
 
-  async fetchIssuesStatusMap(
-    issueKeys: string[],
-  ): Promise<Record<string, { statusName: string; statusCategoryKey: string }>> {
+  async fetchIssuesVisibilityAndStatus(issueKeys: string[]): Promise<{
+    statusMap: Record<string, { statusName: string; statusCategoryKey: string }>;
+    visibleKeys: Set<string>;
+  }> {
     const validKeys = Array.from(
       new Set(
         issueKeys
@@ -303,11 +370,13 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
           .filter((k) => /^[A-Z][A-Z0-9_]*-\d+$/.test(k)),
       ),
     );
-    if (validKeys.length === 0) return {};
+    const statusMap: Record<string, { statusName: string; statusCategoryKey: string }> = {};
+    const visibleKeys = new Set<string>();
+    if (validKeys.length === 0) {
+      return { statusMap, visibleKeys };
+    }
 
-    const map: Record<string, { statusName: string; statusCategoryKey: string }> = {};
     const chunkSize = 100;
-
     for (let i = 0; i < validKeys.length; i += chunkSize) {
       const chunk = validKeys.slice(i, i + chunkSize);
       try {
@@ -329,17 +398,26 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
 
         for (const issue of data.issues ?? []) {
           if (!issue.key) continue;
-          map[issue.key.toUpperCase()] = {
+          const upper = issue.key.toUpperCase();
+          visibleKeys.add(upper);
+          statusMap[upper] = {
             statusName: issue.fields?.status?.name ?? 'Unknown',
             statusCategoryKey: issue.fields?.status?.statusCategory?.key ?? 'new',
           };
         }
       } catch {
-        // Continue remaining chunks so a transient error on one batch does not drop others
+        // Fail-closed for visibility on transient chunk failure; continue remaining chunks
       }
     }
 
-    return map;
+    return { statusMap, visibleKeys };
+  },
+
+  async fetchIssuesStatusMap(
+    issueKeys: string[],
+  ): Promise<Record<string, { statusName: string; statusCategoryKey: string }>> {
+    const { statusMap } = await forgeJiraSyncAdapter.fetchIssuesVisibilityAndStatus!(issueKeys);
+    return statusMap;
   },
 
   async syncPermitState(

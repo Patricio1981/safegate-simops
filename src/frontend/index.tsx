@@ -30,12 +30,14 @@ const App = () => {
     supervisorSignOff,
     supervisorName,
     mitigationNotes,
+    allowSelfApprovalOverride,
     showEditor,
     setShowEditor,
     updateForm,
     setSupervisorSignOff,
     setSupervisorName,
     setMitigationNotes,
+    setAllowSelfApprovalOverride,
     loadState,
     handleSaveParameters,
     handleApplySafeWindow,
@@ -190,15 +192,18 @@ const App = () => {
         <SafetyGateChecklist
           evaluation={evaluation}
           permit={permit}
+          fourEyes={state.fourEyes}
           completedChecklistIds={completedChecklistIds}
           supervisorSignOff={supervisorSignOff}
           supervisorName={supervisorName}
           mitigationNotes={mitigationNotes}
+          allowSelfApprovalOverride={allowSelfApprovalOverride}
           busyAction={busyAction}
           onToggleChecklistItem={toggleChecklistItem}
           onSupervisorSignOffChange={setSupervisorSignOff}
           onSupervisorNameChange={setSupervisorName}
           onMitigationNotesChange={setMitigationNotes}
+          onAllowSelfApprovalOverrideChange={setAllowSelfApprovalOverride}
           onApprove={() => void handleApprovePermit()}
           onCancel={() => void handleCancelPermit()}
         />

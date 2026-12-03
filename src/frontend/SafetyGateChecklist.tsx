@@ -7,27 +7,32 @@ import {
   Label,
   LoadingButton,
   Lozenge,
+  SectionMessage,
   Stack,
   Text,
   TextArea,
   Textfield,
 } from '@forge/react';
 import type { PermitEvaluationResult, PermitRecord } from '../core';
+import type { FourEyesStatus } from '../services';
 import { isPermitLiveExpired } from '../services/governance';
 import { cardStyle } from './constants';
 
 interface SafetyGateChecklistProps {
   evaluation: PermitEvaluationResult;
   permit: PermitRecord;
+  fourEyes?: FourEyesStatus;
   completedChecklistIds: string[];
   supervisorSignOff: boolean;
   supervisorName: string;
   mitigationNotes: string;
+  allowSelfApprovalOverride: boolean;
   busyAction: string | null;
   onToggleChecklistItem: (id: string) => void;
   onSupervisorSignOffChange: (value: boolean) => void;
   onSupervisorNameChange: (value: string) => void;
   onMitigationNotesChange: (value: string) => void;
+  onAllowSelfApprovalOverrideChange: (value: boolean) => void;
   onApprove: () => void;
   onCancel: () => void;
 }
@@ -35,15 +40,18 @@ interface SafetyGateChecklistProps {
 export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
   evaluation,
   permit,
+  fourEyes,
   completedChecklistIds,
   supervisorSignOff,
   supervisorName,
   mitigationNotes,
+  allowSelfApprovalOverride,
   busyAction,
   onToggleChecklistItem,
   onSupervisorSignOffChange,
   onSupervisorNameChange,
   onMitigationNotesChange,
+  onAllowSelfApprovalOverrideChange,
   onApprove,
   onCancel,
 }) => {
@@ -56,6 +64,9 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
     (supervisorSignOff && supervisorName.trim().length > 0 && mitigationNotes.trim().length > 0);
   const isPermitExpired =
     permit.status === 'EXPIRED' || isPermitLiveExpired(permit, new Date());
+  const isSelfRequester = Boolean(fourEyes?.isSelfRequester && permit.status === 'PENDING');
+  const canAdminOverrideSelf = Boolean(fourEyes?.canAdminSelfApprove);
+  const fourEyesReady = !isSelfRequester || (canAdminOverrideSelf && allowSelfApprovalOverride);
   const canClickApprove =
     permit.status !== 'ISSUED' &&
     permit.status !== 'CANCELLED' &&
@@ -64,7 +75,8 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
     evaluation.simopsStatus !== 'PROHIBITED' &&
     evaluation.simopsStatus !== 'INVALID' &&
     allChecklistDone &&
-    restrictedReady;
+    restrictedReady &&
+    fourEyesReady;
 
   return (
     <Box xcss={cardStyle}>
@@ -123,6 +135,30 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
           </Stack>
         )}
 
+        {isSelfRequester && (
+          <SectionMessage
+            appearance="warning"
+            title="Four-Eyes Separation of Duties (Permit Requester = Current User)"
+          >
+            <Stack space="space.100">
+              <Text size="small">
+                {canAdminOverrideSelf
+                  ? 'You configured this permit scope. Standard PTW governance requires a second Jira user (Issuing Authority) to issue the permit. As a Project Admin, you may explicitly authorize an audited Single-User Override below.'
+                  : 'You configured this permit scope. Standard PTW governance requires a different Jira user (Issuing Authority) to approve and issue this permit.'}
+              </Text>
+              {canAdminOverrideSelf && (
+                <Checkbox
+                  name="sg-admin-self-override"
+                  label="Project Admin Single-User Override: I authorize issuing my own permit request and acknowledge this Four-Eyes waiver will be recorded in the Jira safety audit comment."
+                  isChecked={allowSelfApprovalOverride}
+                  isDisabled={busyAction !== null}
+                  onChange={() => onAllowSelfApprovalOverrideChange(!allowSelfApprovalOverride)}
+                />
+              )}
+            </Stack>
+          </SectionMessage>
+        )}
+
         <Inline space="space.100" rowSpace="space.100" alignBlock="center" shouldWrap>
           <LoadingButton
             appearance="primary"
@@ -154,7 +190,11 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
                   ? 'Hard safety block: PROHIBITED collisions cannot be overridden. Apply a safe window first.'
                   : !allChecklistDone
                     ? 'Complete every mandatory pre-work checklist item to enable permit issuance.'
-                    : 'Document mitigation controls, enter the authorizing Shift Supervisor name, and confirm sign-off to enable issuance.'}
+                    : !restrictedReady
+                      ? 'Document mitigation controls, enter the authorizing Shift Supervisor name, and confirm sign-off to enable issuance.'
+                      : canAdminOverrideSelf
+                        ? 'Confirm the Project Admin Single-User Override above (or have a second Jira user approve) to enable permit issuance.'
+                        : 'A different Jira user (Issuing Authority) must approve and issue this permit under Four-Eyes Separation of Duties.'}
           </Text>
         )}
       </Stack>

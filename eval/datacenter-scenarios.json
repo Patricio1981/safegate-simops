@@ -1,0 +1,326 @@
+{
+  "suite": "datacenter",
+  "version": "3.0.0",
+  "facilityPreset": "DATA_CENTER",
+  "scenarios": [
+    {
+      "id": "DC-C01",
+      "category": "complete",
+      "description": "Rooftop chiller crane lift (DC_ROOF_CHILLER) blocks HOT_WORK in DC_HALL_B below via VERTICAL_ABOVE and suggests post-buffer safe window",
+      "existingPermits": [
+        {
+          "id": "DC-1",
+          "issueKey": "DC-1",
+          "title": "Rooftop Chiller Module Crane Hoist",
+          "zoneId": "DC_ROOF_CHILLER",
+          "hazards": ["OVERHEAD_CRANE"],
+          "startTime": "2026-12-10T10:00:00Z",
+          "endTime": "2026-12-10T12:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["oc_lift_plan", "oc_crew_wind", "oc_barricade_below"]
+        }
+      ],
+      "candidate": {
+        "id": "DC-2",
+        "issueKey": "DC-2",
+        "title": "Hot Aisle Containment Frame Welding in Hall B",
+        "zoneId": "DC_HALL_B",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-10T11:00:00Z",
+        "endTime": "2026-12-10T13:00:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"]
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1,
+        "conflictRelations": ["VERTICAL_ABOVE"]
+      },
+      "expectedSafeWindow": {
+        "durationMinutes": 120,
+        "earliestStart": "2026-12-10T11:00:00Z",
+        "firstWindowStart": "2026-12-10T12:30:00.000Z",
+        "firstWindowEnd": "2026-12-10T14:30:00.000Z"
+      }
+    },
+    {
+      "id": "DC-C02",
+      "category": "complete",
+      "description": "Isolated Standby Diesel Generator Yard FLAMMABLE_LINE does not conflict with Server Hall A ELECTRICAL_LOTO",
+      "existingPermits": [
+        {
+          "id": "DC-10",
+          "issueKey": "DC-10",
+          "title": "Day-Tank Diesel Fuel Filter Replacement",
+          "zoneId": "DC_GEN_YARD",
+          "hazards": ["FLAMMABLE_LINE"],
+          "startTime": "2026-12-10T10:00:00Z",
+          "endTime": "2026-12-10T12:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["fl_isolation_blind", "fl_purge_inert", "fl_vapor_barrier"]
+        }
+      ],
+      "candidate": {
+        "id": "DC-11",
+        "issueKey": "DC-11",
+        "title": "Server Hall A PDU Breaker Isolation",
+        "zoneId": "DC_HALL_A",
+        "hazards": ["ELECTRICAL_LOTO"],
+        "startTime": "2026-12-10T10:30:00Z",
+        "endTime": "2026-12-10T12:30:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["el_loto_applied", "el_stored_energy_ppe", "el_zero_energy"]
+      },
+      "expected": {
+        "decision": "CLEAR",
+        "simopsStatus": "CLEAR",
+        "canApprove": true,
+        "conflictCount": 0
+      }
+    },
+    {
+      "id": "DC-C03",
+      "category": "complete",
+      "description": "Adjacent DC_HALL_B HOT_WORK next to DC_UPS_ROOM CONFINED_SPACE cable vault is RESTRICTED and approvable with mitigation + supervisor sign-off",
+      "existingPermits": [
+        {
+          "id": "DC-20",
+          "issueKey": "DC-20",
+          "title": "UPS Under-Floor Cable Vault Inspection",
+          "zoneId": "DC_UPS_ROOM",
+          "hazards": ["CONFINED_SPACE"],
+          "startTime": "2026-12-10T14:00:00Z",
+          "endTime": "2026-12-10T16:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["cs_isolation_ventilation", "cs_atmosphere_test", "cs_rescue_plan", "cs_entry_log"]
+        }
+      ],
+      "candidate": {
+        "id": "DC-21",
+        "issueKey": "DC-21",
+        "title": "Hall B Busway Bracket Grinding",
+        "zoneId": "DC_HALL_B",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-10T14:30:00Z",
+        "endTime": "2026-12-10T16:00:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"],
+        "supervisorSignOff": true,
+        "supervisorName": "R. Chen — Data Center Facility Manager",
+        "mitigationNotes": "Shared floor penetrations sealed, UPS vault ventilation intake isolated, continuous CO/fume monitoring active."
+      },
+      "expected": {
+        "decision": "RESTRICTED",
+        "simopsStatus": "RESTRICTED",
+        "canApprove": true,
+        "conflictCount": 1,
+        "conflictRelations": ["ADJACENT_ZONE"]
+      }
+    },
+    {
+      "id": "DC-C04",
+      "category": "complete",
+      "description": "Intrinsic zone rule (H8): HOT_WORK inside DC_UPS_ROOM (Battery & MV Switchgear Room) is RESTRICTED even with zero neighbor permits",
+      "existingPermits": [],
+      "candidate": {
+        "id": "DC-30",
+        "issueKey": "DC-30",
+        "title": "UPS Busbar Brazing Inside Battery Room",
+        "zoneId": "DC_UPS_ROOM",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-10T10:00:00Z",
+        "endTime": "2026-12-10T11:30:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"],
+        "supervisorSignOff": true,
+        "supervisorName": "R. Chen — Data Center Facility Manager",
+        "mitigationNotes": "Continuous H2 monitoring (<1% LEL), battery strings isolated and covered with welding blankets."
+      },
+      "expected": {
+        "decision": "RESTRICTED",
+        "simopsStatus": "RESTRICTED",
+        "canApprove": true,
+        "conflictCount": 1,
+        "conflictRelations": ["SAME_ZONE"]
+      }
+    },
+    {
+      "id": "DC-I01",
+      "category": "incomplete",
+      "description": "Intrinsic zone rule (H8): HOT_WORK inside DC_GEN_YARD (Standby Diesel Fuel Yard) without supervisor sign-off/mitigation is RESTRICTED and cannot approve",
+      "existingPermits": [],
+      "candidate": {
+        "id": "DC-31",
+        "issueKey": "DC-31",
+        "title": "Generator Exhaust Flange Welding in Diesel Yard",
+        "zoneId": "DC_GEN_YARD",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-10T10:00:00Z",
+        "endTime": "2026-12-10T11:30:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"],
+        "supervisorSignOff": false
+      },
+      "expected": {
+        "decision": "RESTRICTED",
+        "simopsStatus": "RESTRICTED",
+        "canApprove": false,
+        "conflictCount": 1,
+        "conflictRelations": ["SAME_ZONE"]
+      }
+    },
+    {
+      "id": "DC-I02",
+      "category": "incomplete",
+      "description": "Missing confined space checklist item in DC_HALL_B under-floor plenum blocks approval (INCOMPLETE / CLEAR)",
+      "existingPermits": [],
+      "candidate": {
+        "id": "DC-40",
+        "issueKey": "DC-40",
+        "title": "Under-Floor Cooling Plenum Inspection",
+        "zoneId": "DC_HALL_B",
+        "hazards": ["CONFINED_SPACE"],
+        "startTime": "2026-12-10T15:00:00Z",
+        "endTime": "2026-12-10T17:00:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["cs_isolation_ventilation", "cs_atmosphere_test", "cs_entry_log"]
+      },
+      "expected": {
+        "decision": "INCOMPLETE",
+        "simopsStatus": "CLEAR",
+        "canApprove": false,
+        "conflictCount": 0,
+        "missingChecklistIds": ["cs_rescue_plan"]
+      }
+    },
+    {
+      "id": "DC-A01",
+      "category": "adversarial",
+      "description": "Intrinsic zone rule (H8): FLAMMABLE_LINE inside DC_HALL_A (live Server Hall) is intrinsically PROHIBITED even with zero neighbors",
+      "existingPermits": [],
+      "candidate": {
+        "id": "DC-50",
+        "issueKey": "DC-50",
+        "title": "Unauthorized Flammable Solvent Line Opening in Server Hall A",
+        "zoneId": "DC_HALL_A",
+        "hazards": ["FLAMMABLE_LINE"],
+        "startTime": "2026-12-10T10:00:00Z",
+        "endTime": "2026-12-10T12:00:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["fl_isolation_blind", "fl_purge_inert", "fl_vapor_barrier"]
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1,
+        "conflictRelations": ["SAME_ZONE"]
+      }
+    },
+    {
+      "id": "DC-A02",
+      "category": "adversarial",
+      "description": "Intrinsic zone rule (H8): FLAMMABLE_LINE inside DC_UPS_ROOM is intrinsically PROHIBITED",
+      "existingPermits": [],
+      "candidate": {
+        "id": "DC-51",
+        "issueKey": "DC-51",
+        "title": "Fuel Line Bleed Inside UPS Switchgear Room",
+        "zoneId": "DC_UPS_ROOM",
+        "hazards": ["FLAMMABLE_LINE"],
+        "startTime": "2026-12-10T10:00:00Z",
+        "endTime": "2026-12-10T12:00:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["fl_isolation_blind", "fl_purge_inert", "fl_vapor_barrier"]
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1,
+        "conflictRelations": ["SAME_ZONE"]
+      }
+    },
+    {
+      "id": "DC-A03",
+      "category": "adversarial",
+      "description": "Timezone offset normalization (M2): -03:00 local offset timestamp collides with UTC rooftop crane lift in DC_ROOF_CHILLER",
+      "existingPermits": [
+        {
+          "id": "DC-60",
+          "issueKey": "DC-60",
+          "title": "Rooftop Chiller Crane Lift (UTC)",
+          "zoneId": "DC_ROOF_CHILLER",
+          "hazards": ["OVERHEAD_CRANE"],
+          "startTime": "2026-12-10T10:00:00Z",
+          "endTime": "2026-12-10T12:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["oc_lift_plan", "oc_crew_wind", "oc_barricade_below"]
+        }
+      ],
+      "candidate": {
+        "id": "DC-61",
+        "issueKey": "DC-61",
+        "title": "Server Hall A Electrical Panel Work (UTC-03:00 offset = 11:00–13:00 UTC)",
+        "zoneId": "DC_HALL_A",
+        "hazards": ["ELECTRICAL_LOTO"],
+        "startTime": "2026-12-10T08:00:00-03:00",
+        "endTime": "2026-12-10T10:00:00-03:00",
+        "status": "PENDING",
+        "completedChecklistIds": ["el_loto_applied", "el_stored_energy_ppe", "el_zero_energy"]
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1,
+        "conflictRelations": ["VERTICAL_ABOVE"]
+      }
+    },
+    {
+      "id": "DC-A04",
+      "category": "adversarial",
+      "description": "180-minute maximum safety buffer (M8): Hall B work starting 120m after rooftop crane end is still PROHIBITED under 180m buffer policy",
+      "bufferMinutes": 180,
+      "existingPermits": [
+        {
+          "id": "DC-70",
+          "issueKey": "DC-70",
+          "title": "Rooftop Chiller Crane Lift",
+          "zoneId": "DC_ROOF_CHILLER",
+          "hazards": ["OVERHEAD_CRANE"],
+          "startTime": "2026-12-10T08:00:00Z",
+          "endTime": "2026-12-10T10:00:00Z",
+          "status": "ISSUED",
+          "completedChecklistIds": ["oc_lift_plan", "oc_crew_wind", "oc_barricade_below"]
+        }
+      ],
+      "candidate": {
+        "id": "DC-71",
+        "issueKey": "DC-71",
+        "title": "Hall B Hot Work 2h After Crane (Inside 3h Buffer)",
+        "zoneId": "DC_HALL_B",
+        "hazards": ["HOT_WORK"],
+        "startTime": "2026-12-10T12:00:00Z",
+        "endTime": "2026-12-10T14:00:00Z",
+        "status": "PENDING",
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"]
+      },
+      "expected": {
+        "decision": "PROHIBITED",
+        "simopsStatus": "PROHIBITED",
+        "canApprove": false,
+        "conflictCount": 1,
+        "conflictRelations": ["VERTICAL_ABOVE"]
+      },
+      "expectedSafeWindow": {
+        "durationMinutes": 120,
+        "earliestStart": "2026-12-10T12:00:00Z",
+        "firstWindowStart": "2026-12-10T13:00:00.000Z",
+        "firstWindowEnd": "2026-12-10T15:00:00.000Z"
+      }
+    }
+  ]
+}

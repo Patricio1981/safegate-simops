@@ -135,12 +135,12 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({ evaluation, perm
             appearance="success"
             title={
               permit.status === 'ISSUED'
-                ? 'Permit ISSUED — Spatial-Temporal Safety Verified'
-                : 'SIMOPS Clear — Ready for Pre-Work Checklist & Issuance'
+                ? 'Permit ISSUED — No SIMOPS Pair Conflicts Detected'
+                : 'No SIMOPS Pair Conflicts Detected — Complete Checklist to Issue'
             }
           >
             <Text>
-              {`Zero conflicting permits found in ${permit.zoneId} or connected adjacent/vertical zones within the ${evaluation.bufferMinutesApplied}-minute safety buffer.`}
+              {`No SIMOPS pair conflicts detected in ${permit.zoneId} or connected adjacent/vertical zones within the ${evaluation.bufferMinutesApplied}-minute safety buffer. Verify all mandatory on-site safety controls before work begins.`}
             </Text>
           </SectionMessage>
         )}

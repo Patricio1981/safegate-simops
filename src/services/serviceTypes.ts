@@ -25,6 +25,12 @@ export interface PermitDraftSuggestion {
   reason: string;
 }
 
+export interface FourEyesStatus {
+  isSelfRequester: boolean;
+  canAdminSelfApprove: boolean;
+  requestedBy?: string;
+}
+
 export interface IssuePermitState {
   issueKey: string;
   projectKey: string;
@@ -37,6 +43,7 @@ export interface IssuePermitState {
   settings: ProjectFacilitySettings;
   jiraIssue: JiraIssueSnapshot | null;
   governanceWarning: string | null;
+  fourEyes?: FourEyesStatus;
   totalProjectPermits: number;
   lastSync?: JiraSyncResult;
 }
@@ -75,6 +82,7 @@ export interface ApplySafeWindowInput {
   startTime: string;
   endTime: string;
   actorName?: string;
+  actorAccountId?: string;
   requireClearOnly?: boolean;
 }
 

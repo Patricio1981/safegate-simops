@@ -45,11 +45,11 @@ function resolveIssueContext(req: {
 }
 
 resolver.define('getIssuePermitState', async (req) => {
-  const { issueKey, projectKey } = resolveIssueContext(req);
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey) {
     throw new Error('Missing Jira issue key in context.');
   }
-  return getIssuePermitState({ issueKey, projectKey });
+  return getIssuePermitState({ issueKey, projectKey, actorAccountId: accountId || undefined });
 });
 
 resolver.define('savePermitParameters', async (req) => {
@@ -124,7 +124,6 @@ resolver.define('approveAndIssuePermit', async (req) => {
       typeof p.supervisorName === 'string' ? boundedString(p.supervisorName, 120) : undefined,
     mitigationNotes:
       typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
-    actorName: `Jira Account ${accountId}`,
     actorAccountId: accountId,
     allowSelfApprovalOverride: Boolean(p.allowSelfApprovalOverride),
   });
@@ -155,7 +154,7 @@ resolver.define('applySafeWindow', async (req) => {
     projectKey,
     startTime,
     endTime,
-    actorName: `Jira Account ${accountId}`,
+    actorAccountId: accountId,
   });
 });
 
@@ -173,7 +172,7 @@ resolver.define('cancelPermit', async (req) => {
     issueKey,
     projectKey,
     reason: typeof p.reason === 'string' ? boundedString(p.reason, 500) : undefined,
-    actorName: `Jira Account ${accountId}`,
+    actorAccountId: accountId,
   });
 });
 

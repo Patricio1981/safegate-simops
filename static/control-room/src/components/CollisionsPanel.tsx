@@ -59,8 +59,10 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
           </div>
         ) : (
           <div className="sg-callout sg-callout-ok">
-            <strong>All Clear:</strong> Zero active PROHIBITED or RESTRICTED SIMOPS pairs detected
-            across {briefing.facilityName}.
+            <strong>No SIMOPS pair conflicts detected:</strong> Zero active PROHIBITED or
+            RESTRICTED SIMOPS conflicts detected across tracked permits in {briefing.facilityName}.
+            Always verify individual permit checklists, expiry status, and physical on-site
+            controls.
           </div>
         )
       ) : (
@@ -109,7 +111,7 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
                           </button>
                         </span>
                         {c.permitA === c.permitB ? (
-                          <span className="sg-pair-sep">Intra-Permit Scope</span>
+                          <span className="sg-pair-sep">Intra-Permit / Zone Rule</span>
                         ) : (
                           <>
                             <span className="sg-pair-sep" aria-hidden="true">
