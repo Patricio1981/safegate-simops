@@ -51,6 +51,7 @@ export interface ControlRoomKpis {
 
 export interface ControlRoomState {
   projectKey: string;
+  canAdministerProject?: boolean;
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
   permits: PermitRecord[];

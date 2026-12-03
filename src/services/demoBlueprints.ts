@@ -189,7 +189,7 @@ export const DEMO_BLUEPRINTS: Record<FacilityPresetId, DemoPermitBlueprint[]> = 
 };
 
 export async function seedDemoFacility(
-  input: { projectKey: string; presetId: FacilityPresetId },
+  input: { projectKey: string; presetId: FacilityPresetId; confirmReplace?: boolean },
   deps: ServiceDeps = {},
 ): Promise<SeedDemoResult> {
   const storage = deps.storage ?? forgeKvsAdapter;
@@ -214,12 +214,20 @@ export async function seedDemoFacility(
     );
   }
 
-  // Preserve the project's configured safety buffer when reseeding/switching presets.
+  // Server-side replace confirmation (M): never silently wipe existing permits without confirmReplace=true
+  if (existingPermits.length > 0 && !input.confirmReplace) {
+    throw new Error(
+      `Explicit server-side confirmation (confirmReplace=true) is required before replacing ${existingPermits.length} existing permit record(s) in ${normalizedProjectKey}.`,
+    );
+  }
+
+  // Preserve the project's configured safety buffer and admin override policy when reseeding.
   const [currentSettings, defaultIssueTypeId] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
     jira.resolveDefaultIssueTypeId(normalizedProjectKey),
   ]);
   const preservedBufferMinutes = currentSettings.bufferMinutes;
+  const preservedAdminOverride = Boolean(currentSettings.allowSingleUserAdminOverride);
   const previousFacility = getEffectiveFacility(currentSettings);
 
   // Sync any replaced real Jira demo permits as CANCELLED so no orphaned issues keep canTransition:true (H2)
@@ -245,6 +253,7 @@ export async function seedDemoFacility(
     input.presetId,
     preservedBufferMinutes,
     storage,
+    { allowSingleUserAdminOverride: preservedAdminOverride },
   );
   const facility = getEffectiveFacility({
     ...currentSettings,
@@ -299,6 +308,8 @@ export async function seedDemoFacility(
       completedChecklistIds,
       supervisorSignOff: bp.supervisorSignOff ?? false,
       requestedBy: 'safegate-demo-requester',
+      requestedByAccountId: 'safegate-demo-requester',
+      requestedByDisplayName: 'SafeGate Demo Requester',
       issuedBy: bp.status === 'ISSUED' ? 'SafeGate Shift Coordinator (Demo)' : undefined,
       isDemo: true,
       mitigationNotes: bp.mitigationNotes ?? '',

@@ -1,115 +1,81 @@
-# SafeGate SIMOPS — Judge Installation & Verification Guide
+# SafeGate SIMOPS (`v3.0.0`) — Judge Installation & Verification Guide
 
-SafeGate SIMOPS is engineered for a **zero-config 60-second judge evaluation** on Jira Cloud:
-- **No manual custom fields** to create.
-- **No manual Jira workflow edits** required.
-- **No external API keys, databases, or paid LLM setup** required (**Runs on Atlassian** eligible, \$0 LLM cost).
-- **100% dynamic:** Demo presets seed real Jira tickets, and any new or edited Jira ticket configured in the SafeGate panel immediately triggers live SIMOPS collision recalculation.
+**SafeGate SIMOPS** is a zero-config Atlassian Forge app for **Pre-Permit SIMOPS Coordination & Safety Gates** in Jira Cloud, designed for **data center construction/commissioning, critical facilities, and contractor operations** (with an additional **Industrial Energy & Process Plant** preset). It complements, and never replaces, certified site e-PTW/LOTO systems.
 
 ---
 
-## Option A — 1-Click Judge Install (Recommended)
+## 1. Zero-Config Installation (< 60 seconds)
 
-1. Open the **Forge Installation Link** (*Start sharing your app*) provided in the Devpost submission.
-2. Select any Jira Cloud test site and click **Install** (requested scopes: `read:jira-work`, `write:jira-work`, `storage:app`).
-3. Open any Jira Software or Jira Service Management project in that site.
-4. Open **SafeGate Control Room** from the project's top navigation bar (under **More** if collapsed on the new Jira navigation, or in the left project sidebar on classic navigation).
-
----
-
-## 5-Minute Live Verification Walkthrough
-
-### Step 1 — Seed a Live Facility Shift (Zero-Config)
-1. In **SafeGate Control Room**, click **Load Energy Plant Demo (6 Jira Tickets)**.
-   - SafeGate creates 6 real Jira issues in your project and evaluates their spatial-temporal overlap deterministically.
-2. Observe the **KPI Strip** and **Zone × Time SIMOPS Matrix** (rows sorted by physical elevation: `ROOF` / `ELEVATED` above `GROUND` / `ISOLATED`):
-   - **Same-Zone `PROHIBITED` collision:** Hot Work vs. Flammable Line Purge in `ZONE_B` (Fuel Manifold & Pipe Rack), pulsing red.
-   - **Vertical-Drop `PROHIBITED` collision:** Overhead Crane Lift in `ZONE_D` (Elevated Upper Pipe Gallery) directly *above* active Electrical LOTO work in `ZONE_A` (Compressor Bay).
-   - **Adjacent `RESTRICTED` gate:** Switchgear Busbar LOTO in `ZONE_C` adjacent to `ZONE_B` purge, requiring documented mitigation controls + named Shift Supervisor sign-off.
-   - **Hatched Trailing Buffer (`+30m`):** Visually displays the mandatory post-work safety buffer. Switch **Safety Buffer Policy** to `60 min (NFPA 51B 2019/2024)` in the top Command Bar to see the hatched tail expand to `+60m` and immediately surface an additional vertical buffer collision (`ZONE_D × ZONE_B`)!
-3. Test the **Quick Filter Chips** (`Blocked`, `Restricted`, `Hot Work`, `LOTO`, `Flammable`, `Vertical Drop`) and click any permit bar to inspect physical hazard mechanisms in the slide-over **Permit Inspector Drawer**.
-
-### Step 2 — Resolve a Collision & Issue a Permit in the Native Jira Issue Panel
-1. Click a blocked ticket link (e.g., the `HOT_WORK` permit in `ZONE_B`) to open it in Jira.
-2. Expand the **SafeGate SIMOPS** native UI Kit issue panel.
-3. Verify the **hard deterministic block:**
-   - The banner shows **PROHIBITED** with clickable links to the conflicting Jira tickets and the exact spatial relation (`SAME_ZONE` / `VERTICAL_ABOVE`).
-   - The **Approve & Issue Permit** button is disabled — it cannot be bypassed.
-4. Click **Apply Safe Window**:
-   - SafeGate deterministically moves the ticket into the earliest conflict-free UTC window across target, adjacent, and vertical zones, resets physical checklist items (preventing stale sign-offs per `ADR-005`), and updates Jira labels/audit comments.
-5. Complete the mandatory pre-work checklist items (e.g., `0% LEL` gas-free verification, fire watch, extinguisher readiness) and click **Approve & Issue Permit**.
-6. Refresh or inspect the Jira issue:
-   - Labels automatically update to `ptw-issued` and `simops-clear`.
-   - A structured safety audit comment records the actor, UTC window, zone, hazards, and verified checklist.
-
-### Step 3 — Verify Zero-Hardcoding (Create Your Own Ticket)
-1. Click **Create** in Jira and create any new issue (e.g., `"Weld flange on compressor skid"`).
-2. Open the issue and open the **SafeGate SIMOPS** panel.
-3. Select `ZONE_B`, check `HOT_WORK`, pick a UTC time window overlapping an existing `FLAMMABLE_LINE` permit, and click **Save & Evaluate SIMOPS**.
-4. SafeGate immediately flags the new ticket as `PROHIBITED`, updates its Jira label to `simops-blocked`, re-syncs affected conflicting neighbors, and reflects the collision live in the **SafeGate Control Room**.
-
-### Step 4 — Verify Structured Governance Gate & Live Alerts
-- **Zero-Config Governance Alert:** Move an unissued, `simops-blocked`, or expired Jira ticket directly to **In Progress** on the Jira board, then reload the Issue Panel or Control Room. SafeGate raises a red **Governance Alert** flagging the unauthorized status transition.
-- **Optional Hard Workflow Gate (Production Sites):** A Jira admin can optionally attach the bundled **SafeGate SIMOPS Safety Gate** (`jira:workflowValidator`) to any workflow transition to block unauthorized transitions server-side using `issue.properties['safegate.simops'].canTransition`.
-
-### Step 5 — Switch Industry Preset (Hyperscale Data Center)
-1. Return to **SafeGate Control Room** and click **Load Data Center Demo** in the top Command Bar (confirm replacing the existing Energy Plant demo dataset).
-   *(Note: switching the Facility Preset dropdown alone while Energy Plant permits remain stored triggers SafeGate's fail-closed **Zone Topology Mismatch** guard rather than showing a false "All Clear".)*
-2. Inspect cross-industry 3D spatial topology: `DC_ROOF_CHILLER` (`ROOF`) positioned above `DC_HALL_A` and `DC_HALL_B` (`GROUND`), adjacent `DC_UPS_ROOM` (Medium-Voltage & Battery UPS per NFPA 855 / Uptime Tier III), and isolated `DC_GEN_YARD`.
-
-### Step 6 — Test Rovo Skill & Read-Only Atlassian MCP
-> **Graceful Degradation:** If your evaluation site does not have Rovo enabled, Steps 1–5 above continue to work 100% standalone.
-
-- **In Rovo Chat / Rovo Studio (`safegate-simops-safety-coordinator` skill):**
-  - Ensure Rovo / Atlassian Intelligence is enabled on your site (skill namespace tag: `safegate`).
-  - *"Run a shift-handover safety briefing for project `<YOUR_PROJECT_KEY>`."*
-  - *"Check whether `<BLOCKED_ISSUE_KEY>` is safe to execute and find the next conflict-free 2-hour window."*
-  - *"Reschedule `<BLOCKED_ISSUE_KEY>` to the first verified safe window."* (Verify that the agent displays the exact UTC slot and asks for explicit human confirmation before calling `reschedule-permit-window`, keeps status `PENDING`, and refuses to autonomously issue the permit.)
-- **From an External MCP Client (`rovo:mcp` + [`SKILL.md`](../SKILL.md)):**
-  1. **Enable External MCP Exposure (disabled by default in Atlassian Forge):** In **Atlassian Administration** (`https://admin.atlassian.com`) → **Apps** → **Sites** → **[Your Site]** → **Connected apps** → **SafeGate SIMOPS** → **Tools**, toggle ON **"Expose tools to MCP-compatible apps"**.
-  2. **Connect to the App's Forge MCP Endpoint (OAuth 2.1):**
-     - Endpoint URL: `https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9`
-     - Example (Claude Code): `claude mcp add --transport http safegate-simops https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9`
-  3. Invoke the 3 read-only `GET` tools: `check-permit-safety`, `find-safe-window`, and `get-site-safety-briefing`, and confirm that no write/mutation tools are exposed on the external MCP surface.
+1. Open the **Atlassian Forge Distribution Link** provided in the Devpost submission.
+2. Select your Jira Cloud test site and click **Get it now** / **Install**.
+3. Approve the minimal Forge scopes:
+   - `read:jira-work` — read issue metadata, permissions (`mypermissions`), and Issue Security Level visibility.
+   - `read:jira-user` — resolve human-readable Jira `displayName` for safety audit comments.
+   - `write:jira-work` — sync managed labels (`simops-*`, `ptw-*`, `simops-invalidated`), structured `safegate.simops` property, and audit comments.
+   - `storage:app` — store authoritative permit state, facility config, and config audit log in Forge Hosted Storage (KVS).
+4. **No manual custom fields or workflow edits are required** to test the Control Room and Issue Panel.
 
 ---
 
-## Option B — Build, Test & Deploy from Source
+## 2. Opening the SafeGate Control Room
 
-### Prerequisites
-- Node.js **v22.x** (see `.nvmrc`)
-- Atlassian Forge CLI **v16+** (`npm i -g @forge/cli`) logged in via `forge login`
-
-### Commands
-
-```bash
-# 1. Select Node 22 and install dependencies
-nvm use
-npm install
-npm --prefix static/control-room install
-
-# 2. Run full deterministic verification gates
-npm run typecheck
-npm run lint
-RUN_HELDOUT=1 npm test          # 68/68 tests (unit + 20 dev + 10 locked held-out scenarios)
-npm run build:control-room      # Builds static/control-room/build (strict CSP bundle)
-forge lint                      # Expect: No issues found.
-
-# 3. Deploy and install to your Atlassian Cloud development site
-forge deploy
-forge install --product jira --site <your-site>.atlassian.net
-```
+1. Open any Jira Software or Jira Service Management project (e.g., `PLAT`).
+2. In the left sidebar or top project navigation bar, click **SafeGate Control Room**.
+   - *Note (narrow Jira 2026 view):* If the project navigation bar collapses items, click **More** (`More 9+`) → **SafeGate Control Room**.
+3. On a fresh project, SafeGate displays the **Zero-Config Onboarding** screen.
+4. Click **Load Data Center Demo** (primary demo preset) — requires Jira `ADMINISTER_PROJECTS`.
+   - SafeGate creates 6 real Jira tickets with realistic same-zone, adjacent-zone, and vertical crane drop-zone collisions (`DC_ROOF_CHILLER` above `DC_HALL_A` & `DC_HALL_B`), plus `DC_UPS_ROOM` and `DC_GEN_YARD`.
+   - You can also switch presets to **Industrial Energy & Process Plant (`ENERGY_PLANT`)** or configure the post-work safety buffer (`30 min` OSHA 29 CFR 1910.252(a)(2)(iii) baseline, `60 min` NFPA 51B, up to `180 min`).
 
 ---
 
-## Permissions & Runs-on-Atlassian Summary
+## 3. Verifying the Deterministic Safety Flow & Four-Eyes Governance
 
-| Scope | Why It Is Required |
-|---|---|
-| `read:jira-work` | Read Jira issue context, project issues, labels, statuses, and caller permissions (`mypermissions` fail-closed check). |
-| `write:jira-work` | Sync human-readable safety labels (`simops-blocked`, `ptw-issued`), write structured `safegate.simops` issue properties (backed by live Governance Alerts), post audit comments, create demo tickets, and update rescheduled windows on explicit confirmation. |
-| `storage:app` | Persist structured permit records and facility presets in Forge KVS (`@forge/kvs`) with zero Jira custom-field configuration. |
+1. From the **3D Spatial Elevation & Adjacency Map** or **Zone × Time SIMOPS Matrix**, click any **PROHIBITED** ticket (for example, Server Hall A Busway LOTO colliding vertically with the Rooftop Chiller Crane Lift).
+2. In the **SafeGate SIMOPS** issue panel:
+   - Inspect the deterministic `PROHIBITED` collision verdict and clickable link to the conflicting ticket.
+   - Click **Apply Safe Window** to reschedule into the earliest conflict-free UTC slot (respecting the configured buffer).
+   - Complete all mandatory pre-work checklist items.
+3. **Four-Eyes Separation of Duties:**
+   - By default, the Jira user who authored or last modified the permit scope **cannot** self-approve (`Approve & Issue Permit` is blocked).
+   - Have a second Jira user approve and issue the permit — or, for single-user evaluation, a Project Admin can enable **Allow single-user admin override** in the Control Room and confirm the audited `ADMIN_SELF_APPROVAL_OVERRIDE` checkbox.
+   - Verify the Jira audit comment records both the **Permit Requester** and **Issuing Authority** as `Display Name (accountId)`.
 
-- **External Egress:** None (0 external domains).
-- **Paid Forge LLM APIs:** None (`@forge/llm` is not used).
-- **Forge Runtime:** `nodejs24.x` (`arm64`, 256 MB), eligible for **Runs on Atlassian**.
+---
+
+## 4. Attaching the Live Server-Side Workflow Validator (Optional Hard Gate)
+
+To enforce hard server-side transition blocking backed by Forge KVS (immune to manual Jira Issue Property tampering):
+
+1. Go to **Project Settings → Workflows** and edit the active workflow.
+2. Click the transition into active work (e.g., **`To Do → In Progress`** or **`All → In Progress`**).
+3. Open **Rules / Validators → Add validator → `SafeGate SIMOPS Safety Gate`**.
+4. Click **Update workflow** to publish.
+5. Verify:
+   - A ticket with a `PENDING`, `PROHIBITED`, or expired permit is **blocked** from moving to *In Progress*.
+   - A ticket with an `ISSUED`, conflict-free, non-expired permit **passes**.
+   - Unconfigured non-PTW Jira issues in the same project pass by default (zero-config opt-in).
+   - If an already *In Progress* permit is invalidated (e.g., scope edited or checklist unchecked), SafeGate auto-downgrades it to `PENDING`, applies the `simops-invalidated` label, and displays a prominent **ACTIVE WORK INVALIDATED** alert in the panel.
+
+---
+
+## 5. Enabling & Testing External Atlassian MCP (`rovo:mcp`)
+
+External MCP tools are disabled by default in Forge and must be enabled once by a Site Admin:
+
+1. Open **Atlassian Administration** (`https://admin.atlassian.com`) → **Apps** → **Sites** → **[Your Site]** → **Connected apps** → **SafeGate SIMOPS** → **Tools**.
+2. Enable **"Expose tools to MCP-compatible apps"**.
+3. Connect any MCP-compatible client (Claude Desktop, Claude Code, Cursor, Rovo Studio) via OAuth 2.1 to:
+   ```text
+   https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9
+   ```
+   Example (Claude Code CLI):
+   ```bash
+   claude mcp add --transport http safegate-simops https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9
+   ```
+4. Pair with [`SKILL.md`](../SKILL.md) and test the 3 read-only deterministic tools:
+   - `get-site-safety-briefing(projectKey)`
+   - `check-permit-safety(projectKey, zoneId, hazards, startTime, endTime)` or `check-permit-safety(issueKey)`
+   - `find-safe-window(projectKey, zoneId, hazards, durationMinutes, earliestStart)`
+
+All MCP calls are **100% read-only** (`readOnlyHint: true`, `destructiveHint: false`) and enforce Jira `BROWSE_PROJECTS` and **Issue Security Levels** (`asUser()`).

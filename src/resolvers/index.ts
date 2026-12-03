@@ -52,7 +52,16 @@ resolver.define('getIssuePermitState', async (req) => {
   return getIssuePermitState({ issueKey, projectKey, actorAccountId: accountId || undefined });
 });
 
-resolver.define('savePermitParameters', async (req) => {
+export function buildSavePermitInput(req: {
+  payload?: Record<string, unknown>;
+  context?: {
+    accountId?: string;
+    extension?: {
+      issue?: { key?: string };
+      project?: { key?: string };
+    };
+  };
+}) {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
     throw new Error('Missing Jira issueKey or projectKey.');
@@ -74,7 +83,9 @@ resolver.define('savePermitParameters', async (req) => {
     mitigationNotes?: unknown;
   };
 
-  return savePermitParameters({
+  // Security invariant (H4 / CWE-290): requester identity is derived strictly from Forge
+  // req.context.accountId; any requestedBy / requestedByAccountId / demo sentinel in payload is ignored.
+  return {
     issueKey,
     projectKey,
     title: typeof p.title === 'string' ? boundedString(p.title, 200) : undefined,
@@ -92,7 +103,11 @@ resolver.define('savePermitParameters', async (req) => {
     mitigationNotes:
       typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
     actorAccountId: accountId,
-  });
+  };
+}
+
+resolver.define('savePermitParameters', async (req) => {
+  return savePermitParameters(buildSavePermitInput(req));
 });
 
 resolver.define('approveAndIssuePermit', async (req) => {
@@ -193,7 +208,11 @@ resolver.define('updateFacilityConfig', async (req) => {
     throw new Error('Authenticated Jira account context is required to update facility config.');
   }
 
-  const p = (req.payload ?? {}) as { presetId?: unknown; bufferMinutes?: unknown };
+  const p = (req.payload ?? {}) as {
+    presetId?: unknown;
+    bufferMinutes?: unknown;
+    allowSingleUserAdminOverride?: unknown;
+  };
   if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER') {
     throw new Error(
       `Invalid facility presetId "${String(p.presetId ?? '')}". Expected ENERGY_PLANT or DATA_CENTER.`,
@@ -204,6 +223,10 @@ resolver.define('updateFacilityConfig', async (req) => {
     projectKey,
     presetId: p.presetId,
     bufferMinutes: typeof p.bufferMinutes === 'number' ? p.bufferMinutes : undefined,
+    allowSingleUserAdminOverride:
+      typeof p.allowSingleUserAdminOverride === 'boolean'
+        ? p.allowSingleUserAdminOverride
+        : undefined,
     actorAccountId: accountId,
   });
 });
@@ -217,14 +240,18 @@ resolver.define('seedDemoFacility', async (req) => {
     throw new Error('Authenticated Jira account context is required to seed a demo facility.');
   }
 
-  const p = (req.payload ?? {}) as { presetId?: unknown };
+  const p = (req.payload ?? {}) as { presetId?: unknown; confirmReplace?: unknown };
   if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER') {
     throw new Error(
       `Invalid facility presetId "${String(p.presetId ?? '')}". Expected ENERGY_PLANT or DATA_CENTER.`,
     );
   }
 
-  return seedDemoFacility({ projectKey, presetId: p.presetId });
+  return seedDemoFacility({
+    projectKey,
+    presetId: p.presetId,
+    confirmReplace: Boolean(p.confirmReplace),
+  });
 });
 
 export const handler = resolver.getDefinitions();

@@ -119,6 +119,31 @@
   outline-offset: 1px;
 }
 
+.sg-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--sg-border-strong);
+  border-radius: var(--sg-radius-sm);
+  background: var(--sg-surface);
+  color: var(--sg-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sg-toggle-label input[type='checkbox'] {
+  margin: 0;
+  cursor: pointer;
+}
+
+.sg-toggle-label input[type='checkbox']:disabled {
+  cursor: not-allowed;
+}
+
 .sg-select:disabled {
   opacity: 0.6;
   cursor: not-allowed;

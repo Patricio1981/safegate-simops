@@ -4,6 +4,7 @@ import { getLocalTimezoneBadge } from '../utils';
 
 interface CommandBarProps {
   projectKey: string;
+  canAdministerProject?: boolean;
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
   isLoading: boolean;
@@ -12,11 +13,13 @@ interface CommandBarProps {
   onRefresh: () => void;
   onChangePreset: (presetId: FacilityPresetId) => void;
   onChangeBuffer: (bufferMinutes: number) => void;
+  onToggleAdminOverride: (enabled: boolean) => void;
   onSeedDemo: (presetId: FacilityPresetId) => void;
 }
 
 export const CommandBar: React.FC<CommandBarProps> = ({
   projectKey,
+  canAdministerProject = false,
   facility,
   settings,
   isLoading,
@@ -25,9 +28,14 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   onRefresh,
   onChangePreset,
   onChangeBuffer,
+  onToggleAdminOverride,
   onSeedDemo,
 }) => {
   const busy = isLoading || isUpdatingConfig || seedingPreset !== null;
+  const adminDisabled = busy || !canAdministerProject;
+  const adminTooltip = canAdministerProject
+    ? undefined
+    : 'Requires Jira Project Administrator permission (ADMINISTER_PROJECTS)';
 
   return (
     <header className="sg-command-bar">
@@ -71,7 +79,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             id="sg-preset-select"
             className="sg-select"
             value={settings.presetId}
-            disabled={busy}
+            disabled={adminDisabled}
+            title={adminTooltip}
             onChange={(e) => onChangePreset(e.target.value as FacilityPresetId)}
           >
             <option value="ENERGY_PLANT">
@@ -91,7 +100,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             id="sg-buffer-select"
             className="sg-select"
             value={String(settings.bufferMinutes)}
-            disabled={busy}
+            disabled={adminDisabled}
+            title={adminTooltip}
             onChange={(e) => onChangeBuffer(Number(e.target.value))}
           >
             <option value="30">30 min (OSHA 1910.252 baseline)</option>
@@ -102,13 +112,36 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           </select>
         </div>
 
+        <div className="sg-control-group">
+          <span className="sg-control-label">Four-Eyes Governance Policy</span>
+          <label
+            className="sg-toggle-label"
+            htmlFor="sg-admin-override-toggle"
+            title={
+              canAdministerProject
+                ? 'Allow Jira Project Admins to self-approve permits under an audited ADMIN_SELF_APPROVAL_OVERRIDE entry'
+                : 'Requires Jira Project Administrator permission (ADMINISTER_PROJECTS)'
+            }
+          >
+            <input
+              id="sg-admin-override-toggle"
+              type="checkbox"
+              checked={Boolean(settings.allowSingleUserAdminOverride)}
+              disabled={busy || !canAdministerProject}
+              onChange={(e) => onToggleAdminOverride(e.target.checked)}
+            />
+            <span>Allow single-user admin override</span>
+          </label>
+        </div>
+
         <div className="sg-control-group sg-control-seed">
           <span className="sg-control-label">1-Click Demo Facility Seeder</span>
           <div className="sg-seed-buttons">
             <button
               type="button"
               className="sg-btn sg-btn-primary"
-              disabled={busy}
+              disabled={adminDisabled}
+              title={adminTooltip}
               onClick={() => onSeedDemo('ENERGY_PLANT')}
             >
               {seedingPreset === 'ENERGY_PLANT'
@@ -118,7 +151,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             <button
               type="button"
               className="sg-btn sg-btn-subtle"
-              disabled={busy}
+              disabled={adminDisabled}
+              title={adminTooltip}
               onClick={() => onSeedDemo('DATA_CENTER')}
             >
               {seedingPreset === 'DATA_CENTER'

@@ -96,10 +96,23 @@ const App = () => {
         onRefresh={() => void loadState()}
       />
 
+      {state.governanceWarning && (
+        <SectionMessage
+          appearance="error"
+          title={
+            state.jiraIssue?.statusCategoryKey === 'indeterminate'
+              ? 'ACTIVE WORK INVALIDATED — SafeGate Governance Alert'
+              : 'Jira Workflow Governance Alert'
+          }
+        >
+          <Text>{state.governanceWarning}</Text>
+        </SectionMessage>
+      )}
+
       {hasHotWorkWithShortBuffer && (
         <SectionMessage appearance="warning" title="NFPA 51B Post-Hot-Work Fire-Watch Advisory">
           <Text size="small">
-            {`Active site buffer is ${state.settings.bufferMinutes} min (OSHA 29 CFR 1910.252(a)(2)(iii) federal minimum). NFPA 51B (2019/2024) specifies a 60-min post-hot-work fire watch — increase Safety Buffer Policy to 60 min in Control Room if NFPA 51B governs this facility.`}
+            {`Active site buffer is ${state.settings.bufferMinutes} min (OSHA 29 CFR 1910.252(a)(2)(iii) 30-min fire-watch baseline). NFPA 51B (2019/2024) specifies a 60-min post-hot-work fire watch with monitoring — increase Safety Buffer Policy to 60 min in Control Room if NFPA 51B governs this facility.`}
           </Text>
         </SectionMessage>
       )}
@@ -113,12 +126,6 @@ const App = () => {
       {feedback && (
         <SectionMessage appearance={feedback.appearance} title={feedback.title}>
           <Text>{feedback.body}</Text>
-        </SectionMessage>
-      )}
-
-      {state.governanceWarning && (
-        <SectionMessage appearance="error" title="Jira Workflow Governance Alert">
-          <Text>{state.governanceWarning}</Text>
         </SectionMessage>
       )}
 

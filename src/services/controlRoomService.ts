@@ -32,9 +32,10 @@ export async function getControlRoomState(
   const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
   await assertProjectPermission(jira, normalizedProjectKey, 'BROWSE_PROJECTS');
 
-  const [settings, allPermits] = await Promise.all([
+  const [settings, allPermits, canAdministerProject] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
     listProjectPermits(normalizedProjectKey, storage),
+    jira.checkProjectPermission(normalizedProjectKey, 'ADMINISTER_PROJECTS'),
   ]);
   const facility = getEffectiveFacility(settings);
 
@@ -133,7 +134,8 @@ export async function getControlRoomState(
   const briefing = {
     ...rawBriefing,
     activePermitsCount: visiblePermits.filter(
-      (p) => p.status === 'ISSUED' || p.status === 'PENDING',
+      (p) =>
+        (p.status === 'ISSUED' || p.status === 'PENDING') && !isPermitLiveExpired(p, now),
     ).length,
     prohibitedPairsCount: visibleActiveConflicts.filter((c) => c.severity === 'PROHIBITED').length,
     restrictedPairsCount: visibleActiveConflicts.filter((c) => c.severity === 'RESTRICTED').length,
@@ -149,6 +151,7 @@ export async function getControlRoomState(
 
   return {
     projectKey: normalizedProjectKey,
+    canAdministerProject,
     facility,
     settings,
     permits: visiblePermits,
@@ -158,7 +161,9 @@ export async function getControlRoomState(
     governanceAlerts,
     kpis: {
       activePermits: briefing.activePermitsCount,
-      issuedPermits: visiblePermits.filter((p) => p.status === 'ISSUED').length,
+      issuedPermits: visiblePermits.filter(
+        (p) => p.status === 'ISSUED' && !isPermitLiveExpired(p, now),
+      ).length,
       prohibitedCollisions: briefing.prohibitedPairsCount,
       restrictedGates: briefing.restrictedPairsCount,
       expiringSoon: briefing.expiringWithinTwoHours.length,
@@ -172,6 +177,7 @@ export async function updateFacilityConfig(
     projectKey: string;
     presetId: FacilityPresetId;
     bufferMinutes?: number;
+    allowSingleUserAdminOverride?: boolean;
     actorAccountId?: string;
   },
   deps: ServiceDeps = {},
@@ -184,8 +190,15 @@ export async function updateFacilityConfig(
 
   const currentSettings = await getProjectSettings(normalizedProjectKey, storage);
   const nextBufferMinutes = input.bufferMinutes ?? currentSettings.bufferMinutes;
+  const previousOverride = Boolean(currentSettings.allowSingleUserAdminOverride);
+  const nextOverride =
+    input.allowSingleUserAdminOverride !== undefined
+      ? Boolean(input.allowSingleUserAdminOverride)
+      : previousOverride;
   await Promise.all([
-    saveProjectSettings(normalizedProjectKey, input.presetId, nextBufferMinutes, storage),
+    saveProjectSettings(normalizedProjectKey, input.presetId, nextBufferMinutes, storage, {
+      allowSingleUserAdminOverride: nextOverride,
+    }),
     appendConfigAuditEntry(
       normalizedProjectKey,
       {
@@ -195,6 +208,8 @@ export async function updateFacilityConfig(
         nextPresetId: input.presetId,
         previousBufferMinutes: currentSettings.bufferMinutes,
         nextBufferMinutes,
+        previousAllowSingleUserAdminOverride: previousOverride,
+        nextAllowSingleUserAdminOverride: nextOverride,
       },
       storage,
     ),

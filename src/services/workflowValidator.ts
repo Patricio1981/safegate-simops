@@ -89,6 +89,16 @@ export async function evaluateWorkflowTransition(
       };
     }
 
+    if (
+      evaluation.simopsStatus === 'RESTRICTED' &&
+      !(permit.supervisorName && permit.supervisorName.trim().length > 0)
+    ) {
+      return {
+        result: false,
+        errorMessage: `SafeGate SIMOPS blocked this transition for ${issueKey}: RESTRICTED permit is missing a named authorizing Shift Supervisor.`,
+      };
+    }
+
     return { result: true };
   } catch (err) {
     return {

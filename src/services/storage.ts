@@ -160,12 +160,14 @@ export async function getProjectSettings(
         DEFAULT_BUFFER_MINUTES,
         Math.min(180, Number.isFinite(rawBuffer) ? Math.round(rawBuffer) : DEFAULT_BUFFER_MINUTES),
       ),
+      allowSingleUserAdminOverride: Boolean(existing.allowSingleUserAdminOverride),
     };
   }
   return {
     projectKey: normalized,
     presetId: 'ENERGY_PLANT',
     bufferMinutes: DEFAULT_BUFFER_MINUTES,
+    allowSingleUserAdminOverride: false,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -175,6 +177,7 @@ export async function saveProjectSettings(
   presetId: FacilityPresetId,
   bufferMinutes: number = DEFAULT_BUFFER_MINUTES,
   storage: StorageAdapter = forgeKvsAdapter,
+  options: { allowSingleUserAdminOverride?: boolean } = {},
 ): Promise<ProjectFacilitySettings> {
   const normalized = normalizeProjectKey(projectKey);
   const rawBuffer = Number(bufferMinutes);
@@ -187,6 +190,7 @@ export async function saveProjectSettings(
     projectKey: normalized,
     presetId,
     bufferMinutes: safeBuffer,
+    allowSingleUserAdminOverride: Boolean(options.allowSingleUserAdminOverride),
     updatedAt: new Date().toISOString(),
   };
   await storage.set(settingsKey(normalized), settings);
@@ -305,6 +309,8 @@ export interface FacilityConfigAuditEntry {
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
   nextBufferMinutes: number;
+  previousAllowSingleUserAdminOverride?: boolean;
+  nextAllowSingleUserAdminOverride?: boolean;
 }
 
 export async function appendConfigAuditEntry(

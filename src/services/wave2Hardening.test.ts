@@ -220,14 +220,29 @@ describe('Wave 2 hardening (H5, H6, H8, M2, M8, Four-Eyes UI state, displayName 
       deps,
     );
 
-    // Same user sees fourEyes.isSelfRequester = true & canAdminSelfApprove = true (mock grants ADMINISTER_PROJECTS)
-    expect(saved.fourEyes).toEqual({
+    // Default project policy keeps allowSingleUserAdminOverride OFF -> canAdminSelfApprove is false
+    expect(saved.fourEyes).toMatchObject({
       isSelfRequester: true,
-      canAdminSelfApprove: true,
+      isFourEyesBlocked: true,
+      projectAdminOverrideEnabled: false,
+      canAdminSelfApprove: false,
       requestedBy: 'acct-patricio',
+      requestedByDisplayName: 'Patricio Martinez (acct-patricio)',
     });
 
-    // Approving with admin override records "Patricio Martinez (acct-patricio)" in both issuedBy and audit comment
+    // Enable project-level admin override toggle via ADMINISTER_PROJECTS
+    await updateFacilityConfig(
+      {
+        projectKey: 'PLAT',
+        presetId: 'ENERGY_PLANT',
+        bufferMinutes: 30,
+        allowSingleUserAdminOverride: true,
+        actorAccountId: 'acct-patricio',
+      },
+      deps,
+    );
+
+    // Approving with admin override enabled records "Patricio Martinez (acct-patricio)" in both issuedBy and audit comment
     const issued = await approveAndIssuePermit(
       {
         issueKey: 'PLAT-501',

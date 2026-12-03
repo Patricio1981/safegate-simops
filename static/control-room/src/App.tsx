@@ -60,13 +60,20 @@ export const App: React.FC = () => {
   }, [loadControlRoom]);
 
   const handleUpdateConfig = useCallback(
-    async (presetId: FacilityPresetId, bufferMinutes: number) => {
+    async (
+      presetId: FacilityPresetId,
+      bufferMinutes: number,
+      allowSingleUserAdminOverride?: boolean,
+    ) => {
       setIsUpdatingConfig(true);
       setError(null);
       try {
         const updated = await callResolver<ControlRoomState>('updateFacilityConfig', {
           presetId,
           bufferMinutes,
+          ...(allowSingleUserAdminOverride !== undefined
+            ? { allowSingleUserAdminOverride }
+            : {}),
         });
         setState(updated);
         setSelectedZoneId(null);
@@ -97,31 +104,46 @@ export const App: React.FC = () => {
     [state, handleUpdateConfig],
   );
 
-  const executeSeedDemo = useCallback(async (presetId: FacilityPresetId) => {
-    setSeedingPreset(presetId);
-    setPendingSeedPreset(null);
-    setError(null);
-    setSeedConfirmation(null);
-    try {
-      const result = await callResolver<SeedDemoResult>('seedDemoFacility', { presetId });
-      setState(result.controlRoom);
-      setSelectedIssueKey(null);
-      setSelectedZoneId(null);
-      setTimelineOffsetHours(0);
-      setSeedConfirmation({
-        presetId: result.presetId,
-        createdIssueKeys: result.createdIssueKeys,
-        realIssueKeys:
-          result.realIssueKeys ??
-          result.createdIssueKeys.filter((k) => !isSyntheticDemoKey(k)),
-        usedRealJiraIssues: result.usedRealJiraIssues,
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to seed demo facility permits.');
-    } finally {
-      setSeedingPreset(null);
-    }
-  }, []);
+  const handleToggleAdminOverride = useCallback(
+    (enabled: boolean) => {
+      const currentPreset = state?.settings.presetId ?? 'ENERGY_PLANT';
+      const currentBuffer = state?.settings.bufferMinutes ?? 30;
+      void handleUpdateConfig(currentPreset, currentBuffer, enabled);
+    },
+    [state, handleUpdateConfig],
+  );
+
+  const executeSeedDemo = useCallback(
+    async (presetId: FacilityPresetId, confirmReplace: boolean) => {
+      setSeedingPreset(presetId);
+      setPendingSeedPreset(null);
+      setError(null);
+      setSeedConfirmation(null);
+      try {
+        const result = await callResolver<SeedDemoResult>('seedDemoFacility', {
+          presetId,
+          confirmReplace,
+        });
+        setState(result.controlRoom);
+        setSelectedIssueKey(null);
+        setSelectedZoneId(null);
+        setTimelineOffsetHours(0);
+        setSeedConfirmation({
+          presetId: result.presetId,
+          createdIssueKeys: result.createdIssueKeys,
+          realIssueKeys:
+            result.realIssueKeys ??
+            result.createdIssueKeys.filter((k) => !isSyntheticDemoKey(k)),
+          usedRealJiraIssues: result.usedRealJiraIssues,
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to seed demo facility permits.');
+      } finally {
+        setSeedingPreset(null);
+      }
+    },
+    [],
+  );
 
   const handleSeedDemo = useCallback(
     (presetId: FacilityPresetId) => {
@@ -129,7 +151,7 @@ export const App: React.FC = () => {
         setPendingSeedPreset(presetId);
         return;
       }
-      void executeSeedDemo(presetId);
+      void executeSeedDemo(presetId, false);
     },
     [state, executeSeedDemo],
   );
@@ -210,6 +232,7 @@ export const App: React.FC = () => {
     <div className="sg-app">
       <CommandBar
         projectKey={state.projectKey}
+        canAdministerProject={state.canAdministerProject}
         facility={state.facility}
         settings={state.settings}
         isLoading={isLoading}
@@ -218,6 +241,7 @@ export const App: React.FC = () => {
         onRefresh={loadControlRoom}
         onChangePreset={handleChangePreset}
         onChangeBuffer={handleChangeBuffer}
+        onToggleAdminOverride={handleToggleAdminOverride}
         onSeedDemo={handleSeedDemo}
       />
 
@@ -252,7 +276,7 @@ export const App: React.FC = () => {
               type="button"
               className="sg-btn sg-btn-xs sg-btn-primary"
               disabled={seedingPreset !== null}
-              onClick={() => void executeSeedDemo(pendingSeedPreset)}
+              onClick={() => void executeSeedDemo(pendingSeedPreset, true)}
             >
               Confirm &amp; Load Demo
             </button>
@@ -334,7 +358,7 @@ export const App: React.FC = () => {
               type="button"
               className="sg-btn sg-btn-xs sg-btn-primary"
               disabled={seedingPreset !== null || isUpdatingConfig}
-              onClick={() => void executeSeedDemo(state.settings.presetId)}
+              onClick={() => handleSeedDemo(state.settings.presetId)}
             >
               Load {state.settings.presetId === 'DATA_CENTER' ? 'Data Center' : 'Energy Plant'} Demo
             </button>

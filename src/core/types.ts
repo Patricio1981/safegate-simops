@@ -67,6 +67,7 @@ export interface ProjectFacilitySettings {
   projectKey: string;
   presetId: FacilityPresetId;
   bufferMinutes: number;
+  allowSingleUserAdminOverride?: boolean;
   updatedAt: string;
 }
 
@@ -90,6 +91,11 @@ export interface PermitRecord {
   supervisorSignOff?: boolean;
   supervisorName?: string;
   requestedBy?: string;
+  requestedByAccountId?: string;
+  requestedByDisplayName?: string;
+  lastScopeEditedByAccountId?: string;
+  lastScopeEditedByDisplayName?: string;
+  scopeEditorAccountIds?: string[];
   issuedBy?: string;
   isDemo?: boolean;
   mitigationNotes?: string;

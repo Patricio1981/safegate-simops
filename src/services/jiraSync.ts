@@ -5,6 +5,7 @@ export const SAFEGATE_MANAGED_LABELS = [
   'simops-blocked',
   'simops-restricted',
   'simops-clear',
+  'simops-invalidated',
   'ptw-issued',
   'ptw-pending',
   'ptw-cancelled',
@@ -30,6 +31,7 @@ export interface JiraSyncOptions {
   auditEvent?: 'ISSUED' | 'BLOCKED' | 'RESCHEDULED' | 'CANCELLED' | 'REVOKED';
   actorName?: string;
   note?: string;
+  isInProgressInJira?: boolean;
 }
 
 export interface JiraSyncResult {
@@ -133,16 +135,26 @@ export function computeDesiredLabels(
   permit: PermitRecord,
   evaluation: PermitEvaluationResult,
   nowMs: number = Date.now(),
+  options: { isInProgressInJira?: boolean } = {},
 ): string[] {
   const labels: string[] = [];
+  const effectivelyExpired = isPermitEffectivelyExpired(permit, nowMs);
+  const isInvalidatedWhileActive =
+    Boolean(options.isInProgressInJira) &&
+    (permit.status !== 'ISSUED' ||
+      effectivelyExpired ||
+      evaluation.simopsStatus === 'PROHIBITED' ||
+      evaluation.simopsStatus === 'INVALID');
 
   if (permit.status === 'CANCELLED') {
     labels.push('ptw-cancelled');
+    if (isInvalidatedWhileActive) labels.push('simops-invalidated');
     return labels;
   }
 
-  if (isPermitEffectivelyExpired(permit, nowMs)) {
+  if (effectivelyExpired) {
     labels.push('ptw-expired');
+    if (isInvalidatedWhileActive) labels.push('simops-invalidated');
     return labels;
   }
 
@@ -158,6 +170,10 @@ export function computeDesiredLabels(
     labels.push('ptw-issued');
   } else {
     labels.push('ptw-pending');
+  }
+
+  if (isInvalidatedWhileActive) {
+    labels.push('simops-invalidated');
   }
 
   return labels;
@@ -186,6 +202,18 @@ function buildAuditAdfComment(
     `Deterministic Verdict: ${evaluation.decision} (SIMOPS: ${evaluation.simopsStatus})`,
   ];
 
+  const requesterLabel =
+    permit.requestedByDisplayName || permit.requestedByAccountId || permit.requestedBy;
+  if (requesterLabel) {
+    lines.push(`Permit Requester: ${requesterLabel}`);
+  }
+  const editorId = permit.lastScopeEditedByAccountId;
+  const requesterId = permit.requestedByAccountId || permit.requestedBy;
+  if (editorId && editorId !== requesterId) {
+    lines.push(
+      `Last Scope Editor: ${permit.lastScopeEditedByDisplayName || editorId}`,
+    );
+  }
   const actorLabel = options.actorName || permit.issuedBy;
   if (actorLabel) {
     lines.push(`Recorded by (Issuing / Acting Authority): ${actorLabel}`);
@@ -244,6 +272,77 @@ function buildPlainTextAdf(text: string) {
       },
     ],
   };
+}
+
+export interface JiraCreateMetaIssueType {
+  id: string;
+  name: string;
+  subtask?: boolean;
+  hierarchyLevel?: number;
+}
+
+/**
+ * Locale-independent issue-type selection (M): prefer standard work-item level
+ * (hierarchyLevel === 0, non-subtask) so non-English Jira sites (e.g. "Tarea") never
+ * fall back to Epic (hierarchyLevel === 1) or sub-tasks.
+ */
+export function selectDefaultIssueTypeId(types: JiraCreateMetaIssueType[]): string | null {
+  const standardLevel = types.filter(
+    (t) => !t.subtask && (t.hierarchyLevel === undefined ? true : t.hierarchyLevel === 0),
+  );
+  const pool = standardLevel.length > 0 ? standardLevel : types.filter((t) => !t.subtask);
+  const preferred =
+    pool.find((t) => /^(task|tarea|tâche|aufgabe)$/i.test(t.name.trim())) ?? pool[0];
+  return preferred?.id ?? null;
+}
+
+export async function fetchIssuesVisibilityWithRequester(
+  issueKeys: string[],
+  fetchChunk: (
+    chunkKeys: string[],
+  ) => Promise<
+    Array<{
+      key?: string;
+      fields?: { status?: { name?: string; statusCategory?: { key?: string } } };
+    }>
+  >,
+): Promise<{
+  statusMap: Record<string, { statusName: string; statusCategoryKey: string }>;
+  visibleKeys: Set<string>;
+}> {
+  const validKeys = Array.from(
+    new Set(
+      issueKeys
+        .map((k) => k.trim().toUpperCase())
+        .filter((k) => /^[A-Z][A-Z0-9_]*-\d+$/.test(k)),
+    ),
+  );
+  const statusMap: Record<string, { statusName: string; statusCategoryKey: string }> = {};
+  const visibleKeys = new Set<string>();
+  if (validKeys.length === 0) {
+    return { statusMap, visibleKeys };
+  }
+
+  const chunkSize = 100;
+  for (let i = 0; i < validKeys.length; i += chunkSize) {
+    const chunk = validKeys.slice(i, i + chunkSize);
+    try {
+      const issues = await fetchChunk(chunk);
+      for (const issue of issues) {
+        if (!issue.key) continue;
+        const upper = issue.key.toUpperCase();
+        visibleKeys.add(upper);
+        statusMap[upper] = {
+          statusName: issue.fields?.status?.name ?? 'Unknown',
+          statusCategoryKey: issue.fields?.status?.statusCategory?.key ?? 'new',
+        };
+      }
+    } catch {
+      // Fail-closed for visibility on transient chunk failure; continue remaining chunks
+    }
+  }
+
+  return { statusMap, visibleKeys };
 }
 
 export const forgeJiraSyncAdapter: JiraSyncAdapter = {
@@ -363,54 +462,23 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     statusMap: Record<string, { statusName: string; statusCategoryKey: string }>;
     visibleKeys: Set<string>;
   }> {
-    const validKeys = Array.from(
-      new Set(
-        issueKeys
-          .map((k) => k.trim().toUpperCase())
-          .filter((k) => /^[A-Z][A-Z0-9_]*-\d+$/.test(k)),
-      ),
-    );
-    const statusMap: Record<string, { statusName: string; statusCategoryKey: string }> = {};
-    const visibleKeys = new Set<string>();
-    if (validKeys.length === 0) {
-      return { statusMap, visibleKeys };
-    }
-
-    const chunkSize = 100;
-    for (let i = 0; i < validKeys.length; i += chunkSize) {
-      const chunk = validKeys.slice(i, i + chunkSize);
-      try {
-        const jql = `key in (${chunk.join(',')})`;
-        const response = await api.asUser().requestJira(
-          route`/rest/api/3/search/jql?jql=${jql}&fields=status&maxResults=100`,
-          { headers: { Accept: 'application/json' } },
-        );
-        if (!response.ok) continue;
-
-        const data = (await response.json()) as {
-          issues?: Array<{
-            key?: string;
-            fields?: {
-              status?: { name?: string; statusCategory?: { key?: string } };
-            };
-          }>;
-        };
-
-        for (const issue of data.issues ?? []) {
-          if (!issue.key) continue;
-          const upper = issue.key.toUpperCase();
-          visibleKeys.add(upper);
-          statusMap[upper] = {
-            statusName: issue.fields?.status?.name ?? 'Unknown',
-            statusCategoryKey: issue.fields?.status?.statusCategory?.key ?? 'new',
+    return fetchIssuesVisibilityWithRequester(issueKeys, async (chunk) => {
+      const jql = `key in (${chunk.join(',')})`;
+      const response = await api.asUser().requestJira(
+        route`/rest/api/3/search/jql?jql=${jql}&fields=status&maxResults=100`,
+        { headers: { Accept: 'application/json' } },
+      );
+      if (!response.ok) return [];
+      const data = (await response.json()) as {
+        issues?: Array<{
+          key?: string;
+          fields?: {
+            status?: { name?: string; statusCategory?: { key?: string } };
           };
-        }
-      } catch {
-        // Fail-closed for visibility on transient chunk failure; continue remaining chunks
-      }
-    }
-
-    return { statusMap, visibleKeys };
+        }>;
+      };
+      return data.issues ?? [];
+    });
   },
 
   async fetchIssuesStatusMap(
@@ -427,7 +495,9 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     options: JiraSyncOptions = {},
   ): Promise<JiraSyncResult> {
     const syncNowMs = Date.now();
-    const desiredLabels = computeDesiredLabels(permit, evaluation, syncNowMs);
+    const desiredLabels = computeDesiredLabels(permit, evaluation, syncNowMs, {
+      isInProgressInJira: options.isInProgressInJira,
+    });
     const effectivelyExpired = isPermitEffectivelyExpired(permit, syncNowMs);
     const requester = api.asUser();
     const warnings: string[] = [];
@@ -550,19 +620,11 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
       if (!metaRes.ok) return null;
 
       const meta = (await metaRes.json()) as {
-        issueTypes?: Array<{ id: string; name: string; subtask?: boolean; hierarchyLevel?: number }>;
-        values?: Array<{ id: string; name: string; subtask?: boolean; hierarchyLevel?: number }>;
+        issueTypes?: JiraCreateMetaIssueType[];
+        values?: JiraCreateMetaIssueType[];
       };
       const types = meta.issueTypes ?? meta.values ?? [];
-      // Locale-independent selection (M11): prefer standard work-item level (hierarchyLevel === 0)
-      // so non-English Jira sites (e.g. "Tarea") never fall back to Epic (hierarchyLevel === 1).
-      const standardLevel = types.filter(
-        (t) => !t.subtask && (t.hierarchyLevel === undefined ? true : t.hierarchyLevel === 0),
-      );
-      const pool = standardLevel.length > 0 ? standardLevel : types.filter((t) => !t.subtask);
-      const preferred =
-        pool.find((t) => /^(task|tarea|tâche|aufgabe)$/i.test(t.name.trim())) ?? pool[0];
-      return preferred?.id ?? null;
+      return selectDefaultIssueTypeId(types);
     } catch {
       return null;
     }

@@ -1,9 +1,12 @@
 import {
   evaluatePermit,
+  findZone,
   getFacilityPreset,
+  getRequiredChecklist,
   HAZARD_CLASSES,
   HazardClass,
   PermitRecord,
+  ProjectFacilitySettings,
   VALID_HAZARD_SET,
 } from '../core';
 import {
@@ -98,6 +101,30 @@ function formatActionError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+function stripAccountIdFromDisplayLabel(label?: string | null): string | null {
+  if (!label || typeof label !== 'string') return null;
+  const cleaned = label.replace(/\s*\([^)]+\)\s*$/, '').trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function buildMcpSignOffPolicy(
+  permit: PermitRecord | null | undefined,
+  settings: ProjectFacilitySettings,
+) {
+  return {
+    fourEyesRequired: true,
+    issuerMustDifferFromRequesterAndScopeEditor: true,
+    requestedByDisplayName: stripAccountIdFromDisplayLabel(permit?.requestedByDisplayName),
+    lastScopeEditedByDisplayName: stripAccountIdFromDisplayLabel(
+      permit?.lastScopeEditedByDisplayName,
+    ),
+    issuedByDisplayName: stripAccountIdFromDisplayLabel(permit?.issuedBy),
+    projectAdminOverrideEnabled: Boolean(settings.allowSingleUserAdminOverride),
+    mcpReadOnly: true,
+    note: 'External MCP is intentionally read-only. Permit issuance requires independent human sign-off inside the Jira SafeGate panel under Four-Eyes Separation of Duties.',
+  };
+}
+
 /**
  * Shared read-only action (rovo:mcp + rovo:skill):
  * Evaluates either an existing Jira issue permit or a proposed hypothetical work window
@@ -142,6 +169,7 @@ export async function checkPermitSafetyAction(
         };
       }
 
+      const targetZone = findZone(state.facility, state.permit.zoneId);
       return {
         ok: true,
         issueKey,
@@ -159,6 +187,7 @@ export async function checkPermitSafetyAction(
         canApprove: state.evaluation.canApprove,
         deterministic: true,
         bufferMinutesApplied: state.evaluation.bufferMinutesApplied,
+        intrinsicRestrictions: targetZone?.intrinsicRestrictions ?? [],
         conflicts: state.evaluation.conflicts.map((c) => ({
           conflictingIssueKey: c.conflictingIssueKey,
           conflictingTitle: c.conflictingTitle,
@@ -169,12 +198,18 @@ export async function checkPermitSafetyAction(
           overlapStart: c.overlapStart,
           overlapEnd: c.overlapEnd,
         })),
+        requiredChecklist: state.evaluation.requiredChecklist.map((item) => ({
+          id: item.id,
+          hazard: item.hazard,
+          label: item.label,
+        })),
         missingChecklistIds: state.evaluation.missingChecklistIds,
+        signOffPolicy: buildMcpSignOffPolicy(state.permit, state.settings),
         blockReasons: state.evaluation.blockReasons,
         governanceWarning: state.governanceWarning,
         suggestedSafeWindows: state.safeWindows,
         disclaimer:
-          'Deterministic decision-support check (demonstration rules inspired by OSHA 1910.252/146/147, NFPA 51B, IOGP Report 577 & ISO 45001:2018 Clauses 6.1.2/8.1). Verify physical LOTO and gas tests on site.',
+          'Deterministic decision-support check (demonstration rules inspired by OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147, and NFPA 51B). Complements, and never replaces, certified e-PTW/LOTO or on-site gas testing.',
       };
     }
 
@@ -210,6 +245,35 @@ export async function checkPermitSafetyAction(
     ]);
     const baseFacility = getFacilityPreset(settings.presetId);
     const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
+
+    // Visibility guard (H8): if a real issueKey is supplied in pre-flight mode, verify the caller
+    // can view that Jira issue before inheriting any stored fields from KVS.
+    if (issueKey && isRealJiraIssueKey(issueKey)) {
+      const visibleIssue = await jira.fetchIssue(issueKey);
+      if (!visibleIssue) {
+        return {
+          ok: false,
+          mode: 'PRE_FLIGHT',
+          projectKey,
+          verdict: 'INCOMPLETE',
+          deterministic: true,
+          error: `Access denied or issue not found: unable to read Jira issue "${issueKey}".`,
+        };
+      }
+      if (
+        visibleIssue.projectKey &&
+        visibleIssue.projectKey.trim().toUpperCase() !== projectKey
+      ) {
+        return {
+          ok: false,
+          mode: 'PRE_FLIGHT',
+          projectKey,
+          verdict: 'INCOMPLETE',
+          deterministic: true,
+          error: `Cross-project issue access denied: issue "${issueKey}" does not belong to project "${projectKey}".`,
+        };
+      }
+    }
 
     const existing = issueKey
       ? existingPermits.find((permit) => permit.issueKey === issueKey)
@@ -290,6 +354,7 @@ export async function checkPermitSafetyAction(
       );
     }
 
+    const targetZone = findZone(facility, candidate.zoneId);
     return {
       ok: true,
       mode: 'PRE_FLIGHT',
@@ -300,10 +365,17 @@ export async function checkPermitSafetyAction(
       canApprove: evaluation.canApprove,
       deterministic: true,
       bufferMinutesApplied: evaluation.bufferMinutesApplied,
+      intrinsicRestrictions: targetZone?.intrinsicRestrictions ?? [],
       validationErrors: evaluation.validationErrors,
       conflicts: evaluation.conflicts,
       blockReasons: evaluation.blockReasons,
       requiredChecklistCount: evaluation.requiredChecklist.length,
+      requiredChecklist: evaluation.requiredChecklist.map((item) => ({
+        id: item.id,
+        hazard: item.hazard,
+        label: item.label,
+      })),
+      signOffPolicy: buildMcpSignOffPolicy(existing ?? null, settings),
       suggestedSafeWindows,
     };
   } catch (err) {
@@ -349,6 +421,31 @@ export async function findSafeWindowAction(
         error: `Access denied: missing Jira BROWSE_PROJECTS permission on project "${projectKey}".`,
         windows: [],
       };
+    }
+
+    // Issue Security Level visibility guard (H8): fail closed before reading stored KVS permit
+    // fields (zoneId, hazards, duration) when a real Jira issueKey is referenced.
+    if (issueKey && isRealJiraIssueKey(issueKey)) {
+      const visibleIssue = await jira.fetchIssue(issueKey);
+      if (!visibleIssue) {
+        return {
+          ok: false,
+          deterministic: true,
+          error: `Access denied or issue not found: unable to read Jira issue "${issueKey}".`,
+          windows: [],
+        };
+      }
+      if (
+        visibleIssue.projectKey &&
+        visibleIssue.projectKey.trim().toUpperCase() !== projectKey
+      ) {
+        return {
+          ok: false,
+          deterministic: true,
+          error: `Cross-project issue access denied: issue "${issueKey}" does not belong to project "${projectKey}".`,
+          windows: [],
+        };
+      }
     }
 
     const [settings, existingPermits] = await Promise.all([
@@ -411,6 +508,7 @@ export async function findSafeWindowAction(
       facility,
     );
 
+    const targetZone = findZone(facility, zoneId);
     return {
       ok: true,
       projectKey,
@@ -421,6 +519,13 @@ export async function findSafeWindowAction(
       durationMinutes,
       bufferMinutesApplied: settings.bufferMinutes,
       deterministic: true,
+      intrinsicRestrictions: targetZone?.intrinsicRestrictions ?? [],
+      requiredChecklist: getRequiredChecklist(hazards).map((item) => ({
+        id: item.id,
+        hazard: item.hazard,
+        label: item.label,
+      })),
+      signOffPolicy: buildMcpSignOffPolicy(existing ?? null, settings),
       windows,
     };
   } catch (err) {
@@ -467,6 +572,7 @@ export async function getSiteSafetyBriefingAction(
         adjacentZones: z.adjacentZones,
         zonesBelow: z.zonesBelow,
         zonesAbove: z.zonesAbove,
+        intrinsicRestrictions: z.intrinsicRestrictions ?? [],
       })),
       validHazardClasses: [...HAZARD_CLASSES],
       kpis: room.kpis,

@@ -3,12 +3,10 @@
 ## 1. Strategic Overview
 - **Hackathon:** Codegeist 2026 (*"Build with context. Ship with confidence."*)
 - **Deadline:** December 22, 2026 @ 12:00 PM PT (17:00 ART) | **Code Freeze:** December 17, 2026
-- **Primary Category:** `Apps for Specialized Industries` (Critical Facilities, Energy, Data Centers & Industrial Operations)
-- **Bonus Tracks Targeted:**
-  1. `Best app with Atlassian MCP` (`rovo:mcp` read-only tools + open-source `SKILL.md`)
-  2. `Best Agents` (`rovo:skill` + `action` — subject to live site verification)
-  *(Note: Rules cap winnings at 1 Grand Prize + 1 Bonus Prize per submission; both surfaces reuse the exact same deterministic engine.)*
-- **Core Hook (5-second pitch):** Team A schedules welding (`HOT_WORK`) in Zone B at 10:00 AM. Team B already scheduled a fuel-line purge (`FLAMMABLE_LINE`) in Zone B at 10:30 AM. Each Jira ticket looks safe in isolation—together they cause a catastrophe. **SafeGate SIMOPS** connects cross-team Jira context to deterministically detect spatial-temporal hazard collisions, enforce safety gates, and auto-compute safe reschedule windows.
+- **Primary Category:** `Apps for Specialized Industries` (Data Center Construction/Commissioning, Critical Facilities & Industrial Operations)
+- **Bonus Track Targeted:** `Best app with Atlassian MCP` (`rovo:mcp` 100% read-only tools + open-source `SKILL.md`) — *`Best Agents` / `rovo:skill` retired in `v3.0.0` (rules cap winnings at 1 Grand Prize + 1 Bonus Prize per submission).*
+- **Positioning:** Pre-Permit SIMOPS Coordination & Safety Gate for teams working in Jira/JSM. Complements, and never replaces, certified site e-PTW/LOTO systems.
+- **Core Hook (5-second pitch):** HVAC rigging schedules a Rooftop Chiller Crane Lift (`OVERHEAD_CRANE`) on `DC_ROOF_CHILLER` while Critical Power Engineering schedules Server Hall A Busway LOTO (`ELECTRICAL_LOTO`) directly underneath. Each Jira ticket looks valid in isolation—together they create a severe SIMOPS collision. **SafeGate SIMOPS** connects cross-team Jira context to deterministically detect 3D spatial-temporal collisions, enforce live KVS workflow gates + Four-Eyes sign-off, and auto-compute safe reschedule windows.
 
 ## 2. Hard Constraints & Judging Guardrails
 1. **100% English** across UI, Jira demo tickets, Rovo prompts, `skill.md`, README/install guide, and YouTube demo video (< 3–5 min).
@@ -39,15 +37,10 @@ Pure TypeScript module with zero Atlassian runtime coupling and 100% unit-test c
    - Visual **Zone × Time** timeline matrix highlighting active permits and pulsing red/amber collision overlaps across teams.
    - Facility KPI bar (Active Permits, Blocked Collisions, Restricted Gates, Expiring Soon).
    - 1-click **Load Demo Facility** seeder (*Industrial Energy Plant* / *Critical Data Center*).
-3. **`rovo:skill` + `action` (`simops-safety-coordinator`):**
-   - `check-permit-safety`: Evaluates an existing Jira issue or proposed work parameters against active permits.
-   - `find-safe-window`: Computes the next safe execution slots for a given zone, hazard set, and duration.
-   - `get-site-safety-briefing`: Generates a structured shift-handover summary of active hazards, red zones, topology zones, valid hazards, governance alerts, and upcoming expirations.
-   - `reschedule-permit-window`: Reschedules a blocked issue into a deterministically verified safe window after explicit human confirmation (`confirmed=true`), keeping status `PENDING` (never autonomously issues permits).
-4. **`rovo:mcp` + `SKILL.md` (100% Read-Only External Surface):**
-   - Exposes the 3 read-only `GET` deterministic tools (`check-permit-safety`, `find-safe-window`, `get-site-safety-briefing`) over Atlassian MCP so shift planners and operations leads can run pre-flight SIMOPS dispatch checks from any MCP client (Claude Desktop, Rovo Studio, CLI/IDE) without granting external write access.
-5. **`jira:workflowValidator` (Optional Production Hard Gate):**
-   - Zero-scope expression validator (`safegate-simops-validator`) backed by `issue.properties['safegate.simops'].canTransition`, complemented by live Governance Alerts on zero-config sites.
+3. **`rovo:mcp` + `SKILL.md` (100% Read-Only External Surface):**
+   - Exposes the 3 read-only `GET` deterministic tools (`check-permit-safety`, `find-safe-window`, `get-site-safety-briefing`) over Atlassian MCP so shift planners and operations leads can run pre-flight SIMOPS dispatch checks from any MCP client (Claude Desktop, Claude Code, Cursor, Rovo Studio) without granting external write access. Enforces `BROWSE_PROJECTS` and Jira Issue Security Levels (`asUser()`).
+4. **`jira:workflowValidator` (Live Server-Side KVS Gate):**
+   - Server-side Forge function (`fn-workflow-validator`) reading authoritative permit state directly from Forge KVS (immune to manual Jira Issue Property tampering), verifying `ISSUED` status, live UTC expiration, and SIMOPS clearance.
 
 ## 5. Schedule & Milestones
 - **Dec 1–3:** Environment setup (`@forge/cli`, `forge site provision`), verify Jira + `rovo:agent` + `rovo:mcp` hello-world on provisioned site.

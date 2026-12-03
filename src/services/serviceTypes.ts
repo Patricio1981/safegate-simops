@@ -27,8 +27,14 @@ export interface PermitDraftSuggestion {
 
 export interface FourEyesStatus {
   isSelfRequester: boolean;
+  isScopeEditor?: boolean;
+  isFourEyesBlocked?: boolean;
+  projectAdminOverrideEnabled?: boolean;
   canAdminSelfApprove: boolean;
   requestedBy?: string;
+  requestedByDisplayName?: string;
+  lastScopeEditedBy?: string;
+  lastScopeEditedByDisplayName?: string;
 }
 
 export interface IssuePermitState {
@@ -88,6 +94,7 @@ export interface ApplySafeWindowInput {
 
 export interface ControlRoomState {
   projectKey: string;
+  canAdministerProject?: boolean;
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
   permits: PermitRecord[];

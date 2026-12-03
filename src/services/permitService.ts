@@ -64,6 +64,37 @@ export {
 export { clampEarliestStartToNow, findSafeWindowWithRestrictedFallback } from './safeWindows';
 export { getEffectiveFacility } from './facilityService';
 
+export const DEMO_REQUESTER_SENTINEL = 'safegate-demo-requester';
+
+function sanitizeActorAccountId(raw?: string): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.toLowerCase() === DEMO_REQUESTER_SENTINEL) return undefined;
+  return trimmed;
+}
+
+function getFourEyesActors(permit: PermitRecord): {
+  requesterId?: string;
+  scopeEditorId?: string;
+  blockedIds: Set<string>;
+} {
+  const requesterId = permit.requestedByAccountId || permit.requestedBy;
+  const scopeEditorId = permit.lastScopeEditedByAccountId;
+  const blockedIds = new Set<string>();
+  if (requesterId && requesterId.toLowerCase() !== DEMO_REQUESTER_SENTINEL) {
+    blockedIds.add(requesterId);
+  }
+  if (scopeEditorId && scopeEditorId.toLowerCase() !== DEMO_REQUESTER_SENTINEL) {
+    blockedIds.add(scopeEditorId);
+  }
+  for (const editorId of permit.scopeEditorAccountIds ?? []) {
+    if (editorId && editorId.toLowerCase() !== DEMO_REQUESTER_SENTINEL) {
+      blockedIds.add(editorId);
+    }
+  }
+  return { requesterId, scopeEditorId, blockedIds };
+}
+
 async function buildIssueState(params: {
   issueKey: string;
   projectKey: string;
@@ -150,16 +181,35 @@ async function buildIssueState(params: {
   const evaluation = redactEvaluationConflicts(rawEvaluation, issueKey, visibleKeys);
 
   let fourEyes: FourEyesStatus | undefined;
-  const normalizedActor = actorAccountId?.trim() || '';
-  if (permit.requestedBy && normalizedActor) {
-    const isSelfRequester = permit.requestedBy === normalizedActor;
-    const canAdminSelfApprove = isSelfRequester
-      ? await jira.checkProjectPermission(projectKey, 'ADMINISTER_PROJECTS')
-      : false;
+  const normalizedActor = sanitizeActorAccountId(actorAccountId) || '';
+  const { requesterId, scopeEditorId, blockedIds } = getFourEyesActors(permit);
+  if ((requesterId || scopeEditorId) && normalizedActor) {
+    const isSelfRequester = Boolean(
+      requesterId &&
+        requesterId.toLowerCase() !== DEMO_REQUESTER_SENTINEL &&
+        requesterId === normalizedActor,
+    );
+    const isScopeEditor = Boolean(
+      scopeEditorId &&
+        scopeEditorId.toLowerCase() !== DEMO_REQUESTER_SENTINEL &&
+        scopeEditorId === normalizedActor,
+    );
+    const isFourEyesBlocked = blockedIds.has(normalizedActor);
+    const projectAdminOverrideEnabled = Boolean(settings.allowSingleUserAdminOverride);
+    const canAdminSelfApprove =
+      isFourEyesBlocked && projectAdminOverrideEnabled
+        ? await jira.checkProjectPermission(projectKey, 'ADMINISTER_PROJECTS')
+        : false;
     fourEyes = {
       isSelfRequester,
+      isScopeEditor,
+      isFourEyesBlocked,
+      projectAdminOverrideEnabled,
       canAdminSelfApprove,
-      requestedBy: permit.requestedBy,
+      requestedBy: requesterId,
+      requestedByDisplayName: permit.requestedByDisplayName,
+      lastScopeEditedBy: scopeEditorId,
+      lastScopeEditedByDisplayName: permit.lastScopeEditedByDisplayName,
     };
   }
 
@@ -296,6 +346,22 @@ export async function getIssuePermitState(
   const facility = getEffectiveFacility(settings);
   const permit = allPermits.find((p) => p.issueKey === normalizedIssueKey) ?? null;
 
+  // Re-sync safegate.simops issue property & managed labels (including simops-invalidated)
+  // on panel load so any manual property tampering or status drift is reconciled from KVS.
+  let lastSync: JiraSyncResult | undefined;
+  if (permit && !isSyntheticDemoKey(normalizedIssueKey)) {
+    const rawEval = evaluatePermit(permit, allPermits, facility, {
+      bufferMinutes: settings.bufferMinutes,
+    });
+    try {
+      lastSync = await jira.syncPermitState(normalizedIssueKey, permit, rawEval, {
+        isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
+      });
+    } catch {
+      // Best-effort reconciliation; read-only viewers still see the authoritative KVS state.
+    }
+  }
+
   return buildIssueState({
     issueKey: normalizedIssueKey,
     projectKey,
@@ -307,6 +373,7 @@ export async function getIssuePermitState(
     jira,
     actorAccountId: input.actorAccountId,
     now,
+    lastSync,
   });
 }
 
@@ -359,6 +426,53 @@ export async function savePermitParameters(
     : (input.completedChecklistIds ?? existing?.completedChecklistIds ?? []);
   const filteredCompleted = rawCompleted.filter((id) => validChecklistIds.has(id));
 
+  const actorId = sanitizeActorAccountId(input.actorAccountId);
+  const actorDisplayLabel = actorId
+    ? await resolveActorDisplayLabel({
+        actorAccountId: actorId,
+        jira,
+        jiraIssue,
+      })
+    : undefined;
+
+  const existingRequesterId = existing?.requestedByAccountId || existing?.requestedBy;
+  let nextRequestedByAccountId: string | undefined;
+  let nextRequestedByDisplayName: string | undefined;
+  let nextLastScopeEditedByAccountId: string | undefined;
+  let nextLastScopeEditedByDisplayName: string | undefined;
+  let nextScopeEditorAccountIds: string[];
+
+  if (!existing || isReopeningTerminal) {
+    nextRequestedByAccountId = actorId;
+    nextRequestedByDisplayName = actorDisplayLabel;
+    nextLastScopeEditedByAccountId = undefined;
+    nextLastScopeEditedByDisplayName = undefined;
+    nextScopeEditorAccountIds = [];
+  } else if (scopeChanged) {
+    nextRequestedByAccountId = existingRequesterId || actorId;
+    nextRequestedByDisplayName =
+      existing.requestedByDisplayName ||
+      (nextRequestedByAccountId === actorId ? actorDisplayLabel : undefined);
+    nextLastScopeEditedByAccountId = actorId || existing.lastScopeEditedByAccountId;
+    nextLastScopeEditedByDisplayName = actorId
+      ? actorDisplayLabel
+      : existing.lastScopeEditedByDisplayName;
+    const editorSet = new Set<string>(existing.scopeEditorAccountIds ?? []);
+    if (existing.lastScopeEditedByAccountId) {
+      editorSet.add(existing.lastScopeEditedByAccountId);
+    }
+    if (actorId) {
+      editorSet.add(actorId);
+    }
+    nextScopeEditorAccountIds = Array.from(editorSet);
+  } else {
+    nextRequestedByAccountId = existingRequesterId;
+    nextRequestedByDisplayName = existing.requestedByDisplayName;
+    nextLastScopeEditedByAccountId = existing.lastScopeEditedByAccountId;
+    nextLastScopeEditedByDisplayName = existing.lastScopeEditedByDisplayName;
+    nextScopeEditorAccountIds = existing.scopeEditorAccountIds ?? [];
+  }
+
   const updatedPermit: PermitRecord = {
     id: normalizedIssueKey,
     issueKey: normalizedIssueKey,
@@ -378,11 +492,15 @@ export async function savePermitParameters(
       : (input.supervisorSignOff ?? existing?.supervisorSignOff ?? false),
     supervisorName: invalidatePhysicalVerifications
       ? undefined
-      : (boundedString(input.supervisorName, 120) || existing?.supervisorName),
-    requestedBy:
-      !existing || scopeChanged || isReopeningTerminal
-        ? (input.actorAccountId?.trim() || existing?.requestedBy)
-        : existing.requestedBy,
+      : input.supervisorName !== undefined
+        ? boundedString(input.supervisorName, 120) || undefined
+        : existing?.supervisorName,
+    requestedBy: nextRequestedByAccountId,
+    requestedByAccountId: nextRequestedByAccountId,
+    requestedByDisplayName: nextRequestedByDisplayName,
+    lastScopeEditedByAccountId: nextLastScopeEditedByAccountId,
+    lastScopeEditedByDisplayName: nextLastScopeEditedByDisplayName,
+    scopeEditorAccountIds: nextScopeEditorAccountIds,
     issuedBy: nextStatus === 'ISSUED' ? existing?.issuedBy : undefined,
     isDemo: existing?.isDemo,
     mitigationNotes: invalidatePhysicalVerifications
@@ -395,7 +513,7 @@ export async function savePermitParameters(
   };
 
   // Pre-persist evaluation (H1): if an ISSUED permit lost mandatory controls (e.g. unchecked checklist
-  // or removed supervisor sign-off/mitigation), automatically downgrade it to PENDING and log an audit event.
+  // or removed supervisor sign-off/name/mitigation), automatically downgrade it to PENDING and log an audit event.
   const simulatedPermits = [
     ...existingPermits.filter((p) => p.issueKey !== normalizedIssueKey),
     updatedPermit,
@@ -403,6 +521,15 @@ export async function savePermitParameters(
   const preCheckEval = evaluatePermit(updatedPermit, simulatedPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
+  const missingRestrictedSupervisorName =
+    preCheckEval.simopsStatus === 'RESTRICTED' &&
+    !(updatedPermit.supervisorName && updatedPermit.supervisorName.trim().length > 0);
+  if (missingRestrictedSupervisorName) {
+    preCheckEval.canApprove = false;
+    preCheckEval.blockReasons.push(
+      'Named Shift Supervisor identification is required to maintain RESTRICTED SIMOPS authorization.',
+    );
+  }
   let autoDowngraded = false;
   if (updatedPermit.status === 'ISSUED' && !preCheckEval.canApprove) {
     updatedPermit.status = 'PENDING';
@@ -433,8 +560,11 @@ export async function savePermitParameters(
             auditEvent: 'REVOKED',
             actorName: downgradeActor,
             note: `Auto-downgraded from ISSUED to PENDING because mandatory safety controls are no longer satisfied: ${preCheckEval.blockReasons.join(' | ')}`,
+            isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
           }
-        : undefined,
+        : {
+            isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
+          },
     ),
     resyncAffectedNeighbors(
       normalizedIssueKey,
@@ -529,24 +659,27 @@ export async function approveAndIssuePermit(
     );
   }
 
-  // Four-Eyes Separation of Duties (H4): the Issuing Authority must be a different Jira user
-  // from the Permit Requester, unless a Project Admin explicitly invokes Single-User Admin Override.
+  // Four-Eyes Separation of Duties (H4): the Issuing Authority must differ from BOTH the
+  // Permit Requester and the last Scope Editor, unless the project-level toggle
+  // `allowSingleUserAdminOverride` is enabled AND the caller holds ADMINISTER_PROJECTS.
   let usedAdminSelfApprovalOverride = false;
-  const normalizedActorAccountId = input.actorAccountId?.trim() || '';
-  if (
-    existing.requestedBy &&
-    normalizedActorAccountId &&
-    existing.requestedBy === normalizedActorAccountId
-  ) {
+  const normalizedActorAccountId = sanitizeActorAccountId(input.actorAccountId) || '';
+  const { blockedIds } = getFourEyesActors(existing);
+  if (normalizedActorAccountId && blockedIds.has(normalizedActorAccountId)) {
+    const projectOverrideEnabled = Boolean(settings.allowSingleUserAdminOverride);
+    const isProjectAdmin = projectOverrideEnabled
+      ? await jira.checkProjectPermission(normalizedProjectKey, 'ADMINISTER_PROJECTS')
+      : false;
     const canAdminOverride =
-      Boolean(input.allowSelfApprovalOverride) &&
-      (await jira.checkProjectPermission(normalizedProjectKey, 'ADMINISTER_PROJECTS'));
+      projectOverrideEnabled && isProjectAdmin && input.allowSelfApprovalOverride !== false;
     if (canAdminOverride) {
       usedAdminSelfApprovalOverride = true;
     } else {
       evaluation.canApprove = false;
       evaluation.blockReasons.push(
-        'Four-Eyes Separation of Duties: the Permit Issuer must be a different Jira user from the Permit Requester (or a Project Admin must explicitly authorize Single-User Override).',
+        !projectOverrideEnabled
+          ? 'Four-Eyes Separation of Duties: the Permit Issuer must be a different Jira user from both the Permit Requester and the last Scope Editor. Enable "Allow single-user admin override" in Control Room (Project Admin only) if single-user override is required.'
+          : 'Four-Eyes Separation of Duties: single-user self-approval override requires Jira ADMINISTER_PROJECTS permission and explicit confirmation.',
       );
     }
   }
@@ -717,8 +850,25 @@ export async function applySafeWindow(
     };
   }
 
+  const rescheduleActorId = sanitizeActorAccountId(input.actorAccountId);
+  const resolvedActor = await resolveActorDisplayLabel({
+    actorAccountId: rescheduleActorId,
+    explicitActorName: input.actorName,
+    jira,
+    jiraIssue,
+  });
+
+  const rescheduleEditorSet = new Set<string>(existing.scopeEditorAccountIds ?? []);
+  if (existing.lastScopeEditedByAccountId) {
+    rescheduleEditorSet.add(existing.lastScopeEditedByAccountId);
+  }
+  if (rescheduleActorId) {
+    rescheduleEditorSet.add(rescheduleActorId);
+  }
+
   // Re-verify candidate window deterministically before mutating anything;
-  // rescheduling to a new time window resets physical pre-work verifications & supervisor sign-off (HSG250).
+  // rescheduling changes permit temporal scope, resets physical pre-work verifications & supervisor
+  // sign-off (HSG250), and records the rescheduling user as last scope editor for Four-Eyes (H4).
   const proposed: PermitRecord = {
     ...existing,
     startTime: boundedString(input.startTime, 64),
@@ -729,6 +879,11 @@ export async function applySafeWindow(
     supervisorName: undefined,
     issuedBy: undefined,
     mitigationNotes: '',
+    lastScopeEditedByAccountId: rescheduleActorId || existing.lastScopeEditedByAccountId,
+    lastScopeEditedByDisplayName: rescheduleActorId
+      ? resolvedActor
+      : existing.lastScopeEditedByDisplayName,
+    scopeEditorAccountIds: Array.from(rescheduleEditorSet),
   };
 
   const preCheck = evaluatePermit(proposed, existingPermits, facility, {
@@ -771,13 +926,6 @@ export async function applySafeWindow(
       })),
     };
   }
-
-  const resolvedActor = await resolveActorDisplayLabel({
-    actorAccountId: input.actorAccountId,
-    explicitActorName: input.actorName,
-    jira,
-    jiraIssue,
-  });
 
   const allPermits = await upsertProjectPermit(normalizedProjectKey, proposed, storage);
   const slotStatusLabel =

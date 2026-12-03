@@ -64,9 +64,11 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
     (supervisorSignOff && supervisorName.trim().length > 0 && mitigationNotes.trim().length > 0);
   const isPermitExpired =
     permit.status === 'EXPIRED' || isPermitLiveExpired(permit, new Date());
-  const isSelfRequester = Boolean(fourEyes?.isSelfRequester && permit.status === 'PENDING');
+  const isFourEyesBlocked = Boolean(
+    (fourEyes?.isFourEyesBlocked ?? fourEyes?.isSelfRequester) && permit.status === 'PENDING',
+  );
   const canAdminOverrideSelf = Boolean(fourEyes?.canAdminSelfApprove);
-  const fourEyesReady = !isSelfRequester || (canAdminOverrideSelf && allowSelfApprovalOverride);
+  const fourEyesReady = !isFourEyesBlocked || (canAdminOverrideSelf && allowSelfApprovalOverride);
   const canClickApprove =
     permit.status !== 'ISSUED' &&
     permit.status !== 'CANCELLED' &&
@@ -135,21 +137,25 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
           </Stack>
         )}
 
-        {isSelfRequester && (
+        {isFourEyesBlocked && (
           <SectionMessage
             appearance="warning"
-            title="Four-Eyes Separation of Duties (Permit Requester = Current User)"
+            title={
+              fourEyes?.isScopeEditor && !fourEyes?.isSelfRequester
+                ? 'Four-Eyes Separation of Duties (Scope Editor = Current User)'
+                : 'Four-Eyes Separation of Duties (Permit Requester = Current User)'
+            }
           >
             <Stack space="space.100">
               <Text size="small">
                 {canAdminOverrideSelf
-                  ? 'You configured this permit scope. Standard PTW governance requires a second Jira user (Issuing Authority) to issue the permit. As a Project Admin, you may explicitly authorize an audited Single-User Override below.'
-                  : 'You configured this permit scope. Standard PTW governance requires a different Jira user (Issuing Authority) to approve and issue this permit.'}
+                  ? 'You authored or last modified this permit scope. Standard PTW governance requires an independent Jira user (Issuing Authority) to issue the permit. Because "Allow single-user admin override" is enabled for this project, you may explicitly authorize an audited Single-User Override below.'
+                  : 'You authored or last modified this permit scope. Standard PTW governance requires a different Jira user (Issuing Authority) to approve and issue this permit. Project Admins can optionally enable "Allow single-user admin override" in the SafeGate Control Room.'}
               </Text>
               {canAdminOverrideSelf && (
                 <Checkbox
                   name="sg-admin-self-override"
-                  label="Project Admin Single-User Override: I authorize issuing my own permit request and acknowledge this Four-Eyes waiver will be recorded in the Jira safety audit comment."
+                  label="Project Admin Single-User Override: I authorize issuing this permit under an audited Four-Eyes waiver (ADMIN_SELF_APPROVAL_OVERRIDE)."
                   isChecked={allowSelfApprovalOverride}
                   isDisabled={busyAction !== null}
                   onChange={() => onAllowSelfApprovalOverrideChange(!allowSelfApprovalOverride)}
