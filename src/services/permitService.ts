@@ -332,7 +332,12 @@ export async function savePermitParameters(
     supervisorName: invalidatePhysicalVerifications
       ? undefined
       : (boundedString(input.supervisorName, 120) || existing?.supervisorName),
+    requestedBy:
+      !existing || scopeChanged || isReopeningTerminal
+        ? (input.actorAccountId?.trim() || existing?.requestedBy)
+        : existing.requestedBy,
     issuedBy: nextStatus === 'ISSUED' ? existing?.issuedBy : undefined,
+    isDemo: existing?.isDemo,
     mitigationNotes: invalidatePhysicalVerifications
       ? ''
       : (input.mitigationNotes !== undefined
@@ -342,13 +347,40 @@ export async function savePermitParameters(
     team: boundedString(input.team, 100) || existing?.team || 'Operations Crew',
   };
 
+  // Pre-persist evaluation (H1): if an ISSUED permit lost mandatory controls (e.g. unchecked checklist
+  // or removed supervisor sign-off/mitigation), automatically downgrade it to PENDING and log an audit event.
+  const simulatedPermits = [
+    ...existingPermits.filter((p) => p.issueKey !== normalizedIssueKey),
+    updatedPermit,
+  ];
+  const preCheckEval = evaluatePermit(updatedPermit, simulatedPermits, facility, {
+    bufferMinutes: settings.bufferMinutes,
+  });
+  let autoDowngraded = false;
+  if (updatedPermit.status === 'ISSUED' && !preCheckEval.canApprove) {
+    updatedPermit.status = 'PENDING';
+    updatedPermit.issuedBy = undefined;
+    autoDowngraded = true;
+  }
+
   const allPermits = await upsertProjectPermit(normalizedProjectKey, updatedPermit, storage);
   const evaluation = evaluatePermit(updatedPermit, allPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
 
   const [lastSync] = await Promise.all([
-    jira.syncPermitState(normalizedIssueKey, updatedPermit, evaluation),
+    jira.syncPermitState(
+      normalizedIssueKey,
+      updatedPermit,
+      evaluation,
+      autoDowngraded
+        ? {
+            auditEvent: 'REVOKED',
+            actorName: input.actorAccountId ? `Jira Account ${input.actorAccountId}` : undefined,
+            note: `Auto-downgraded from ISSUED to PENDING because mandatory safety controls are no longer satisfied: ${preCheckEval.blockReasons.join(' | ')}`,
+          }
+        : undefined,
+    ),
     resyncAffectedNeighbors(
       normalizedIssueKey,
       existingPermits,
@@ -436,8 +468,30 @@ export async function approveAndIssuePermit(
   if (missingSupervisorName) {
     evaluation.canApprove = false;
     evaluation.blockReasons.push(
-      'Named Shift Supervisor identification is required to authorize RESTRICTED SIMOPS operations (UK HSE HSG250).',
+      'Named Shift Supervisor identification is required to authorize RESTRICTED SIMOPS operations.',
     );
+  }
+
+  // Four-Eyes Separation of Duties (H4): the Issuing Authority must be a different Jira user
+  // from the Permit Requester, unless a Project Admin explicitly invokes Single-User Admin Override.
+  let usedAdminSelfApprovalOverride = false;
+  const normalizedActorAccountId = input.actorAccountId?.trim() || '';
+  if (
+    existing.requestedBy &&
+    normalizedActorAccountId &&
+    existing.requestedBy === normalizedActorAccountId
+  ) {
+    const canAdminOverride =
+      Boolean(input.allowSelfApprovalOverride) &&
+      (await jira.checkProjectPermission(normalizedProjectKey, 'ADMINISTER_PROJECTS'));
+    if (canAdminOverride) {
+      usedAdminSelfApprovalOverride = true;
+    } else {
+      evaluation.canApprove = false;
+      evaluation.blockReasons.push(
+        'Four-Eyes Separation of Duties: the Permit Issuer must be a different Jira user from the Permit Requester (or a Project Admin must explicitly authorize Single-User Override).',
+      );
+    }
   }
 
   if (!evaluation.canApprove) {
@@ -514,6 +568,9 @@ export async function approveAndIssuePermit(
     jira.syncPermitState(normalizedIssueKey, issuedPermit, postWriteEvaluation, {
       auditEvent: 'ISSUED',
       actorName: resolvedActor,
+      note: usedAdminSelfApprovalOverride
+        ? 'ADMIN_SELF_APPROVAL_OVERRIDE: Issued by requester under explicit Project Admin single-user override.'
+        : undefined,
     }),
     resyncAffectedNeighbors(
       normalizedIssueKey,

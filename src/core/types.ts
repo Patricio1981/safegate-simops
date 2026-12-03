@@ -29,7 +29,8 @@ export type ValidationErrorCode =
   | 'INVALID_TIME_WINDOW'
   | 'MISSING_HAZARDS'
   | 'INVALID_HAZARD'
-  | 'UNMAPPED_NEIGHBOR_ZONE';
+  | 'UNMAPPED_NEIGHBOR_ZONE'
+  | 'CORRUPT_NEIGHBOR_PERMIT';
 
 export interface ValidationError {
   code: ValidationErrorCode;
@@ -81,7 +82,9 @@ export interface PermitRecord {
   completedChecklistIds: string[];
   supervisorSignOff?: boolean;
   supervisorName?: string;
+  requestedBy?: string;
   issuedBy?: string;
+  isDemo?: boolean;
   mitigationNotes?: string;
   assignee?: string;
   team?: string;

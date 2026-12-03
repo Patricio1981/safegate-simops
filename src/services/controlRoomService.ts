@@ -9,6 +9,7 @@ import { forgeJiraSyncAdapter } from './jiraSync';
 import { assertProjectPermission } from './permissions';
 import type { ControlRoomState, ServiceDeps } from './serviceTypes';
 import {
+  appendConfigAuditEntry,
   forgeKvsAdapter,
   getProjectSettings,
   listProjectPermits,
@@ -103,22 +104,37 @@ export async function getControlRoomState(
 }
 
 export async function updateFacilityConfig(
-  input: { projectKey: string; presetId: FacilityPresetId; bufferMinutes?: number },
+  input: {
+    projectKey: string;
+    presetId: FacilityPresetId;
+    bufferMinutes?: number;
+    actorAccountId?: string;
+  },
   deps: ServiceDeps = {},
 ): Promise<ControlRoomState> {
   const storage = deps.storage ?? forgeKvsAdapter;
   const jira = deps.jira ?? forgeJiraSyncAdapter;
+  const now = deps.now ? deps.now() : new Date();
   const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
-  await assertProjectPermission(jira, normalizedProjectKey, 'EDIT_ISSUES');
+  await assertProjectPermission(jira, normalizedProjectKey, 'ADMINISTER_PROJECTS');
 
   const currentSettings = await getProjectSettings(normalizedProjectKey, storage);
   const nextBufferMinutes = input.bufferMinutes ?? currentSettings.bufferMinutes;
-  await saveProjectSettings(
-    normalizedProjectKey,
-    input.presetId,
-    nextBufferMinutes,
-    storage,
-  );
+  await Promise.all([
+    saveProjectSettings(normalizedProjectKey, input.presetId, nextBufferMinutes, storage),
+    appendConfigAuditEntry(
+      normalizedProjectKey,
+      {
+        timestamp: now.toISOString(),
+        actorAccountId: input.actorAccountId?.trim() || 'unknown-admin',
+        previousPresetId: currentSettings.presetId,
+        nextPresetId: input.presetId,
+        previousBufferMinutes: currentSettings.bufferMinutes,
+        nextBufferMinutes,
+      },
+      storage,
+    ),
+  ]);
   const controlRoom = await getControlRoomState({ projectKey: normalizedProjectKey }, deps);
 
   // Re-sync active real Jira permits so labels and safegate.simops properties reflect the new preset/buffer

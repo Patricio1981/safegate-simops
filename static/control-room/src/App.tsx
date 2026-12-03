@@ -3,6 +3,7 @@ import { invoke } from '@forge/bridge';
 import { CommandBar } from './components/CommandBar';
 import { KpiStrip } from './components/KpiStrip';
 import { GovernanceAlertsBanner } from './components/GovernanceAlertsBanner';
+import { FacilityTopologyMap } from './components/FacilityTopologyMap';
 import { SimopsMatrix } from './components/SimopsMatrix';
 import { CollisionsPanel } from './components/CollisionsPanel';
 import { PermitInspectorDrawer } from './components/PermitInspectorDrawer';
@@ -36,6 +37,7 @@ export const App: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [seedConfirmation, setSeedConfirmation] = useState<SeedConfirmation | null>(null);
   const [selectedIssueKey, setSelectedIssueKey] = useState<string | null>(null);
+  const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
   const [timelineOffsetHours, setTimelineOffsetHours] = useState<number>(0);
 
   const loadControlRoom = useCallback(async () => {
@@ -67,6 +69,7 @@ export const App: React.FC = () => {
           bufferMinutes,
         });
         setState(updated);
+        setSelectedZoneId(null);
       } catch (err) {
         setError(
           err instanceof Error ? err.message : 'Failed to update facility configuration.',
@@ -103,6 +106,7 @@ export const App: React.FC = () => {
       const result = await callResolver<SeedDemoResult>('seedDemoFacility', { presetId });
       setState(result.controlRoom);
       setSelectedIssueKey(null);
+      setSelectedZoneId(null);
       setTimelineOffsetHours(0);
       setSeedConfirmation({
         presetId: result.presetId,
@@ -381,12 +385,23 @@ export const App: React.FC = () => {
         </section>
       ) : (
         <>
+          <FacilityTopologyMap
+            facility={state.facility}
+            permits={state.permits}
+            evaluations={state.evaluations}
+            briefing={state.briefing}
+            selectedZoneId={selectedZoneId}
+            onSelectZone={setSelectedZoneId}
+          />
+
           <SimopsMatrix
             facility={state.facility}
             permits={state.permits}
             evaluations={state.evaluations}
             redZones={state.briefing.redZones}
             selectedIssueKey={selectedIssueKey}
+            selectedZoneId={selectedZoneId}
+            onClearZoneFilter={() => setSelectedZoneId(null)}
             timelineOffsetHours={timelineOffsetHours}
             onShiftTimeline={(delta) => setTimelineOffsetHours((prev) => prev + delta)}
             onResetTimeline={() => setTimelineOffsetHours(0)}

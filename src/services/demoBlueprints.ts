@@ -14,6 +14,7 @@ import type { SeedDemoResult, ServiceDeps } from './serviceTypes';
 import {
   forgeKvsAdapter,
   getProjectSettings,
+  listProjectPermits,
   replaceProjectPermits,
   saveProjectSettings,
 } from './storage';
@@ -196,7 +197,22 @@ export async function seedDemoFacility(
   const now = deps.now ? deps.now() : new Date();
   const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
 
-  await assertProjectPermission(jira, normalizedProjectKey, 'EDIT_ISSUES');
+  await assertProjectPermission(jira, normalizedProjectKey, 'ADMINISTER_PROJECTS');
+
+  // Server-side protection (H2): never wipe real non-demo active permits with the demo seeder
+  const existingPermits = await listProjectPermits(normalizedProjectKey, storage);
+  const nonDemoActive = existingPermits.filter(
+    (p) => p.status !== 'CANCELLED' && p.status !== 'EXPIRED' && !p.isDemo,
+  );
+  if (nonDemoActive.length > 0) {
+    const keys = nonDemoActive
+      .slice(0, 5)
+      .map((p) => p.issueKey)
+      .join(', ');
+    throw new Error(
+      `Cannot seed demo dataset while ${nonDemoActive.length} non-demo active permit(s) exist in ${normalizedProjectKey} (${keys}). Cancel or archive real permits before replacing the project dataset.`,
+    );
+  }
 
   // Preserve the project's configured safety buffer when reseeding/switching presets.
   const [currentSettings, defaultIssueTypeId] = await Promise.all([
@@ -204,6 +220,26 @@ export async function seedDemoFacility(
     jira.resolveDefaultIssueTypeId(normalizedProjectKey),
   ]);
   const preservedBufferMinutes = currentSettings.bufferMinutes;
+  const previousFacility = getEffectiveFacility(currentSettings);
+
+  // Sync any replaced real Jira demo permits as CANCELLED so no orphaned issues keep canTransition:true (H2)
+  const replacedRealPermits = existingPermits.filter(
+    (p) => p.status !== 'CANCELLED' && /^[A-Z][A-Z0-9_]*-\d+$/.test(p.issueKey),
+  );
+  if (replacedRealPermits.length > 0) {
+    await Promise.all(
+      replacedRealPermits.map((p) => {
+        const cancelled: PermitRecord = { ...p, status: 'CANCELLED', issuedBy: undefined };
+        const cancelledEval = evaluatePermit(cancelled, existingPermits, previousFacility, {
+          bufferMinutes: preservedBufferMinutes,
+        });
+        return jira.syncPermitState(p.issueKey, cancelled, cancelledEval, {
+          auditEvent: 'CANCELLED',
+          note: 'Replaced by new SafeGate demo facility seed.',
+        });
+      }),
+    );
+  }
   await saveProjectSettings(
     normalizedProjectKey,
     input.presetId,
@@ -262,10 +298,27 @@ export async function seedDemoFacility(
       status: bp.status,
       completedChecklistIds,
       supervisorSignOff: bp.supervisorSignOff ?? false,
+      requestedBy: 'safegate-demo-requester',
+      issuedBy: bp.status === 'ISSUED' ? 'SafeGate Shift Coordinator (Demo)' : undefined,
+      isDemo: true,
       mitigationNotes: bp.mitigationNotes ?? '',
       team: bp.team,
     };
   });
+
+  // Safety invariant (H9): never seed an ISSUED permit that fails deterministic evaluation
+  // (for example, if a project has an extended 90-min buffer that causes two ISSUED shifts to overlap).
+  for (const permit of createdPermits) {
+    if (permit.status === 'ISSUED') {
+      const check = evaluatePermit(permit, createdPermits, facility, {
+        bufferMinutes: preservedBufferMinutes,
+      });
+      if (!check.canApprove) {
+        permit.status = 'PENDING';
+        permit.issuedBy = undefined;
+      }
+    }
+  }
 
   await replaceProjectPermits(normalizedProjectKey, createdPermits, storage);
 

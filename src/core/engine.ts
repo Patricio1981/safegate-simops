@@ -16,7 +16,7 @@ import {
 } from './types';
 
 const ISO_WITH_TZ_REGEX =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function parseIsoTimestampMs(value: string): number | null {
   if (!value || !ISO_WITH_TZ_REGEX.test(value.trim())) {
@@ -28,6 +28,38 @@ export function parseIsoTimestampMs(value: string): number | null {
 
 export function isBlockingPermitStatus(status: PermitRecord['status']): boolean {
   return status === 'ISSUED' || status === 'PENDING';
+}
+
+/**
+ * Safety priority invariant (M1): an already-ISSUED active permit cannot be retroactively
+ * blocked or downgraded by an unapproved PENDING draft request. PENDING drafts are still
+ * blocked against both ISSUED and other PENDING permits.
+ */
+export function shouldExistingBlockCandidate(
+  candidateStatus: PermitRecord['status'],
+  existingStatus: PermitRecord['status'],
+): boolean {
+  if (!isBlockingPermitStatus(existingStatus)) return false;
+  if (candidateStatus === 'ISSUED' && existingStatus === 'PENDING') {
+    return false;
+  }
+  return true;
+}
+
+function isCorruptActivePermit(permit: PermitRecord): boolean {
+  const startMs = parseIsoTimestampMs(permit.startTime);
+  const endMs = parseIsoTimestampMs(permit.endTime);
+  if (startMs === null || endMs === null || endMs <= startMs) {
+    return true;
+  }
+  if (
+    !Array.isArray(permit.hazards) ||
+    permit.hazards.length === 0 ||
+    permit.hazards.some((h) => !VALID_HAZARD_SET.has(h))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function validatePermitInput(
@@ -100,7 +132,7 @@ export function evaluatePermit(
   const unmappedNeighbors = existingPermits.filter(
     (existing) =>
       existing.id !== candidate.id &&
-      isBlockingPermitStatus(existing.status) &&
+      shouldExistingBlockCandidate(candidate.status, existing.status) &&
       !findZone(facility, existing.zoneId),
   );
   if (unmappedNeighbors.length > 0) {
@@ -112,6 +144,25 @@ export function evaluatePermit(
       code: 'UNMAPPED_NEIGHBOR_ZONE',
       field: 'facility',
       message: `Zone Topology Mismatch: ${unmappedNeighbors.length} active permit(s) reference zones outside facility "${facility.id}" (${summary}). Switch back to the matching preset or re-seed/remap before evaluating or issuing permits.`,
+    });
+  }
+
+  const corruptNeighbors = existingPermits.filter(
+    (existing) =>
+      existing.id !== candidate.id &&
+      shouldExistingBlockCandidate(candidate.status, existing.status) &&
+      findZone(facility, existing.zoneId) &&
+      isCorruptActivePermit(existing),
+  );
+  if (corruptNeighbors.length > 0) {
+    const summary = corruptNeighbors
+      .slice(0, 5)
+      .map((p) => p.issueKey)
+      .join(', ');
+    validationErrors.push({
+      code: 'CORRUPT_NEIGHBOR_PERMIT',
+      field: 'facility',
+      message: `Fail-Closed Safety Hold: ${corruptNeighbors.length} active neighbor permit(s) contain invalid timestamps or unknown hazard classes (${summary}). Repair or cancel those records before issuing permits.`,
     });
   }
 
@@ -177,7 +228,7 @@ export function evaluatePermit(
 
   for (const existing of existingPermits) {
     if (existing.id === candidate.id) continue;
-    if (!isBlockingPermitStatus(existing.status)) continue;
+    if (!shouldExistingBlockCandidate(candidate.status, existing.status)) continue;
 
     const exStartMs = parseIsoTimestampMs(existing.startTime);
     const exEndMs = parseIsoTimestampMs(existing.endTime);
@@ -384,14 +435,14 @@ export function findNextSafeWindow(
 
   const allowRestricted = request.allowRestricted ?? false;
 
-  // Fail closed if any active blocking permit references a zone outside the active facility topology
-  const hasUnmappedActiveNeighbor = existingPermits.some(
+  // Fail closed if any active blocking permit references a zone outside the active facility topology or has corrupt data
+  const hasInvalidActiveNeighbor = existingPermits.some(
     (existing) =>
       (!request.excludePermitId || existing.id !== request.excludePermitId) &&
       isBlockingPermitStatus(existing.status) &&
-      !findZone(facility, existing.zoneId),
+      (!findZone(facility, existing.zoneId) || isCorruptActivePermit(existing)),
   );
-  if (hasUnmappedActiveNeighbor) {
+  if (hasInvalidActiveNeighbor) {
     return [];
   }
 

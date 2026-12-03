@@ -98,27 +98,33 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
                     </td>
                     <td>
                       <div className="sg-pair-cell">
-                        <IssueKeyLink issueKey={c.permitA} />
-                        <button
-                          type="button"
-                          className="sg-link-subtle"
-                          onClick={() => onSelectPermit(c.permitA)}
-                        >
-                          Inspect
-                        </button>
+                        <span className="sg-pair-item">
+                          <IssueKeyLink issueKey={c.permitA} />
+                          <button
+                            type="button"
+                            className="sg-inspect-pill"
+                            onClick={() => onSelectPermit(c.permitA)}
+                          >
+                            Inspect
+                          </button>
+                        </span>
                         {c.permitA === c.permitB ? (
-                          <span className="sg-pair-sep">· Intra-Permit Scope</span>
+                          <span className="sg-pair-sep">Intra-Permit Scope</span>
                         ) : (
                           <>
-                            <span className="sg-pair-sep">×</span>
-                            <IssueKeyLink issueKey={c.permitB} />
-                            <button
-                              type="button"
-                              className="sg-link-subtle"
-                              onClick={() => onSelectPermit(c.permitB)}
-                            >
-                              Inspect
-                            </button>
+                            <span className="sg-pair-sep" aria-hidden="true">
+                              ×
+                            </span>
+                            <span className="sg-pair-item">
+                              <IssueKeyLink issueKey={c.permitB} />
+                              <button
+                                type="button"
+                                className="sg-inspect-pill"
+                                onClick={() => onSelectPermit(c.permitB)}
+                              >
+                                Inspect
+                              </button>
+                            </span>
                           </>
                         )}
                       </div>

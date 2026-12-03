@@ -74,6 +74,8 @@ interface SimopsMatrixProps {
   evaluations: Record<string, PermitEvaluationResult>;
   redZones: string[];
   selectedIssueKey: string | null;
+  selectedZoneId?: string | null;
+  onClearZoneFilter?: () => void;
   timelineOffsetHours: number;
   onShiftTimeline: (deltaHours: number) => void;
   onResetTimeline: () => void;
@@ -107,6 +109,8 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
   evaluations,
   redZones,
   selectedIssueKey,
+  selectedZoneId = null,
+  onClearZoneFilter,
   timelineOffsetHours,
   onShiftTimeline,
   onResetTimeline,
@@ -173,7 +177,7 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
   const bufferMinutes = facility.defaultBufferMinutes;
 
   const orderedZones = useMemo(() => {
-    return facility.zones
+    const sorted = facility.zones
       .map((zone, index) => ({ zone, index }))
       .sort(
         (a, b) =>
@@ -181,7 +185,14 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
           a.index - b.index,
       )
       .map((item) => item.zone);
-  }, [facility.zones]);
+    if (!selectedZoneId) return sorted;
+    return sorted.filter((z) => z.id === selectedZoneId);
+  }, [facility.zones, selectedZoneId]);
+
+  const focusedZoneName = useMemo(
+    () => (selectedZoneId ? facility.zones.find((z) => z.id === selectedZoneId)?.name ?? selectedZoneId : null),
+    [facility.zones, selectedZoneId],
+  );
 
   const zoneRows = useMemo(() => {
     return orderedZones.map((zone) => {
@@ -193,7 +204,32 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
         .filter((p): p is NonNullable<typeof p> => p !== null);
       const lanes = packZoneLanes(placements);
       const offWindowCount = zonePermits.length - placements.length;
-      return { zone, lanes, totalCount: zonePermits.length, offWindowCount };
+      const validStarts = zonePermits
+        .map((p) => Date.parse(p.startTime))
+        .filter((ms) => !Number.isNaN(ms));
+      const validEnds = zonePermits
+        .map((p) => Date.parse(p.endTime))
+        .filter((ms) => !Number.isNaN(ms));
+      const earliestStartMs = validStarts.length > 0 ? Math.min(...validStarts) : null;
+      const latestEndMs = validEnds.length > 0 ? Math.max(...validEnds) : null;
+      const scheduleLabel =
+        earliestStartMs !== null && latestEndMs !== null
+          ? `${formatUtcTime(new Date(earliestStartMs).toISOString())}–${formatUtcTime(
+              new Date(latestEndMs).toISOString(),
+            )} UTC`
+          : null;
+      const jumpDeltaHours =
+        offWindowCount > 0 && earliestStartMs !== null
+          ? Math.floor((earliestStartMs - originMs) / (60 * 60 * 1000))
+          : null;
+      return {
+        zone,
+        lanes,
+        totalCount: zonePermits.length,
+        offWindowCount,
+        scheduleLabel,
+        jumpDeltaHours,
+      };
     });
   }, [orderedZones, filteredPermits, evaluations, originMs, bufferMinutes]);
 
@@ -284,18 +320,38 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
           })}
         </div>
 
-        {activeFilter !== 'ALL' && (
+        {(activeFilter !== 'ALL' || focusedZoneName) && (
           <div className="sg-filter-meta">
-            <span>
-              Showing <strong>{filteredPermits.length}</strong> of {activePermits.length} active
-            </span>
-            <button
-              type="button"
-              className="sg-link-subtle"
-              onClick={() => setActiveFilter('ALL')}
-            >
-              Reset
-            </button>
+            {focusedZoneName && (
+              <>
+                <span>
+                  Zone: <strong>{focusedZoneName}</strong>
+                </span>
+                {onClearZoneFilter && (
+                  <button
+                    type="button"
+                    className="sg-link-subtle"
+                    onClick={onClearZoneFilter}
+                  >
+                    Show All Zones
+                  </button>
+                )}
+              </>
+            )}
+            {activeFilter !== 'ALL' && (
+              <>
+                <span>
+                  Showing <strong>{filteredPermits.length}</strong> of {activePermits.length} active
+                </span>
+                <button
+                  type="button"
+                  className="sg-link-subtle"
+                  onClick={() => setActiveFilter('ALL')}
+                >
+                  Reset
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -325,7 +381,7 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
           </div>
 
           {/* Zone rows */}
-          {zoneRows.map(({ zone, lanes }) => {
+          {zoneRows.map(({ zone, lanes, totalCount, offWindowCount, scheduleLabel, jumpDeltaHours }) => {
             const isRedZone = redZoneSet.has(zone.id);
             const links = formatSpatialLinks(zone);
             return (
@@ -344,6 +400,22 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
                     <span className="sg-zone-id">{zone.id}</span>
                     {isRedZone && <span className="sg-redzone-pill">RED ZONE</span>}
                   </div>
+                  {totalCount > 0 && scheduleLabel && (
+                    <div className="sg-zone-schedule-row">
+                      <span className="sg-zone-schedule-chip">
+                        {totalCount} {totalCount === 1 ? 'permit' : 'permits'} · {scheduleLabel}
+                      </span>
+                      {offWindowCount > 0 && jumpDeltaHours !== null && jumpDeltaHours !== 0 && (
+                        <button
+                          type="button"
+                          className="sg-zone-jump-btn"
+                          onClick={() => onShiftTimeline(jumpDeltaHours)}
+                        >
+                          {jumpDeltaHours > 0 ? 'Jump →' : '← Jump'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {links.length > 0 && (
                     <div className="sg-zone-links">
                       {links.map((l) => (

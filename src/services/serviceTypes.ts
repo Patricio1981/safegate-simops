@@ -54,6 +54,7 @@ export interface SavePermitParamsInput {
   supervisorSignOff?: boolean;
   supervisorName?: string;
   mitigationNotes?: string;
+  actorAccountId?: string;
 }
 
 export interface ApprovePermitInput {
@@ -64,6 +65,8 @@ export interface ApprovePermitInput {
   supervisorName?: string;
   mitigationNotes?: string;
   actorName?: string;
+  actorAccountId?: string;
+  allowSelfApprovalOverride?: boolean;
 }
 
 export interface ApplySafeWindowInput {

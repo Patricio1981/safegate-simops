@@ -294,6 +294,38 @@ export async function upsertProjectPermit(
   });
 }
 
+function configAuditKey(projectKey: string): string {
+  return `project:${normalizeProjectKey(projectKey)}:config_audit`;
+}
+
+export interface FacilityConfigAuditEntry {
+  timestamp: string;
+  actorAccountId: string;
+  previousPresetId: FacilityPresetId;
+  nextPresetId: FacilityPresetId;
+  previousBufferMinutes: number;
+  nextBufferMinutes: number;
+}
+
+export async function appendConfigAuditEntry(
+  projectKey: string,
+  entry: FacilityConfigAuditEntry,
+  storage: StorageAdapter = forgeKvsAdapter,
+): Promise<FacilityConfigAuditEntry[]> {
+  const key = configAuditKey(projectKey);
+  const existing = (await storage.get<FacilityConfigAuditEntry[]>(key)) ?? [];
+  const next = [entry, ...existing].slice(0, 50);
+  await storage.set(key, next);
+  return next;
+}
+
+export async function listConfigAuditEntries(
+  projectKey: string,
+  storage: StorageAdapter = forgeKvsAdapter,
+): Promise<FacilityConfigAuditEntry[]> {
+  return (await storage.get<FacilityConfigAuditEntry[]>(configAuditKey(projectKey))) ?? [];
+}
+
 export async function replaceProjectPermits(
   projectKey: string,
   permits: PermitRecord[],

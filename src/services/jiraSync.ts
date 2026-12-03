@@ -24,7 +24,7 @@ export interface JiraIssueSnapshot {
 }
 
 export interface JiraSyncOptions {
-  auditEvent?: 'ISSUED' | 'BLOCKED' | 'RESCHEDULED' | 'CANCELLED';
+  auditEvent?: 'ISSUED' | 'BLOCKED' | 'RESCHEDULED' | 'CANCELLED' | 'REVOKED';
   actorName?: string;
   note?: string;
 }
@@ -45,7 +45,7 @@ export interface CreateJiraIssueInput {
   issueTypeId?: string | null;
 }
 
-export type JiraProjectPermission = 'BROWSE_PROJECTS' | 'EDIT_ISSUES';
+export type JiraProjectPermission = 'BROWSE_PROJECTS' | 'EDIT_ISSUES' | 'ADMINISTER_PROJECTS';
 
 export interface JiraSyncAdapter {
   checkProjectPermission(
@@ -127,7 +127,9 @@ function buildAuditAdfComment(
         ? `SafeGate SIMOPS — Permit Rescheduled to Verified Safe Window`
         : event === 'CANCELLED'
           ? `SafeGate SIMOPS — Permit Cancelled / Revoked`
-          : `SafeGate SIMOPS — Permit Issuance BLOCKED (${evaluation.decision})`;
+          : event === 'REVOKED'
+            ? `SafeGate SIMOPS — Permit Auto-Downgraded to PENDING (${evaluation.decision})`
+            : `SafeGate SIMOPS — Permit Issuance BLOCKED (${evaluation.decision})`;
 
   const lines = [
     `Zone: ${permit.zoneId} | Hazards: ${permit.hazards.join(', ')}`,
@@ -294,41 +296,50 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
   async fetchIssuesStatusMap(
     issueKeys: string[],
   ): Promise<Record<string, { statusName: string; statusCategoryKey: string }>> {
-    const validKeys = issueKeys
-      .map((k) => k.trim().toUpperCase())
-      .filter((k) => /^[A-Z][A-Z0-9_]*-\d+$/.test(k))
-      .slice(0, 100);
+    const validKeys = Array.from(
+      new Set(
+        issueKeys
+          .map((k) => k.trim().toUpperCase())
+          .filter((k) => /^[A-Z][A-Z0-9_]*-\d+$/.test(k)),
+      ),
+    );
     if (validKeys.length === 0) return {};
 
-    try {
-      const jql = `key in (${validKeys.join(',')})`;
-      const response = await api.asUser().requestJira(
-        route`/rest/api/3/search/jql?jql=${jql}&fields=status&maxResults=100`,
-        { headers: { Accept: 'application/json' } },
-      );
-      if (!response.ok) return {};
+    const map: Record<string, { statusName: string; statusCategoryKey: string }> = {};
+    const chunkSize = 100;
 
-      const data = (await response.json()) as {
-        issues?: Array<{
-          key?: string;
-          fields?: {
-            status?: { name?: string; statusCategory?: { key?: string } };
-          };
-        }>;
-      };
+    for (let i = 0; i < validKeys.length; i += chunkSize) {
+      const chunk = validKeys.slice(i, i + chunkSize);
+      try {
+        const jql = `key in (${chunk.join(',')})`;
+        const response = await api.asUser().requestJira(
+          route`/rest/api/3/search/jql?jql=${jql}&fields=status&maxResults=100`,
+          { headers: { Accept: 'application/json' } },
+        );
+        if (!response.ok) continue;
 
-      const map: Record<string, { statusName: string; statusCategoryKey: string }> = {};
-      for (const issue of data.issues ?? []) {
-        if (!issue.key) continue;
-        map[issue.key.toUpperCase()] = {
-          statusName: issue.fields?.status?.name ?? 'Unknown',
-          statusCategoryKey: issue.fields?.status?.statusCategory?.key ?? 'new',
+        const data = (await response.json()) as {
+          issues?: Array<{
+            key?: string;
+            fields?: {
+              status?: { name?: string; statusCategory?: { key?: string } };
+            };
+          }>;
         };
+
+        for (const issue of data.issues ?? []) {
+          if (!issue.key) continue;
+          map[issue.key.toUpperCase()] = {
+            statusName: issue.fields?.status?.name ?? 'Unknown',
+            statusCategoryKey: issue.fields?.status?.statusCategory?.key ?? 'new',
+          };
+        }
+      } catch {
+        // Continue remaining chunks so a transient error on one batch does not drop others
       }
-      return map;
-    } catch {
-      return {};
     }
+
+    return map;
   },
 
   async syncPermitState(
@@ -373,11 +384,11 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
       }
     })();
 
-    // 2. Structured Jira Issue Property gate (backed by live Governance Alerts) for optional jira:workflowValidator
-    // Governance invariant (UK HSE HSG250): ONLY an active ISSUED permit with CLEAR or RESTRICTED status can authorize workflow execution
+    // 2. Structured Jira Issue Property view (authoritative gate lives in live KVS jira:workflowValidator function)
     const canTransition =
       permit.status === 'ISSUED' &&
       !effectivelyExpired &&
+      evaluation.canApprove &&
       (evaluation.simopsStatus === 'CLEAR' || evaluation.simopsStatus === 'RESTRICTED');
 
     const propertyTask = (async () => {
@@ -461,13 +472,18 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
       if (!metaRes.ok) return null;
 
       const meta = (await metaRes.json()) as {
-        issueTypes?: Array<{ id: string; name: string; subtask?: boolean }>;
-        values?: Array<{ id: string; name: string; subtask?: boolean }>;
+        issueTypes?: Array<{ id: string; name: string; subtask?: boolean; hierarchyLevel?: number }>;
+        values?: Array<{ id: string; name: string; subtask?: boolean; hierarchyLevel?: number }>;
       };
       const types = meta.issueTypes ?? meta.values ?? [];
-      const nonSubtasks = types.filter((t) => !t.subtask);
+      // Locale-independent selection (M11): prefer standard work-item level (hierarchyLevel === 0)
+      // so non-English Jira sites (e.g. "Tarea") never fall back to Epic (hierarchyLevel === 1).
+      const standardLevel = types.filter(
+        (t) => !t.subtask && (t.hierarchyLevel === undefined ? true : t.hierarchyLevel === 0),
+      );
+      const pool = standardLevel.length > 0 ? standardLevel : types.filter((t) => !t.subtask);
       const preferred =
-        nonSubtasks.find((t) => t.name.toLowerCase() === 'task') ?? nonSubtasks[0];
+        pool.find((t) => /^(task|tarea|tâche|aufgabe)$/i.test(t.name.trim())) ?? pool[0];
       return preferred?.id ?? null;
     } catch {
       return null;

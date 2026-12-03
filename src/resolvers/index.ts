@@ -53,9 +53,12 @@ resolver.define('getIssuePermitState', async (req) => {
 });
 
 resolver.define('savePermitParameters', async (req) => {
-  const { issueKey, projectKey } = resolveIssueContext(req);
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
     throw new Error('Missing Jira issueKey or projectKey.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to save permit parameters.');
   }
 
   const p = (req.payload ?? {}) as {
@@ -88,6 +91,7 @@ resolver.define('savePermitParameters', async (req) => {
       typeof p.supervisorName === 'string' ? boundedString(p.supervisorName, 120) : undefined,
     mitigationNotes:
       typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
+    actorAccountId: accountId,
   });
 });
 
@@ -96,15 +100,19 @@ resolver.define('approveAndIssuePermit', async (req) => {
   if (!issueKey || !projectKey) {
     throw new Error('Missing Jira issueKey or projectKey.');
   }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to issue a permit.');
+  }
 
   const p = (req.payload ?? {}) as {
     completedChecklistIds?: unknown;
     supervisorSignOff?: unknown;
     supervisorName?: unknown;
     mitigationNotes?: unknown;
+    allowSelfApprovalOverride?: unknown;
   };
 
-  // Security invariant (CWE-290): actorName is always derived server-side from Forge req.context.accountId
+  // Security invariant (CWE-290): actor identity is always derived server-side from Forge req.context.accountId
   return approveAndIssuePermit({
     issueKey,
     projectKey,
@@ -116,7 +124,9 @@ resolver.define('approveAndIssuePermit', async (req) => {
       typeof p.supervisorName === 'string' ? boundedString(p.supervisorName, 120) : undefined,
     mitigationNotes:
       typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
-    actorName: accountId ? `Jira Account ${accountId}` : undefined,
+    actorName: `Jira Account ${accountId}`,
+    actorAccountId: accountId,
+    allowSelfApprovalOverride: Boolean(p.allowSelfApprovalOverride),
   });
 });
 
@@ -124,6 +134,9 @@ resolver.define('applySafeWindow', async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
     throw new Error('Missing Jira issueKey or projectKey.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to reschedule a permit.');
   }
 
   const p = (req.payload ?? {}) as {
@@ -142,7 +155,7 @@ resolver.define('applySafeWindow', async (req) => {
     projectKey,
     startTime,
     endTime,
-    actorName: accountId ? `Jira Account ${accountId}` : undefined,
+    actorName: `Jira Account ${accountId}`,
   });
 });
 
@@ -151,13 +164,16 @@ resolver.define('cancelPermit', async (req) => {
   if (!issueKey || !projectKey) {
     throw new Error('Missing Jira issueKey or projectKey.');
   }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to cancel a permit.');
+  }
 
   const p = (req.payload ?? {}) as { reason?: unknown };
   return cancelPermit({
     issueKey,
     projectKey,
     reason: typeof p.reason === 'string' ? boundedString(p.reason, 500) : undefined,
-    actorName: accountId ? `Jira Account ${accountId}` : undefined,
+    actorName: `Jira Account ${accountId}`,
   });
 });
 
@@ -170,9 +186,12 @@ resolver.define('getControlRoomState', async (req) => {
 });
 
 resolver.define('updateFacilityConfig', async (req) => {
-  const { projectKey } = resolveIssueContext(req);
+  const { projectKey, accountId } = resolveIssueContext(req);
   if (!projectKey) {
     throw new Error('Missing Jira projectKey in context.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to update facility config.');
   }
 
   const p = (req.payload ?? {}) as { presetId?: unknown; bufferMinutes?: unknown };
@@ -186,13 +205,17 @@ resolver.define('updateFacilityConfig', async (req) => {
     projectKey,
     presetId: p.presetId,
     bufferMinutes: typeof p.bufferMinutes === 'number' ? p.bufferMinutes : undefined,
+    actorAccountId: accountId,
   });
 });
 
 resolver.define('seedDemoFacility', async (req) => {
-  const { projectKey } = resolveIssueContext(req);
+  const { projectKey, accountId } = resolveIssueContext(req);
   if (!projectKey) {
     throw new Error('Missing Jira projectKey in context.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to seed a demo facility.');
   }
 
   const p = (req.payload ?? {}) as { presetId?: unknown };
