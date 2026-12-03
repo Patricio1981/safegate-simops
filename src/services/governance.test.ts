@@ -22,8 +22,8 @@ const NOW = new Date('2026-12-03T08:00:00.000Z');
 const FUTURE_START = '2026-12-03T10:00:00.000Z';
 const FUTURE_END = '2026-12-03T12:00:00.000Z';
 
-describe('Wave 1 Hardening (B1, H1-H4, H9, M1, L2, L3)', () => {
-  it('B1: live KVS workflow validator blocks pending, blocked, and expired ISSUED permits while passing unconfigured and valid ISSUED issues', async () => {
+describe('PTW governance, auto-revocation, admin permissions, and input resilience', () => {
+  it('live KVS workflow validator blocks pending, blocked, and expired ISSUED permits while passing unconfigured and valid ISSUED issues', async () => {
     const storage = createMemoryStorageAdapter();
     const hotChecklist = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);
 
@@ -88,7 +88,7 @@ describe('Wave 1 Hardening (B1, H1-H4, H9, M1, L2, L3)', () => {
     expect(afterExpiry.errorMessage).toContain('expired');
   });
 
-  it('H1: unchecking mandatory checklist items on an ISSUED permit auto-downgrades it to PENDING and logs REVOKED audit', async () => {
+  it('unchecking mandatory checklist items on an ISSUED permit auto-downgrades it to PENDING and logs REVOKED audit', async () => {
     const storage = createMemoryStorageAdapter();
     const baseJira = createNoopJiraSyncAdapter();
     const auditEvents: Array<JiraSyncOptions['auditEvent']> = [];
@@ -153,7 +153,7 @@ describe('Wave 1 Hardening (B1, H1-H4, H9, M1, L2, L3)', () => {
     expect(auditEvents).toContain('REVOKED');
   });
 
-  it('H2 & H3: config updates and demo seeding require ADMINISTER_PROJECTS, log config audit, and protect non-demo permits', async () => {
+  it('config updates and demo seeding require ADMINISTER_PROJECTS, log config audit, and protect non-demo permits', async () => {
     const storage = createMemoryStorageAdapter();
     const baseJira = createNoopJiraSyncAdapter();
     const editorOnlyJira = {
@@ -213,7 +213,7 @@ describe('Wave 1 Hardening (B1, H1-H4, H9, M1, L2, L3)', () => {
     ).rejects.toThrow(/non-demo active permit/);
   });
 
-  it('H4: enforces Four-Eyes separation of duties with optional Project Admin single-user override', async () => {
+  it('enforces Four-Eyes separation of duties with optional Project Admin single-user override', async () => {
     const storage = createMemoryStorageAdapter();
     const baseJira = createNoopJiraSyncAdapter();
     const deps = { storage, jira: baseJira, now: () => NOW };
@@ -262,7 +262,7 @@ describe('Wave 1 Hardening (B1, H1-H4, H9, M1, L2, L3)', () => {
     expect(approved.permit?.status).toBe('ISSUED');
   });
 
-  it('M1 & H9: PENDING drafts never downgrade an active ISSUED permit, and demo seeder never emits ISSUED + PROHIBITED', async () => {
+  it('PENDING drafts never downgrade an active ISSUED permit, and demo seeder never emits ISSUED + PROHIBITED', async () => {
     const storage = createMemoryStorageAdapter();
     const jira = createNoopJiraSyncAdapter();
     const seeded = await seedDemoFacility(
@@ -285,7 +285,7 @@ describe('Wave 1 Hardening (B1, H1-H4, H9, M1, L2, L3)', () => {
     expect(pendingBlocked.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('L2 & L3: accepts ISO timestamps without seconds and fails closed on corrupt active neighbor permits', () => {
+  it('accepts ISO timestamps without seconds and fails closed on corrupt active neighbor permits', () => {
     const validNoSeconds: PermitRecord = {
       id: 'OPS-50',
       issueKey: 'OPS-50',

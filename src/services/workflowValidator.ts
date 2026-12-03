@@ -1,6 +1,5 @@
-import { evaluatePermit } from '../core';
+import { evaluatePermit, isPermitEffectivelyExpired } from '../core';
 import { getEffectiveFacility } from './facilityService';
-import { isPermitEffectivelyExpired } from './jiraSync';
 import type { ServiceDeps } from './serviceTypes';
 import { forgeKvsAdapter, getProjectSettings, listProjectPermits } from './storage';
 
@@ -21,7 +20,7 @@ export interface WorkflowValidatorResponse {
 }
 
 /**
- * Server-side Forge jira:workflowValidator handler (closes B1).
+ * Server-side Forge jira:workflowValidator handler enforcing deterministic permit clearance.
  * Reads authoritative permit state directly from Forge Hosted Storage (KVS) — immune to
  * Jira Issue Property REST tampering — and re-evaluates SIMOPS collisions, checklist
  * completeness, and live UTC expiration on every workflow transition.

@@ -7,7 +7,7 @@ import ForgeReconciler, {
   Stack,
   Text,
 } from '@forge/react';
-import { isPermitLiveExpired } from '../services/governance';
+import { isIssuedPermitExpired } from '../services/governance';
 import { ConflictAlerts } from './ConflictAlerts';
 import { IssuePanelHeader } from './IssuePanelHeader';
 import { PermitScopeEditor } from './PermitScopeEditor';
@@ -77,7 +77,7 @@ const App = () => {
 
   const evaluation = state.evaluation;
   const permit = state.permit;
-  const liveExpired = permit ? isPermitLiveExpired(permit, new Date()) : false;
+  const liveExpired = permit ? isIssuedPermitExpired(permit, new Date()) : false;
   const hasHotWorkWithShortBuffer =
     (permit?.hazards.includes('HOT_WORK') || form.hazards.includes('HOT_WORK')) &&
     state.settings.bufferMinutes < 60;

@@ -2,7 +2,7 @@ import React from 'react';
 import { Box, Inline, Link, Lozenge, SectionMessage, Stack, Text } from '@forge/react';
 import { isSyntheticDemoKey } from '../core';
 import type { PermitEvaluationResult, PermitRecord } from '../core';
-import { isPermitLiveExpired } from '../services/governance';
+import { isIssuedPermitExpired } from '../services/governance';
 import { conflictItemStyle, RELATION_LABELS, restrictedItemStyle } from './constants';
 import { formatUtcWindow } from './timeUtils';
 
@@ -23,7 +23,7 @@ function ConflictIssueKey({ issueKey }: { issueKey: string }) {
 }
 
 export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({ evaluation, permit }) => {
-  const liveExpired = isPermitLiveExpired(permit, new Date());
+  const liveExpired = isIssuedPermitExpired(permit, new Date());
 
   return (
     <Stack space="space.150">

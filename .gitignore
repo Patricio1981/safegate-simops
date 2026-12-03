@@ -13,5 +13,6 @@ coverage/
 # Local developer continuity notes (not part of the public product surface)
 CONTINUIDAD.md
 GEMINI.md
+instrucciones-orquestador-*.md
+pruebas-en-vivo-*.md
 audit_bundle/
-Sonnetv2

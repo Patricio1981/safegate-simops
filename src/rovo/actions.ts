@@ -1,7 +1,6 @@
 import {
   evaluatePermit,
   findZone,
-  getFacilityPreset,
   getRequiredChecklist,
   HAZARD_CLASSES,
   HazardClass,
@@ -16,6 +15,7 @@ import {
   findSafeWindowWithRestrictedFallback,
   forgeJiraSyncAdapter,
   getControlRoomState,
+  getEffectiveFacility,
   getIssuePermitState,
   getProjectSettings,
   listProjectPermits,
@@ -243,10 +243,9 @@ export async function checkPermitSafetyAction(
       getProjectSettings(projectKey, deps.storage),
       listProjectPermits(projectKey, deps.storage),
     ]);
-    const baseFacility = getFacilityPreset(settings.presetId);
-    const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
+    const facility = getEffectiveFacility(settings);
 
-    // Visibility guard (H8): if a real issueKey is supplied in pre-flight mode, verify the caller
+    // Issue visibility guard: if a real issueKey is supplied in pre-flight mode, verify the caller
     // can view that Jira issue before inheriting any stored fields from KVS.
     if (issueKey && isRealJiraIssueKey(issueKey)) {
       const visibleIssue = await jira.fetchIssue(issueKey);
@@ -423,7 +422,7 @@ export async function findSafeWindowAction(
       };
     }
 
-    // Issue Security Level visibility guard (H8): fail closed before reading stored KVS permit
+    // Issue Security Level visibility guard: fail closed before reading stored KVS permit
     // fields (zoneId, hazards, duration) when a real Jira issueKey is referenced.
     if (issueKey && isRealJiraIssueKey(issueKey)) {
       const visibleIssue = await jira.fetchIssue(issueKey);
@@ -452,8 +451,7 @@ export async function findSafeWindowAction(
       getProjectSettings(projectKey, deps.storage),
       listProjectPermits(projectKey, deps.storage),
     ]);
-    const baseFacility = getFacilityPreset(settings.presetId);
-    const facility = { ...baseFacility, defaultBufferMinutes: settings.bufferMinutes };
+    const facility = getEffectiveFacility(settings);
     const existing = issueKey ? existingPermits.find((p) => p.issueKey === issueKey) : undefined;
 
     const zoneId = boundedString(payload?.zoneId, 64).toUpperCase() || existing?.zoneId || '';

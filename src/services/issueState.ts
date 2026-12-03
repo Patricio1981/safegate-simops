@@ -1,0 +1,325 @@
+import {
+  evaluatePermit,
+  FacilityConfig,
+  isPermitEffectivelyExpired,
+  isSyntheticDemoKey,
+  PermitRecord,
+  SafeWindowSlot,
+} from '../core';
+import { inferDraftFromIssueTitle } from './draftInference';
+import { getEffectiveFacility } from './facilityService';
+import {
+  DEMO_REQUESTER_SENTINEL,
+  getFourEyesActors,
+  sanitizeActorAccountId,
+} from './fourEyes';
+import { boundedString, computeGovernanceWarning } from './governance';
+import {
+  forgeJiraSyncAdapter,
+  JiraIssueSnapshot,
+  JiraSyncAdapter,
+  JiraSyncResult,
+} from './jiraSync';
+import { assertProjectPermission } from './permissions';
+import { clampEarliestStartToNow, findSafeWindowWithRestrictedFallback } from './safeWindows';
+import { FourEyesStatus, IssuePermitState, ServiceDeps } from './serviceTypes';
+import {
+  deriveProjectKeyFromIssueKey,
+  forgeKvsAdapter,
+  getProjectSettings,
+  listProjectPermits,
+  ProjectFacilitySettings,
+} from './storage';
+import {
+  isRealJiraIssueKey,
+  redactEvaluationConflicts,
+  resolveIssueVisibility,
+} from './visibility';
+
+export async function buildIssueState(params: {
+  issueKey: string;
+  projectKey: string;
+  permit: PermitRecord | null;
+  allPermits: PermitRecord[];
+  facility: FacilityConfig;
+  settings: ProjectFacilitySettings;
+  jiraIssue: JiraIssueSnapshot | null;
+  jira: JiraSyncAdapter;
+  actorAccountId?: string;
+  now: Date;
+  lastSync?: JiraSyncResult;
+}): Promise<IssuePermitState> {
+  const {
+    issueKey,
+    projectKey,
+    permit,
+    allPermits,
+    facility,
+    settings,
+    jiraIssue,
+    jira,
+    actorAccountId,
+    now,
+    lastSync,
+  } = params;
+
+  const suggestedDraft = inferDraftFromIssueTitle(
+    jiraIssue?.summary ?? issueKey,
+    facility,
+    allPermits,
+    now,
+    settings.bufferMinutes,
+  );
+
+  if (!permit) {
+    return {
+      issueKey,
+      projectKey,
+      isConfigured: false,
+      permit: null,
+      suggestedDraft,
+      evaluation: null,
+      safeWindows: [],
+      facility,
+      settings,
+      jiraIssue,
+      governanceWarning: null,
+      totalProjectPermits: allPermits.length,
+      lastSync,
+    };
+  }
+
+  const rawEvaluation = evaluatePermit(permit, allPermits, facility, {
+    bufferMinutes: settings.bufferMinutes,
+  });
+
+  if (permit.status !== 'ISSUED' && permit.status !== 'CANCELLED') {
+    if (isPermitEffectivelyExpired(permit, now.getTime())) {
+      rawEvaluation.canApprove = false;
+      rawEvaluation.blockReasons.push(
+        'Permit shift window has already expired (endTime <= current UTC time). Reschedule to a future window before issuing.',
+      );
+    }
+    if (
+      rawEvaluation.simopsStatus === 'RESTRICTED' &&
+      !(permit.supervisorName && permit.supervisorName.trim().length > 0)
+    ) {
+      rawEvaluation.canApprove = false;
+      rawEvaluation.blockReasons.push(
+        'Named Shift Supervisor identification is required to authorize RESTRICTED SIMOPS operations (UK HSE HSG250).',
+      );
+    }
+  }
+
+  // Enforce Jira Issue Security Level visibility on conflicting neighbor tickets
+  const realConflictKeys = rawEvaluation.conflicts
+    .map((c) => c.conflictingIssueKey)
+    .filter((k) => k !== issueKey && isRealJiraIssueKey(k));
+  const { visibleKeys } =
+    realConflictKeys.length > 0
+      ? await resolveIssueVisibility(realConflictKeys, jira)
+      : { visibleKeys: null };
+  const evaluation = redactEvaluationConflicts(rawEvaluation, issueKey, visibleKeys);
+
+  let fourEyes: FourEyesStatus | undefined;
+  const normalizedActor = sanitizeActorAccountId(actorAccountId) || '';
+  const { requesterId, scopeEditorId, blockedIds } = getFourEyesActors(permit);
+  if ((requesterId || scopeEditorId || blockedIds.size > 0) && normalizedActor) {
+    const isSelfRequester = Boolean(
+      requesterId &&
+        requesterId.toLowerCase() !== DEMO_REQUESTER_SENTINEL &&
+        requesterId === normalizedActor,
+    );
+    const isScopeEditor = Boolean(
+      (scopeEditorId &&
+        scopeEditorId.toLowerCase() !== DEMO_REQUESTER_SENTINEL &&
+        scopeEditorId === normalizedActor) ||
+        (permit.scopeEditorAccountIds ?? []).some(
+          (editorId) =>
+            editorId &&
+            editorId.toLowerCase() !== DEMO_REQUESTER_SENTINEL &&
+            editorId === normalizedActor,
+        ),
+    );
+    const isFourEyesBlocked = blockedIds.has(normalizedActor);
+    const projectAdminOverrideEnabled = Boolean(settings.allowSingleUserAdminOverride);
+    const canAdminSelfApprove =
+      isFourEyesBlocked && projectAdminOverrideEnabled
+        ? await jira.checkProjectPermission(projectKey, 'ADMINISTER_PROJECTS')
+        : false;
+    fourEyes = {
+      isSelfRequester,
+      isScopeEditor,
+      isFourEyesBlocked,
+      projectAdminOverrideEnabled,
+      canAdminSelfApprove,
+      requestedBy: requesterId,
+      requestedByDisplayName: permit.requestedByDisplayName,
+      lastScopeEditedBy: scopeEditorId,
+      lastScopeEditedByDisplayName: permit.lastScopeEditedByDisplayName,
+    };
+  }
+
+  let safeWindows: SafeWindowSlot[] = [];
+  if (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') {
+    const startMs = Date.parse(permit.startTime);
+    const endMs = Date.parse(permit.endTime);
+    const durationMinutes =
+      !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
+        ? Math.round((endMs - startMs) / 60000)
+        : 120;
+
+    safeWindows = findSafeWindowWithRestrictedFallback(
+      {
+        zoneId: permit.zoneId,
+        hazards: permit.hazards,
+        durationMinutes,
+        earliestStart: clampEarliestStartToNow(permit.startTime, now),
+        bufferMinutes: settings.bufferMinutes,
+        excludePermitId: permit.id,
+        maxSuggestions: 3,
+      },
+      allPermits,
+      facility,
+    );
+  }
+
+  const governanceWarning = computeGovernanceWarning(permit, evaluation, jiraIssue, now);
+
+  return {
+    issueKey,
+    projectKey,
+    isConfigured: true,
+    permit,
+    suggestedDraft,
+    evaluation,
+    safeWindows,
+    facility,
+    settings,
+    jiraIssue,
+    governanceWarning,
+    fourEyes,
+    totalProjectPermits: allPermits.length,
+    lastSync,
+  };
+}
+
+/**
+ * Re-synchronizes Jira labels and safegate.simops issue properties for any active neighbor
+ * permit whose SIMOPS status or conflict set changed as a result of mutating `changedIssueKey`.
+ */
+export async function resyncAffectedNeighbors(
+  changedIssueKey: string,
+  previousPermits: PermitRecord[],
+  nextPermits: PermitRecord[],
+  facility: FacilityConfig,
+  bufferMinutes: number,
+  jira: JiraSyncAdapter,
+): Promise<void> {
+  const prevByKey = new Map(previousPermits.map((p) => [p.issueKey, p]));
+  const tasks: Array<Promise<unknown>> = [];
+
+  for (const neighbor of nextPermits) {
+    if (neighbor.issueKey === changedIssueKey) continue;
+    if (neighbor.status === 'CANCELLED' || neighbor.status === 'EXPIRED') continue;
+    if (isSyntheticDemoKey(neighbor.issueKey)) continue;
+
+    const prevNeighbor = prevByKey.get(neighbor.issueKey);
+    const prevEval = prevNeighbor
+      ? evaluatePermit(prevNeighbor, previousPermits, facility, { bufferMinutes })
+      : null;
+    const nextEval = evaluatePermit(neighbor, nextPermits, facility, { bufferMinutes });
+
+    const prevInvolved = Boolean(
+      prevEval?.conflicts.some((c) => c.conflictingIssueKey === changedIssueKey),
+    );
+    const nextInvolved = nextEval.conflicts.some(
+      (c) => c.conflictingIssueKey === changedIssueKey,
+    );
+    const statusChanged = !prevEval || prevEval.simopsStatus !== nextEval.simopsStatus;
+
+    if (prevInvolved || nextInvolved || statusChanged) {
+      tasks.push(jira.syncPermitState(neighbor.issueKey, neighbor, nextEval));
+    }
+  }
+
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
+}
+
+export async function getIssuePermitState(
+  input: { issueKey: string; projectKey?: string; actorAccountId?: string },
+  deps: ServiceDeps = {},
+): Promise<IssuePermitState> {
+  const storage = deps.storage ?? forgeKvsAdapter;
+  const jira = deps.jira ?? forgeJiraSyncAdapter;
+  const now = deps.now ? deps.now() : new Date();
+
+  const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
+  const jiraIssue = await jira.fetchIssue(normalizedIssueKey);
+  if (!jiraIssue) {
+    throw new Error(
+      `Access denied or issue not found: unable to read Jira issue "${normalizedIssueKey}".`,
+    );
+  }
+
+  const projectKey = (
+    input.projectKey ||
+    jiraIssue.projectKey ||
+    deriveProjectKeyFromIssueKey(normalizedIssueKey) ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
+
+  if (!projectKey) {
+    throw new Error(`Unable to determine Jira project key for issue "${normalizedIssueKey}".`);
+  }
+
+  const jiraProjectKey = jiraIssue.projectKey.trim().toUpperCase();
+  if (jiraProjectKey && jiraProjectKey !== projectKey) {
+    throw new Error(
+      `Cross-project issue access denied: issue "${normalizedIssueKey}" belongs to project "${jiraProjectKey}", not "${projectKey}".`,
+    );
+  }
+
+  await assertProjectPermission(jira, projectKey, 'BROWSE_PROJECTS');
+
+  const [settings, allPermits] = await Promise.all([
+    getProjectSettings(projectKey, storage),
+    listProjectPermits(projectKey, storage),
+  ]);
+  const facility = getEffectiveFacility(settings);
+  const permit = allPermits.find((p) => p.issueKey === normalizedIssueKey) ?? null;
+
+  // Re-sync safegate.simops issue property & managed labels (including simops-invalidated)
+  // on panel load so any manual property tampering or status drift is reconciled from KVS.
+  let lastSync: JiraSyncResult | undefined;
+  if (permit && !isSyntheticDemoKey(normalizedIssueKey)) {
+    const rawEval = evaluatePermit(permit, allPermits, facility, {
+      bufferMinutes: settings.bufferMinutes,
+    });
+    try {
+      lastSync = await jira.syncPermitState(normalizedIssueKey, permit, rawEval, {
+        isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
+      });
+    } catch {
+      // Best-effort reconciliation; read-only viewers still see the authoritative KVS state.
+    }
+  }
+
+  return buildIssueState({
+    issueKey: normalizedIssueKey,
+    projectKey,
+    permit,
+    allPermits,
+    facility,
+    settings,
+    jiraIssue,
+    jira,
+    actorAccountId: input.actorAccountId,
+    now,
+    lastSync,
+  });
+}

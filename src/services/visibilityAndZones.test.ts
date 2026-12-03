@@ -21,8 +21,8 @@ import { RESTRICTED_ISSUE_KEY, RESTRICTED_ISSUE_TITLE } from './visibility';
 
 const FIXED_NOW = () => new Date('2026-12-10T09:00:00Z');
 
-describe('Wave 2 hardening (H5, H6, H8, M2, M8, Four-Eyes UI state, displayName audit)', () => {
-  it('H6: enforces Jira Issue Security Level visibility in Control Room, Issue Panel, and MCP without weakening SIMOPS safety', async () => {
+describe('Issue Security Level visibility, intrinsic zone restrictions, and buffer persistence', () => {
+  it('enforces Jira Issue Security Level visibility in Control Room, Issue Panel, and MCP without weakening SIMOPS safety', async () => {
     const storage = createMemoryStorageAdapter();
     const visibleSet = new Set(['SEC-101']);
     const jira: JiraSyncAdapter = {
@@ -124,7 +124,7 @@ describe('Wave 2 hardening (H5, H6, H8, M2, M8, Four-Eyes UI state, displayName 
     expect(JSON.stringify(mcpPreflight)).not.toContain('SEC-999');
   });
 
-  it('H8: enforces intrinsic zone hazard restrictions in evaluatePermit and findNextSafeWindow', () => {
+  it('enforces intrinsic zone hazard restrictions in evaluatePermit and findNextSafeWindow', () => {
     const energy = getFacilityPreset('ENERGY_PLANT');
     const substationFlammable: PermitRecord = {
       id: 'E-1',
@@ -185,7 +185,7 @@ describe('Wave 2 hardening (H5, H6, H8, M2, M8, Four-Eyes UI state, displayName 
     expect(restrictedSlots[0].simopsStatus).toBe('RESTRICTED');
   });
 
-  it('Live-test fixes: resolves human-readable Display Name (accountId) in audit trail and exposes fourEyes UI state', async () => {
+  it('resolves human-readable display names without raw accountIds in audit trail and exposes fourEyes UI state', async () => {
     const storage = createMemoryStorageAdapter();
     const auditActors: string[] = [];
     const jira: JiraSyncAdapter = {
@@ -227,7 +227,7 @@ describe('Wave 2 hardening (H5, H6, H8, M2, M8, Four-Eyes UI state, displayName 
       projectAdminOverrideEnabled: false,
       canAdminSelfApprove: false,
       requestedBy: 'acct-patricio',
-      requestedByDisplayName: 'Patricio Martinez (acct-patricio)',
+      requestedByDisplayName: 'Patricio Martinez',
     });
 
     // Enable project-level admin override toggle via ADMINISTER_PROJECTS
@@ -242,7 +242,7 @@ describe('Wave 2 hardening (H5, H6, H8, M2, M8, Four-Eyes UI state, displayName 
       deps,
     );
 
-    // Approving with admin override enabled records "Patricio Martinez (acct-patricio)" in both issuedBy and audit comment
+    // Approving with admin override enabled records display name only (no accountId) in issuedBy and audit comment
     const issued = await approveAndIssuePermit(
       {
         issueKey: 'PLAT-501',
@@ -254,11 +254,12 @@ describe('Wave 2 hardening (H5, H6, H8, M2, M8, Four-Eyes UI state, displayName 
       deps,
     );
     expect(issued.approved).toBe(true);
-    expect(issued.permit?.issuedBy).toBe('Patricio Martinez (acct-patricio)');
-    expect(auditActors).toContain('Patricio Martinez (acct-patricio)');
+    expect(issued.permit?.issuedBy).toBe('Patricio Martinez');
+    expect(auditActors).toContain('Patricio Martinez');
+    expect(auditActors.join(' ')).not.toContain('acct-patricio');
   });
 
-  it('M8: persists 180-minute maximum safety buffer via updateFacilityConfig', async () => {
+  it('persists 180-minute maximum safety buffer via updateFacilityConfig', async () => {
     const storage = createMemoryStorageAdapter();
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 

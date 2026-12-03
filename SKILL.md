@@ -9,8 +9,8 @@ Connect any MCP-compatible client (Claude Desktop, Claude Code, Cursor, Rovo Stu
 
 ## Connection & Admin Enablement (Atlassian Forge MCP)
 1. **Enable External MCP Tools (Site Admin — disabled by default in Forge):**
-   - Open **Atlassian Administration** (`https://admin.atlassian.com`) → **Apps** → **Sites** → **[Your Site]** → **Connected apps** → **SafeGate SIMOPS** → **Tools**.
-   - Enable **"Expose tools to MCP-compatible apps"** for the installed Jira site.
+   - Open **Atlassian Administration** (`https://admin.atlassian.com`) → **Apps** → **Sites** → **[Your Site]** → **Connected apps** → **SafeGate SIMOPS**.
+   - Scroll to the bottom of the app details and turn on **"Enable tools"** for the installed Jira site.
 2. **Connect Your MCP Client (OAuth 2.1):**
    - Remote MCP Endpoint URL: `https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9`
    - Example (Claude Code CLI):

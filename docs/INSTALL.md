@@ -1,4 +1,4 @@
-# SafeGate SIMOPS (`v3.0.0`) — Judge Installation & Verification Guide
+# SafeGate SIMOPS (`v3.4.0`) — Judge Installation & Verification Guide
 
 **SafeGate SIMOPS** is a zero-config Atlassian Forge app for **Pre-Permit SIMOPS Coordination & Safety Gates** in Jira Cloud, designed for **data center construction/commissioning, critical facilities, and contractor operations** (with an additional **Industrial Energy & Process Plant** preset). It complements, and never replaces, certified site e-PTW/LOTO systems.
 
@@ -21,6 +21,7 @@
 
 1. Open any Jira Software or Jira Service Management project (e.g., `PLAT`).
 2. In the left sidebar or top project navigation bar, click **SafeGate Control Room**.
+   - *Note (fresh Jira Cloud 2026 projects):* If **SafeGate Control Room** is not pinned in the top project navigation bar yet, click **`+` (Add to navigation)** → **Apps** → **SafeGate Control Room** → **Add to navigation**.
    - *Note (narrow Jira 2026 view):* If the project navigation bar collapses items, click **More** (`More 9+`) → **SafeGate Control Room**.
 3. On a fresh project, SafeGate displays the **Zero-Config Onboarding** screen.
 4. Click **Load Data Center Demo** (primary demo preset) — requires Jira `ADMINISTER_PROJECTS`.
@@ -32,14 +33,14 @@
 ## 3. Verifying the Deterministic Safety Flow & Four-Eyes Governance
 
 1. From the **3D Spatial Elevation & Adjacency Map** or **Zone × Time SIMOPS Matrix**, click any **PROHIBITED** ticket (for example, Server Hall A Busway LOTO colliding vertically with the Rooftop Chiller Crane Lift).
-2. In the **SafeGate SIMOPS** issue panel:
+2. Open the **SafeGate SIMOPS** issue panel: on a newly opened Jira issue, click the **Apps (`⬡`)** icon directly below the issue title and select **SafeGate SIMOPS** to attach and expand the panel:
    - Inspect the deterministic `PROHIBITED` collision verdict and clickable link to the conflicting ticket.
    - Click **Apply Safe Window** to reschedule into the earliest conflict-free UTC slot (respecting the configured buffer).
    - Complete all mandatory pre-work checklist items.
 3. **Four-Eyes Separation of Duties:**
    - By default, the Jira user who authored or last modified the permit scope **cannot** self-approve (`Approve & Issue Permit` is blocked).
    - Have a second Jira user approve and issue the permit — or, for single-user evaluation, a Project Admin can enable **Allow single-user admin override** in the Control Room and confirm the audited `ADMIN_SELF_APPROVAL_OVERRIDE` checkbox.
-   - Verify the Jira audit comment records both the **Permit Requester** and **Issuing Authority** as `Display Name (accountId)`.
+   - Verify the Jira audit comment records both the **Permit Requester** and **Issuing Authority** using their human-readable Jira display names (without exposing raw `accountId` strings).
 
 ---
 
@@ -63,8 +64,8 @@ To enforce hard server-side transition blocking backed by Forge KVS (immune to m
 
 External MCP tools are disabled by default in Forge and must be enabled once by a Site Admin:
 
-1. Open **Atlassian Administration** (`https://admin.atlassian.com`) → **Apps** → **Sites** → **[Your Site]** → **Connected apps** → **SafeGate SIMOPS** → **Tools**.
-2. Enable **"Expose tools to MCP-compatible apps"**.
+1. Open **Atlassian Administration** (`https://admin.atlassian.com`) → **Apps** → **Sites** → **[Your Site]** → **Connected apps** → **SafeGate SIMOPS**.
+2. Scroll to the bottom of the app details and turn on **"Enable tools"** (exposes the app's MCP tools to MCP-compatible clients).
 3. Connect any MCP-compatible client (Claude Desktop, Claude Code, Cursor, Rovo Studio) via OAuth 2.1 to:
    ```text
    https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9

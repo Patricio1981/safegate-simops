@@ -1,5 +1,11 @@
 import api, { route } from '@forge/api';
-import { PermitEvaluationResult, PermitRecord } from '../core';
+import {
+  isPermitEffectivelyExpired,
+  PermitEvaluationResult,
+  PermitRecord,
+} from '../core';
+
+export { isPermitEffectivelyExpired };
 
 export const SAFEGATE_MANAGED_LABELS = [
   'simops-blocked',
@@ -82,7 +88,8 @@ export interface JiraSyncAdapter {
 
 /**
  * Formats an auditable actor label combining the human-readable Jira displayName
- * (when resolvable via /rest/api/3/myself or issue fields) with the immutable accountId.
+ * Resolves a human-readable actor label from `/rest/api/3/myself` or issue fields
+ * without exposing raw Jira `accountId` values in visible comments or UI labels.
  */
 export async function resolveActorDisplayLabel(params: {
   actorAccountId?: string;
@@ -118,17 +125,7 @@ export async function resolveActorDisplayLabel(params: {
     }
   }
 
-  return displayName ? `${displayName} (${accountId})` : `Jira Account ${accountId}`;
-}
-
-export function isPermitEffectivelyExpired(
-  permit: PermitRecord,
-  nowMs: number = Date.now(),
-): boolean {
-  if (permit.status === 'EXPIRED') return true;
-  if (permit.status === 'CANCELLED') return false;
-  const endMs = Date.parse(permit.endTime);
-  return !Number.isNaN(endMs) && endMs <= nowMs;
+  return displayName || `Jira Account ${accountId}`;
 }
 
 export function computeDesiredLabels(

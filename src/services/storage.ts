@@ -8,58 +8,13 @@ export interface StorageAdapter {
   get<T>(key: string): Promise<T | undefined>;
   set<T>(key: string, value: T): Promise<void>;
   delete(key: string): Promise<void>;
-  listByPrefix?<T>(prefix: string): Promise<Array<{ key: string; value: T }>>;
+  listByPrefix<T>(prefix: string): Promise<Array<{ key: string; value: T }>>;
 }
 
-const MAX_PROJECT_PERMITS = 200;
 const MAX_KVS_VALUE_BYTES = 200_000; // Safe margin below Forge KVS 240 KB per-value limit
-
-// In-process per-project serialization queue for custom legacy StorageAdapters that omit
-// `listByPrefix`. Production Forge KVS always uses per-permit keys and never relies on this queue.
-const projectWriteQueues = new Map<string, Promise<unknown>>();
-
-async function withProjectWriteLock<T>(projectKey: string, task: () => Promise<T>): Promise<T> {
-  const prev = projectWriteQueues.get(projectKey) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(task);
-  const tail = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  projectWriteQueues.set(projectKey, tail);
-  try {
-    return await next;
-  } finally {
-    if (projectWriteQueues.get(projectKey) === tail) {
-      projectWriteQueues.delete(projectKey);
-    }
-  }
-}
 
 function measureJsonUtf8Bytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), 'utf8');
-}
-
-/** Legacy single-key adapter budget guard (Forge KVS uses per-permit values). */
-function enforceKvsByteBudget(
-  normalizedProject: string,
-  map: Record<string, PermitRecord>,
-  protectedKey?: string,
-): void {
-  while (measureJsonUtf8Bytes(map) > MAX_KVS_VALUE_BYTES) {
-    const evictable = Object.values(map)
-      .filter(
-        (p) =>
-          p.issueKey !== protectedKey &&
-          (p.status === 'CANCELLED' || p.status === 'EXPIRED'),
-      )
-      .sort((a, b) => a.endTime.localeCompare(b.endTime))[0];
-    if (!evictable) {
-      throw new Error(
-        `Project ${normalizedProject} permit store exceeded safe KVS byte budget (${MAX_KVS_VALUE_BYTES} bytes). Cancel or archive inactive permits before adding more.`,
-      );
-    }
-    delete map[evictable.issueKey];
-  }
 }
 
 export const forgeKvsAdapter: StorageAdapter = {
@@ -211,12 +166,10 @@ export async function getProjectPermitsMap(
       }
     }
   }
-  if (storage.listByPrefix) {
-    const entries = await storage.listByPrefix<PermitRecord>(permitKeyPrefix(normalized));
-    for (const entry of entries) {
-      if (entry.value && entry.value.issueKey) {
-        map[entry.value.issueKey.trim().toUpperCase()] = entry.value;
-      }
+  const entries = await storage.listByPrefix<PermitRecord>(permitKeyPrefix(normalized));
+  for (const entry of entries) {
+    if (entry.value && entry.value.issueKey) {
+      map[entry.value.issueKey.trim().toUpperCase()] = entry.value;
     }
   }
   return map;
@@ -237,10 +190,8 @@ export async function getPermitByIssueKey(
 ): Promise<PermitRecord | null> {
   const normalizedProject = normalizeProjectKey(projectKey);
   const normalizedIssue = issueKey.trim().toUpperCase();
-  if (storage.listByPrefix) {
-    const direct = await storage.get<PermitRecord>(permitItemKey(normalizedProject, normalizedIssue));
-    if (direct) return direct;
-  }
+  const direct = await storage.get<PermitRecord>(permitItemKey(normalizedProject, normalizedIssue));
+  if (direct) return direct;
   const map = await getProjectPermitsMap(normalizedProject, storage);
   return map[normalizedIssue] ?? null;
 }
@@ -258,44 +209,18 @@ export async function upsertProjectPermit(
     issueKey: normalizedKey,
   };
 
-  if (storage.listByPrefix) {
-    // Per-permit KVS key eliminates cross-permit read-modify-write lost updates
-    if (measureJsonUtf8Bytes(record) > MAX_KVS_VALUE_BYTES) {
-      throw new Error(
-        `Permit ${normalizedKey} exceeds safe Forge KVS per-item byte budget (${MAX_KVS_VALUE_BYTES} bytes).`,
-      );
-    }
-    await storage.set(permitItemKey(normalizedProject, normalizedKey), record);
-    const listed = await listProjectPermits(normalizedProject, storage);
-    // Read-your-own-writes overlay: Forge KVS query indexes can be briefly eventually consistent.
-    const byIssueKey = new Map(listed.map((permit) => [permit.issueKey, permit]));
-    byIssueKey.set(normalizedKey, record);
-    return Array.from(byIssueKey.values()).sort((a, b) =>
-      a.startTime.localeCompare(b.startTime),
+  // Per-permit KVS key eliminates cross-permit read-modify-write lost updates
+  if (measureJsonUtf8Bytes(record) > MAX_KVS_VALUE_BYTES) {
+    throw new Error(
+      `Permit ${normalizedKey} exceeds safe Forge KVS per-item byte budget (${MAX_KVS_VALUE_BYTES} bytes).`,
     );
   }
-
-  return withProjectWriteLock(normalizedProject, async () => {
-    const map = await getProjectPermitsMap(normalizedProject, storage);
-
-    if (!map[normalizedKey] && Object.keys(map).length >= MAX_PROJECT_PERMITS) {
-      const evictable = Object.values(map)
-        .filter((p) => p.status === 'CANCELLED' || p.status === 'EXPIRED')
-        .sort((a, b) => a.endTime.localeCompare(b.endTime))[0];
-      if (evictable) {
-        delete map[evictable.issueKey];
-      } else {
-        throw new Error(
-          `Project ${normalizedProject} reached the maximum active permit capacity (${MAX_PROJECT_PERMITS}).`,
-        );
-      }
-    }
-
-    map[normalizedKey] = record;
-    enforceKvsByteBudget(normalizedProject, map, normalizedKey);
-    await storage.set(legacyPermitsKey(normalizedProject), map);
-    return Object.values(map).sort((a, b) => a.startTime.localeCompare(b.startTime));
-  });
+  await storage.set(permitItemKey(normalizedProject, normalizedKey), record);
+  const listed = await listProjectPermits(normalizedProject, storage);
+  // Read-your-own-writes overlay: Forge KVS query indexes can be briefly eventually consistent.
+  const byIssueKey = new Map(listed.map((p) => [p.issueKey, p]));
+  byIssueKey.set(normalizedKey, record);
+  return Array.from(byIssueKey.values()).sort((a, b) => a.startTime.localeCompare(b.startTime));
 }
 
 function configAuditKey(projectKey: string): string {
@@ -338,34 +263,22 @@ export async function replaceProjectPermits(
   storage: StorageAdapter = forgeKvsAdapter,
 ): Promise<PermitRecord[]> {
   const normalizedProject = normalizeProjectKey(projectKey);
-  const bounded = permits.slice(0, MAX_PROJECT_PERMITS).map((permit) => {
+  const normalized = permits.map((permit) => {
     const key = permit.issueKey.trim().toUpperCase();
     return { ...permit, id: key, issueKey: key };
   });
 
-  if (storage.listByPrefix) {
-    const existingEntries = await storage.listByPrefix<PermitRecord>(
-      permitKeyPrefix(normalizedProject),
-    );
-    const nextKeys = new Set(bounded.map((p) => permitItemKey(normalizedProject, p.issueKey)));
-    const deletions = existingEntries
-      .filter((e) => !nextKeys.has(e.key))
-      .map((e) => storage.delete(e.key));
-    await Promise.all([
-      ...deletions,
-      storage.delete(legacyPermitsKey(normalizedProject)),
-      ...bounded.map((p) => storage.set(permitItemKey(normalizedProject, p.issueKey), p)),
-    ]);
-    return bounded.sort((a, b) => a.startTime.localeCompare(b.startTime));
-  }
-
-  return withProjectWriteLock(normalizedProject, async () => {
-    const map: Record<string, PermitRecord> = {};
-    for (const p of bounded) {
-      map[p.issueKey] = p;
-    }
-    enforceKvsByteBudget(normalizedProject, map);
-    await storage.set(legacyPermitsKey(normalizedProject), map);
-    return Object.values(map).sort((a, b) => a.startTime.localeCompare(b.startTime));
-  });
+  const existingEntries = await storage.listByPrefix<PermitRecord>(
+    permitKeyPrefix(normalizedProject),
+  );
+  const nextKeys = new Set(normalized.map((p) => permitItemKey(normalizedProject, p.issueKey)));
+  const deletions = existingEntries
+    .filter((e) => !nextKeys.has(e.key))
+    .map((e) => storage.delete(e.key));
+  await Promise.all([
+    ...deletions,
+    storage.delete(legacyPermitsKey(normalizedProject)),
+    ...normalized.map((p) => storage.set(permitItemKey(normalizedProject, p.issueKey), p)),
+  ]);
+  return normalized.sort((a, b) => a.startTime.localeCompare(b.startTime));
 }

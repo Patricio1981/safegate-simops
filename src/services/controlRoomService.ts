@@ -2,9 +2,10 @@ import {
   evaluatePermit,
   FacilityPresetId,
   generateSiteSafetyBriefing,
+  isPermitEffectivelyExpired,
 } from '../core';
 import { getEffectiveFacility } from './facilityService';
-import { computeGovernanceWarning, isPermitLiveExpired } from './governance';
+import { computeGovernanceWarning, isIssuedPermitExpired } from './governance';
 import { forgeJiraSyncAdapter } from './jiraSync';
 import { assertProjectPermission } from './permissions';
 import type { ControlRoomState, ServiceDeps } from './serviceTypes';
@@ -40,7 +41,7 @@ export async function getControlRoomState(
   const facility = getEffectiveFacility(settings);
 
   // Evaluate SIMOPS across ALL active permits in KVS first so physical safety never drops
-  // hidden/restricted hazards, then enforce Jira Issue Security Level visibility on outputs (H6).
+  // hidden/restricted hazards, then enforce Jira Issue Security Level visibility on outputs.
   const rawEvaluations: Record<string, ReturnType<typeof evaluatePermit>> = {};
   for (const permit of allPermits) {
     rawEvaluations[permit.issueKey] = evaluatePermit(permit, allPermits, facility, {
@@ -98,7 +99,7 @@ export async function getControlRoomState(
       governanceAlerts.push({
         issueKey: permit.issueKey,
         jiraStatusName: liveStatus.statusName,
-        permitStatus: isPermitLiveExpired(permit, now) ? 'EXPIRED' : permit.status,
+        permitStatus: isIssuedPermitExpired(permit, now) ? 'EXPIRED' : permit.status,
         simopsStatus: evaluations[permit.issueKey].simopsStatus,
         message: warning,
       });
@@ -118,8 +119,24 @@ export async function getControlRoomState(
       permitB: isIssueVisibleToCaller(c.permitB, visibleKeys) ? c.permitB : RESTRICTED_ISSUE_KEY,
     }));
 
+  const activeProhibitedKeys = new Set<string>();
+  for (const c of rawBriefing.activeConflicts) {
+    if (c.severity === 'PROHIBITED') {
+      activeProhibitedKeys.add(c.permitA);
+      activeProhibitedKeys.add(c.permitB);
+    }
+  }
+
+  const nowMs = now.getTime();
   const visibleRedZonesSet = new Set<string>();
   for (const permit of visiblePermits) {
+    if (
+      (permit.status !== 'ISSUED' && permit.status !== 'PENDING') ||
+      isPermitEffectivelyExpired(permit, nowMs)
+    ) {
+      continue;
+    }
+    if (!activeProhibitedKeys.has(permit.issueKey)) continue;
     const ev = evaluations[permit.issueKey];
     if (ev?.conflicts.some((c) => c.severity === 'PROHIBITED')) {
       visibleRedZonesSet.add(permit.zoneId);
@@ -135,7 +152,7 @@ export async function getControlRoomState(
     ...rawBriefing,
     activePermitsCount: visiblePermits.filter(
       (p) =>
-        (p.status === 'ISSUED' || p.status === 'PENDING') && !isPermitLiveExpired(p, now),
+        (p.status === 'ISSUED' || p.status === 'PENDING') && !isPermitEffectivelyExpired(p, nowMs),
     ).length,
     prohibitedPairsCount: visibleActiveConflicts.filter((c) => c.severity === 'PROHIBITED').length,
     restrictedPairsCount: visibleActiveConflicts.filter((c) => c.severity === 'RESTRICTED').length,
@@ -162,7 +179,7 @@ export async function getControlRoomState(
     kpis: {
       activePermits: briefing.activePermitsCount,
       issuedPermits: visiblePermits.filter(
-        (p) => p.status === 'ISSUED' && !isPermitLiveExpired(p, now),
+        (p) => p.status === 'ISSUED' && !isPermitEffectivelyExpired(p, nowMs),
       ).length,
       prohibitedCollisions: briefing.prohibitedPairsCount,
       restrictedGates: briefing.restrictedPairsCount,

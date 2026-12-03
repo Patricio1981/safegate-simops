@@ -31,8 +31,8 @@ const FUTURE_END = '2026-12-10T12:00:00Z';
 const RESCHED_START = '2026-12-10T14:00:00Z';
 const RESCHED_END = '2026-12-10T16:00:00Z';
 
-describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2, M)', () => {
-  it('H4 (a)-(f) & LIVE-2: enforces full Four-Eyes (requester + scope editor + admin toggle + demo sentinel + readable audit)', async () => {
+describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry', () => {
+  it('enforces full Four-Eyes (requester + scope editor + admin toggle + demo sentinel + readable audit)', async () => {
     const storage = createMemoryStorageAdapter();
     const auditLogs: Array<{
       event?: JiraSyncOptions['auditEvent'];
@@ -93,7 +93,7 @@ describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2,
     currentUserDisplay = 'Alice Requester';
     const createdByA = await savePermitParameters(resolverInput, deps);
     expect(createdByA.permit?.requestedByAccountId).toBe('user-a');
-    expect(createdByA.permit?.requestedByDisplayName).toBe('Alice Requester (user-a)');
+    expect(createdByA.permit?.requestedByDisplayName).toBe('Alice Requester');
 
     // (a) Auto-approval by A blocked (even if A is Project Admin, because project toggle is OFF by default)
     isAdminUser = true;
@@ -178,11 +178,11 @@ describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2,
     );
     expect(cApproved.approved).toBe(true);
     expect(cApproved.permit?.status).toBe('ISSUED');
-    expect(cApproved.permit?.issuedBy).toBe('Carol SafetyOfficer (user-c)');
+    expect(cApproved.permit?.issuedBy).toBe('Carol SafetyOfficer');
     expect(auditLogs.at(-1)).toMatchObject({
       event: 'ISSUED',
-      actor: 'Carol SafetyOfficer (user-c)',
-      requesterLabel: 'Alice Requester (user-a)',
+      actor: 'Carol SafetyOfficer',
+      requesterLabel: 'Alice Requester',
     });
 
     // Non-admin cannot enable the project-level single-user admin override toggle
@@ -272,7 +272,7 @@ describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2,
     expect(auditLogs.at(-1)?.note).toContain('ADMIN_SELF_APPROVAL_OVERRIDE');
   });
 
-  it('H8: findSafeWindowAction and checkPermitSafetyAction Mode 2 fail closed on tickets hidden by Issue Security Level', async () => {
+  it('findSafeWindowAction and checkPermitSafetyAction Mode 2 fail closed on tickets hidden by Issue Security Level', async () => {
     const storage = createMemoryStorageAdapter();
     const jira: JiraSyncAdapter = {
       ...createNoopJiraSyncAdapter(),
@@ -319,7 +319,7 @@ describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2,
     expect(JSON.stringify(checkRes)).not.toContain('FLAMMABLE_LINE');
   });
 
-  it('H1 & B1: removing supervisorSignOff or supervisorName from ISSUED RESTRICTED permit downgrades to PENDING and blocks workflow transition', async () => {
+  it('removing supervisorSignOff or supervisorName from ISSUED RESTRICTED permit downgrades to PENDING and blocks workflow transition', async () => {
     const storage = createMemoryStorageAdapter();
     const baseJira = createNoopJiraSyncAdapter();
     const auditEvents: Array<JiraSyncOptions['auditEvent']> = [];
@@ -409,7 +409,7 @@ describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2,
     expect(missingSupRes.errorMessage).toContain('Shift Supervisor');
   });
 
-  it('LIVE-1 & M: seeder never emits PROHIBITED/INCOMPLETE as ISSUED across both presets & 180m buffer, and enforces server-side confirmReplace', async () => {
+  it('seeder never emits PROHIBITED/INCOMPLETE as ISSUED across both presets & 180m buffer, and enforces server-side confirmReplace', async () => {
     const storage = createMemoryStorageAdapter();
     const jira = createNoopJiraSyncAdapter();
     const deps = { storage, jira, now: FIXED_NOW };
@@ -446,7 +446,7 @@ describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2,
     }
   });
 
-  it('M: fetchIssuesVisibilityWithRequester chunks >100 issue keys into batches of 100 and merges results', async () => {
+  it('fetchIssuesVisibilityWithRequester chunks >100 issue keys into batches of 100 and merges results', async () => {
     const keys = Array.from({ length: 235 }, (_, i) => `PLAT-${i + 1}`);
     const chunkSizes: number[] = [];
 
@@ -466,7 +466,7 @@ describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2,
     expect(statusMap['PLAT-235']?.statusName).toBe('To Do');
   });
 
-  it('M: selectDefaultIssueTypeId prefers hierarchyLevel === 0 non-subtask over Epic on Spanish Jira sites', () => {
+  it('selectDefaultIssueTypeId prefers hierarchyLevel === 0 non-subtask over Epic on localized Jira sites', () => {
     const spanishSiteTypes = [
       { id: '10000', name: 'Epic', subtask: false, hierarchyLevel: 1 },
       { id: '10001', name: 'Subtarea', subtask: true, hierarchyLevel: -1 },
@@ -483,7 +483,7 @@ describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2,
     expect(selectDefaultIssueTypeId(localizedNoTaskName)).toBe('20002');
   });
 
-  it('Ola 3: adds simops-invalidated label when In Progress + non-ISSUED, re-syncs property on panel load, and enriches MCP payloads', async () => {
+  it('adds simops-invalidated label when In Progress + non-ISSUED, re-syncs property on panel load, and enriches MCP payloads', async () => {
     const storage = createMemoryStorageAdapter();
     let syncCallsOnLoad = 0;
     let lastLabels: string[] = [];
@@ -729,5 +729,101 @@ describe('Phase 1 Hardening (H4 Four-Eyes, H8 find-safe-window, H1/B1, LIVE-1/2,
     expect(briefing.overduePermits?.map((p) => p.issueKey)).toContain('KPI-1');
     expect(briefing.kpis?.issuedPermits).toBe(1);
     expect(briefing.kpis?.activePermits).toBe(1);
+  });
+
+  it('excludes expired colliding PENDING permits from activePermits, prohibitedCollisions, and redZones while reporting them in overduePermits', async () => {
+    const storage = createMemoryStorageAdapter();
+    const jira = createNoopJiraSyncAdapter();
+    const deps = { storage, jira, now: FIXED_NOW };
+
+    const expiredPendingHotWork: PermitRecord = {
+      id: 'EXP-1',
+      issueKey: 'EXP-1',
+      title: 'Expired Pending Hot Work',
+      zoneId: 'ZONE_B',
+      hazards: ['HOT_WORK'],
+      startTime: '2026-12-09T10:00:00Z',
+      endTime: '2026-12-09T12:00:00Z',
+      status: 'PENDING',
+      completedChecklistIds: [],
+    };
+    const expiredPendingFlammable: PermitRecord = {
+      id: 'EXP-2',
+      issueKey: 'EXP-2',
+      title: 'Expired Pending Fuel Purge',
+      zoneId: 'ZONE_B',
+      hazards: ['FLAMMABLE_LINE'],
+      startTime: '2026-12-09T10:30:00Z',
+      endTime: '2026-12-09T12:30:00Z',
+      status: 'PENDING',
+      completedChecklistIds: [],
+    };
+    await upsertProjectPermit('EXP', expiredPendingHotWork, storage);
+    await upsertProjectPermit('EXP', expiredPendingFlammable, storage);
+
+    const briefing = await getSiteSafetyBriefingAction({ projectKey: 'EXP' }, deps);
+    expect(briefing.ok).toBe(true);
+    expect(briefing.kpis?.activePermits).toBe(0);
+    expect(briefing.kpis?.prohibitedCollisions).toBe(0);
+    expect(briefing.activeConflicts).toEqual([]);
+    expect(briefing.redZones).toEqual([]);
+    expect(briefing.overduePermits?.map((p) => p.issueKey).sort()).toEqual(['EXP-1', 'EXP-2']);
+  });
+
+  it('flags prior scope editor as isScopeEditor (not requester) after editor rotation A -> B -> A', async () => {
+    const storage = createMemoryStorageAdapter();
+    const jira = createNoopJiraSyncAdapter();
+    const deps = { storage, jira, now: FIXED_NOW };
+    const hotChecklist = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);
+
+    await savePermitParameters(
+      {
+        issueKey: 'ROT-1',
+        projectKey: 'ROT',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: FUTURE_START,
+        endTime: FUTURE_END,
+        completedChecklistIds: hotChecklist,
+        actorAccountId: 'user-a',
+      },
+      deps,
+    );
+
+    await savePermitParameters(
+      {
+        issueKey: 'ROT-1',
+        projectKey: 'ROT',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T11:00:00Z',
+        endTime: '2026-12-10T13:00:00Z',
+        completedChecklistIds: hotChecklist,
+        actorAccountId: 'user-b',
+      },
+      deps,
+    );
+
+    await savePermitParameters(
+      {
+        issueKey: 'ROT-1',
+        projectKey: 'ROT',
+        zoneId: 'ZONE_E',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T12:00:00Z',
+        endTime: '2026-12-10T14:00:00Z',
+        completedChecklistIds: hotChecklist,
+        actorAccountId: 'user-a',
+      },
+      deps,
+    );
+
+    const stateAsB = await getIssuePermitState(
+      { issueKey: 'ROT-1', projectKey: 'ROT', actorAccountId: 'user-b' },
+      deps,
+    );
+    expect(stateAsB.fourEyes?.isFourEyesBlocked).toBe(true);
+    expect(stateAsB.fourEyes?.isScopeEditor).toBe(true);
+    expect(stateAsB.fourEyes?.isSelfRequester).toBe(false);
   });
 });

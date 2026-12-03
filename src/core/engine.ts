@@ -31,7 +31,7 @@ export function isBlockingPermitStatus(status: PermitRecord['status']): boolean 
 }
 
 /**
- * Safety priority invariant (M1): an already-ISSUED active permit cannot be retroactively
+ * Safety priority invariant: an already-ISSUED active permit cannot be retroactively
  * blocked or downgraded by an unapproved PENDING draft request. PENDING drafts are still
  * blocked against both ISSUED and other PENDING permits.
  */
@@ -176,28 +176,46 @@ export function evaluatePermit(
     candidate.completedChecklistIds ?? [],
   );
 
+  const buildResult = (
+    overrides: Pick<PermitEvaluationResult, 'decision' | 'simopsStatus' | 'canApprove'> &
+      Partial<
+        Pick<
+          PermitEvaluationResult,
+          | 'conflicts'
+          | 'validationErrors'
+          | 'missingChecklistIds'
+          | 'requiresSupervisorSignOff'
+          | 'blockReasons'
+        >
+      >,
+  ): PermitEvaluationResult => ({
+    permitId: candidate.id,
+    issueKey: candidate.issueKey,
+    conflicts: [],
+    validationErrors: [],
+    requiredChecklist,
+    missingChecklistIds,
+    requiresSupervisorSignOff: false,
+    blockReasons: [],
+    bufferMinutesApplied: bufferMinutes,
+    ...overrides,
+  });
+
   if (validationErrors.length > 0) {
-    return {
-      permitId: candidate.id,
-      issueKey: candidate.issueKey,
+    return buildResult({
       decision: 'INCOMPLETE',
       simopsStatus: 'INVALID',
       canApprove: false,
-      conflicts: [],
       validationErrors,
-      requiredChecklist,
-      missingChecklistIds,
-      requiresSupervisorSignOff: false,
       blockReasons: validationErrors.map((e) => e.message),
-      bufferMinutesApplied: bufferMinutes,
-    };
+    });
   }
 
   const candStartMs = parseIsoTimestampMs(candidate.startTime)!;
   const candEndMs = parseIsoTimestampMs(candidate.endTime)!;
   const conflicts: ConflictDetail[] = [];
 
-  // Intrinsic zone hazard restrictions (H8): enforce permanent physical constraints of the target zone
+  // Intrinsic zone hazard restrictions: enforce permanent physical constraints of the target zone
   const candidateZone = findZone(facility, candidate.zoneId)!;
   const uniqueCandidateHazards = Array.from(new Set(validHazards));
   for (const rule of candidateZone.intrinsicRestrictions ?? []) {
@@ -315,20 +333,13 @@ export function evaluatePermit(
       );
     }
 
-    return {
-      permitId: candidate.id,
-      issueKey: candidate.issueKey,
+    return buildResult({
       decision: 'PROHIBITED',
       simopsStatus: 'PROHIBITED',
       canApprove: false, // Hard invariant: NEVER approvable
       conflicts,
-      validationErrors: [],
-      requiredChecklist,
-      missingChecklistIds,
-      requiresSupervisorSignOff: false,
       blockReasons,
-      bufferMinutesApplied: bufferMinutes,
-    };
+    });
   }
 
   const isTerminalStatus = candidate.status === 'CANCELLED' || candidate.status === 'EXPIRED';
@@ -354,76 +365,47 @@ export function evaluatePermit(
       );
     }
 
-    return {
-      permitId: candidate.id,
-      issueKey: candidate.issueKey,
+    return buildResult({
       decision: 'RESTRICTED',
       simopsStatus: 'RESTRICTED',
       canApprove: !isTerminalStatus && missingChecklistIds.length === 0 && hasSignOff && hasMitigation,
       conflicts,
-      validationErrors: [],
-      requiredChecklist,
-      missingChecklistIds,
       requiresSupervisorSignOff: true,
       blockReasons,
-      bufferMinutesApplied: bufferMinutes,
-    };
+    });
   }
 
   if (missingChecklistIds.length > 0) {
     blockReasons.push(
       `Missing mandatory checklist item(s): ${missingChecklistIds.join(', ')}.`,
     );
-    return {
-      permitId: candidate.id,
-      issueKey: candidate.issueKey,
+    return buildResult({
       decision: 'INCOMPLETE',
       simopsStatus: 'CLEAR',
       canApprove: false,
-      conflicts: [],
-      validationErrors: [],
-      requiredChecklist,
-      missingChecklistIds,
-      requiresSupervisorSignOff: false,
       blockReasons,
-      bufferMinutesApplied: bufferMinutes,
-    };
+    });
   }
 
   if (isTerminalStatus) {
     blockReasons.push(
       `Permit status is ${candidate.status}; terminal permits cannot be approved without explicit reopening.`,
     );
-    return {
-      permitId: candidate.id,
-      issueKey: candidate.issueKey,
+    return buildResult({
       decision: 'CLEAR',
       simopsStatus: 'CLEAR',
       canApprove: false,
-      conflicts: [],
-      validationErrors: [],
-      requiredChecklist,
       missingChecklistIds: [],
-      requiresSupervisorSignOff: false,
       blockReasons,
-      bufferMinutesApplied: bufferMinutes,
-    };
+    });
   }
 
-  return {
-    permitId: candidate.id,
-    issueKey: candidate.issueKey,
+  return buildResult({
     decision: 'CLEAR',
     simopsStatus: 'CLEAR',
     canApprove: true,
-    conflicts: [],
-    validationErrors: [],
-    requiredChecklist,
     missingChecklistIds: [],
-    requiresSupervisorSignOff: false,
-    blockReasons: [],
-    bufferMinutesApplied: bufferMinutes,
-  };
+  });
 }
 
 interface TimeInterval {
@@ -610,6 +592,20 @@ export function findNextSafeWindow(
 }
 
 /**
+ * Returns true when a permit is expired either by explicit EXPIRED status
+ * or because its non-cancelled shift window endTime has passed (endTime <= now).
+ */
+export function isPermitEffectivelyExpired(
+  permit: PermitRecord,
+  nowMs: number = Date.now(),
+): boolean {
+  if (permit.status === 'EXPIRED') return true;
+  if (permit.status === 'CANCELLED') return false;
+  const endMs = parseIsoTimestampMs(permit.endTime);
+  return endMs !== null && endMs <= nowMs;
+}
+
+/**
  * Generates a deterministic shift-handover safety briefing across all active permits.
  */
 export function generateSiteSafetyBriefing(
@@ -619,7 +615,15 @@ export function generateSiteSafetyBriefing(
 ): SiteSafetyBriefing {
   const nowMs = parseIsoTimestampMs(nowIso) ?? Date.now();
   const twoHoursMs = 2 * 60 * 60 * 1000;
-  const activePermits = permits.filter((p) => isBlockingPermitStatus(p.status));
+  const blockingPermits = permits.filter((p) => isBlockingPermitStatus(p.status));
+  const overduePermits = blockingPermits.filter((p) => {
+    const endMs = parseIsoTimestampMs(p.endTime);
+    return endMs !== null && endMs <= nowMs;
+  });
+  const activePermits = blockingPermits.filter((p) => {
+    const endMs = parseIsoTimestampMs(p.endTime);
+    return endMs !== null && endMs > nowMs;
+  });
 
   const seenPairs = new Set<string>();
   const activeConflicts: SiteSafetyBriefing['activeConflicts'] = [];
@@ -653,11 +657,6 @@ export function generateSiteSafetyBriefing(
   const expiringWithinTwoHours = activePermits.filter((p) => {
     const endMs = parseIsoTimestampMs(p.endTime);
     return endMs !== null && endMs > nowMs && endMs <= nowMs + twoHoursMs;
-  });
-
-  const overduePermits = activePermits.filter((p) => {
-    const endMs = parseIsoTimestampMs(p.endTime);
-    return endMs !== null && endMs <= nowMs;
   });
 
   return {

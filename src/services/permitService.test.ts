@@ -6,6 +6,7 @@ import {
   cancelPermit,
   clampEarliestStartToNow,
   computeDesiredLabels,
+  computeGovernanceWarning,
   createMemoryStorageAdapter,
   createNoopJiraSyncAdapter,
   getControlRoomState,
@@ -420,7 +421,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     expect(pastMove.rejectionReason).toContain('EXPIRED');
   });
 
-  it('v2.6.0: re-syncs colliding neighbors, detects live EXPIRED alerts, flags unmapped permits on preset switch, and enforces issue-level EDIT_ISSUES', async () => {
+  it('re-syncs colliding neighbors, detects live EXPIRED alerts, flags unmapped permits on preset switch, and enforces issue-level EDIT_ISSUES', async () => {
     const storage = createMemoryStorageAdapter();
     const syncedEvents: Array<{ issueKey: string; simopsStatus: string }> = [];
     let allowIssueEdit = true;
@@ -523,7 +524,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     ).rejects.toThrow(/Access denied/);
   });
 
-  it('v2.7.0: blocks direct re-issuance of CANCELLED permits, invalidates checklists on reopen, and prevents KVS concurrent lost updates', async () => {
+  it('blocks direct re-issuance of CANCELLED permits, invalidates checklists on reopen, and prevents KVS concurrent lost updates', async () => {
     const base = createMemoryStorageAdapter();
     const yielding: StorageAdapter = {
       async get<T>(key: string) {
@@ -669,7 +670,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     expect(all.find((p) => p.issueKey === 'PLAT-2')?.status).toBe('ISSUED');
   });
 
-  it('v2.9.0: clamps live reschedule suggestions to future windows', async () => {
+  it('clamps live reschedule suggestions to future windows', async () => {
     const storage = createMemoryStorageAdapter();
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 
@@ -713,7 +714,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     );
   });
 
-  it('v2.9.0: refuses to resurrect CANCELLED permits through applySafeWindow', async () => {
+  it('refuses to resurrect CANCELLED permits through applySafeWindow', async () => {
     const storage = createMemoryStorageAdapter();
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 
@@ -747,7 +748,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     expect(stored.find((permit) => permit.issueKey === 'PLAT-80')?.status).toBe('CANCELLED');
   });
 
-  it('v2.9.0: overlays read-your-own-writes when KVS prefix indexes lag', async () => {
+  it('overlays read-your-own-writes when KVS prefix indexes lag', async () => {
     const base = createMemoryStorageAdapter();
     let hiddenKey: string | null = null;
     const eventuallyConsistent: StorageAdapter = {
@@ -786,7 +787,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     );
   });
 
-  it('v2.9.0: preserves configured safety buffer across config updates and reseeding', async () => {
+  it('preserves configured safety buffer across config updates and reseeding', async () => {
     const storage = createMemoryStorageAdapter();
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 
@@ -807,7 +808,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     expect(seeded.controlRoom.settings.bufferMinutes).toBe(60);
   });
 
-  it('v2.9.0: ignores expired permits when inferring a zero-config draft window', () => {
+  it('ignores expired permits when inferring a zero-config draft window', () => {
     const facility = getFacilityPreset('ENERGY_PLANT');
     const expiredPermit = {
       id: 'OLD-1',
@@ -834,7 +835,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     expect(Date.parse(draft.endTime)).toBeGreaterThan(FIXED_NOW().getTime());
   });
 
-  it('v2.9.0: rejects a Jira issue whose real project differs from the requested project', async () => {
+  it('rejects a Jira issue whose real project differs from the requested project', async () => {
     const storage = createMemoryStorageAdapter();
     const mismatchedJira = {
       ...createNoopJiraSyncAdapter(),
@@ -859,7 +860,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     ).rejects.toThrow(/Cross-project issue access denied/);
   });
 
-  it('v2.9.0: treats live-expired ISSUED permits as expired during Jira sync', () => {
+  it('treats live-expired ISSUED permits as expired during Jira sync', () => {
     const permit = {
       id: 'EXP-1',
       issueKey: 'EXP-1',
@@ -877,5 +878,90 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     expect(computeDesiredLabels(permit, evaluation, FIXED_NOW().getTime())).toEqual([
       'ptw-expired',
     ]);
+  });
+
+  it('infers Hall A zone accurately and picks a conflict-free future window over existing PENDING permits', () => {
+    const dc = getFacilityPreset('DATA_CENTER');
+    const existingPending = {
+      id: 'DC-30',
+      issueKey: 'DC-30',
+      title: 'Hot Work Welding in Hall A',
+      zoneId: 'DC_HALL_A',
+      hazards: ['HOT_WORK' as const],
+      startTime: '2026-12-10T10:00:00.000Z',
+      endTime: '2026-12-10T12:00:00.000Z',
+      status: 'PENDING' as const,
+      completedChecklistIds: [],
+    };
+
+    const draft = inferDraftFromIssueTitle(
+      'Confined space plenum inspection in Hall A',
+      dc,
+      [existingPending],
+      FIXED_NOW(),
+    );
+
+    expect(draft.zoneId).toBe('DC_HALL_A');
+    expect(draft.hazards).toContain('CONFINED_SPACE');
+    // Must not overlap existingPending (10:00-12:00Z + 30m buffer -> earliest conflict-free is 12:30Z)
+    expect(Date.parse(draft.startTime)).toBeGreaterThanOrEqual(
+      Date.parse('2026-12-10T12:30:00.000Z'),
+    );
+
+    const roofDraft = inferDraftFromIssueTitle(
+      'Rooftop Chiller Crane Lift above Hall A',
+      dc,
+      [existingPending],
+      FIXED_NOW(),
+    );
+    expect(roofDraft.zoneId).toBe('DC_ROOF_CHILLER');
+  });
+
+  it('does not report an active PROHIBITED collision governance alert for an expired PENDING permit', () => {
+    const expiredPending = {
+      id: 'EXP-28',
+      issueKey: 'EXP-28',
+      title: 'Expired welding',
+      zoneId: 'ZONE_B',
+      hazards: ['HOT_WORK' as const],
+      startTime: '2026-12-09T08:00:00.000Z',
+      endTime: '2026-12-09T10:00:00.000Z',
+      status: 'PENDING' as const,
+      completedChecklistIds: [],
+    };
+    const expiredPeer = {
+      id: 'EXP-29',
+      issueKey: 'EXP-29',
+      title: 'Expired fuel purge',
+      zoneId: 'ZONE_B',
+      hazards: ['FLAMMABLE_LINE' as const],
+      startTime: '2026-12-09T08:30:00.000Z',
+      endTime: '2026-12-09T10:30:00.000Z',
+      status: 'PENDING' as const,
+      completedChecklistIds: [],
+    };
+    const evaluation = evaluatePermit(
+      expiredPending,
+      [expiredPending, expiredPeer],
+      getFacilityPreset('ENERGY_PLANT'),
+    );
+    expect(evaluation.simopsStatus).toBe('PROHIBITED');
+
+    const warning = computeGovernanceWarning(
+      expiredPending,
+      evaluation,
+      {
+        issueKey: 'EXP-28',
+        projectKey: 'EXP',
+        summary: 'Expired welding',
+        statusName: 'In Progress',
+        statusCategoryKey: 'indeterminate',
+        labels: [],
+        assigneeDisplayName: null,
+      },
+      FIXED_NOW(),
+    );
+    expect(warning).toContain('window expired');
+    expect(warning).not.toContain('PROHIBITED SIMOPS collision is active');
   });
 });

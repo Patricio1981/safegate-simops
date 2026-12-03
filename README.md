@@ -1,6 +1,6 @@
 # SafeGate SIMOPS — Pre-Permit SIMOPS Coordination & Safety Gate for Jira
 
-> **Atlassian Codegeist 2026 Submission (`v3.0.0`)** · Primary Track: **Apps for Specialized Industries** · Bonus Track: **Best app with Atlassian MCP** (`rovo:mcp` 100% Read-Only + `SKILL.md`)
+> **Atlassian Codegeist 2026 Submission (`v3.4.0`)** · Primary Track: **Apps for Specialized Industries** · Bonus Track: **Best app with Atlassian MCP** (`rovo:mcp` 100% Read-Only + `SKILL.md`)
 
 ---
 
@@ -20,7 +20,7 @@ Every Jira ticket looks completely valid in isolation. Together, they create a s
 
 ### Why Not Native Jira / JSM Change Calendar or Standalone Enterprise PTW?
 
-| Capability | Native Jira / JSM Change Calendar | Standalone Enterprise PTW | **SafeGate SIMOPS (Forge v3.0.0)** |
+| Capability | Native Jira / JSM Change Calendar | Standalone Enterprise PTW | **SafeGate SIMOPS (Forge v3.4.0)** |
 |---|---|---|---|
 | **3D Spatial Topology (`SAME` / `ADJACENT` / `VERTICAL`)** | None (flat date/service calendar) | Yes (external silo) | **Yes — built-in 3D elevation & adjacency graph (`ROOF → GROUND → ISOLATED`)** |
 | **Deterministic 6×6 Hazard Matrix & Post-Work Buffers** | None | Yes | **Yes — 30-min OSHA 1910.252(a)(2)(iii) baseline / 60-min NFPA 51B + intrinsic zone rules** |

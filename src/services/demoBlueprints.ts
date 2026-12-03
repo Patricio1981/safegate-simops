@@ -199,7 +199,7 @@ export async function seedDemoFacility(
 
   await assertProjectPermission(jira, normalizedProjectKey, 'ADMINISTER_PROJECTS');
 
-  // Server-side protection (H2): never wipe real non-demo active permits with the demo seeder
+  // Server-side protection: never wipe real non-demo active permits with the demo seeder
   const existingPermits = await listProjectPermits(normalizedProjectKey, storage);
   const nonDemoActive = existingPermits.filter(
     (p) => p.status !== 'CANCELLED' && p.status !== 'EXPIRED' && !p.isDemo,
@@ -230,7 +230,7 @@ export async function seedDemoFacility(
   const preservedAdminOverride = Boolean(currentSettings.allowSingleUserAdminOverride);
   const previousFacility = getEffectiveFacility(currentSettings);
 
-  // Sync any replaced real Jira demo permits as CANCELLED so no orphaned issues keep canTransition:true (H2)
+  // Sync any replaced real Jira demo permits as CANCELLED so no orphaned issues keep canTransition:true
   const replacedRealPermits = existingPermits.filter(
     (p) => p.status !== 'CANCELLED' && /^[A-Z][A-Z0-9_]*-\d+$/.test(p.issueKey),
   );
@@ -317,7 +317,7 @@ export async function seedDemoFacility(
     };
   });
 
-  // Safety invariant (H9): never seed an ISSUED permit that fails deterministic evaluation
+  // Safety invariant: never seed an ISSUED permit that fails deterministic evaluation
   // (for example, if a project has an extended 90-min buffer that causes two ISSUED shifts to overlap).
   for (const permit of createdPermits) {
     if (permit.status === 'ISSUED') {

@@ -105,7 +105,7 @@ describe('Rovo & MCP shared actions (deterministic & read-only MCP invariants)',
     expect(deniedIssueCheck.error).toContain('Access denied');
   });
 
-  it('v2.9.0: inherits omitted fields for partial hypothetical overrides', async () => {
+  it('inherits omitted fields for partial hypothetical overrides', async () => {
     const storage = createMemoryStorageAdapter();
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
     const seeded = await seedDemoFacility({ projectKey: 'PLAT', presetId: 'ENERGY_PLANT' }, deps);
@@ -130,7 +130,7 @@ describe('Rovo & MCP shared actions (deterministic & read-only MCP invariants)',
     expect(validationErrors.some((error) => error.code === 'MISSING_HAZARDS')).toBe(false);
   });
 
-  it('v2.9.0: clamps Rovo safe-window searches away from expired permit windows', async () => {
+  it('clamps Rovo safe-window searches away from expired permit windows', async () => {
     const storage = createMemoryStorageAdapter();
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 

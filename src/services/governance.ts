@@ -1,5 +1,5 @@
 import type { PermitEvaluationResult, PermitRecord } from '../core';
-import { isSyntheticDemoKey } from '../core';
+import { isPermitEffectivelyExpired, isSyntheticDemoKey } from '../core';
 import type { JiraIssueSnapshot } from './jiraSync';
 
 export { isSyntheticDemoKey };
@@ -9,10 +9,8 @@ export function boundedString(value: unknown, maxLength: number): string {
   return value.trim().slice(0, maxLength);
 }
 
-export function isPermitLiveExpired(permit: PermitRecord, now: Date): boolean {
-  if (permit.status !== 'ISSUED') return false;
-  const endMs = Date.parse(permit.endTime);
-  return !Number.isNaN(endMs) && endMs <= now.getTime();
+export function isIssuedPermitExpired(permit: PermitRecord, now: Date): boolean {
+  return permit.status === 'ISSUED' && isPermitEffectivelyExpired(permit, now.getTime());
 }
 
 export function computeGovernanceWarning(
@@ -23,11 +21,19 @@ export function computeGovernanceWarning(
 ): string | null {
   if (!permit || !jiraIssue) return null;
 
-  if (isPermitLiveExpired(permit, now)) {
-    if (jiraIssue.statusCategoryKey === 'indeterminate') {
-      return `Governance alert: Jira issue status is "${jiraIssue.statusName}" while issued SafeGate PTW has EXPIRED (endTime ${permit.endTime} <= current UTC time). Halt work immediately and renew or hand back the permit.`;
+  if (isPermitEffectivelyExpired(permit, now.getTime())) {
+    if (permit.status === 'ISSUED') {
+      if (jiraIssue.statusCategoryKey === 'indeterminate') {
+        return `Governance alert: Jira issue status is "${jiraIssue.statusName}" while issued SafeGate PTW has EXPIRED (endTime ${permit.endTime} <= current UTC time). Halt work immediately and renew or hand back the permit.`;
+      }
+      return null;
     }
-    return null;
+    if (permit.status === 'PENDING') {
+      if (jiraIssue.statusCategoryKey === 'indeterminate' || jiraIssue.statusCategoryKey === 'done') {
+        return `Governance alert: Jira issue status is "${jiraIssue.statusName}" before SafeGate Permit-to-Work authorization (PTW status: PENDING, window expired at ${permit.endTime}). Complete pre-work gates with a valid future window and issue the permit.`;
+      }
+      return null;
+    }
   }
 
   if (permit.status === 'CANCELLED' || permit.status === 'EXPIRED') {

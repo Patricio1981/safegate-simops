@@ -83,7 +83,7 @@ export function buildSavePermitInput(req: {
     mitigationNotes?: unknown;
   };
 
-  // Security invariant (H4 / CWE-290): requester identity is derived strictly from Forge
+  // Security invariant (CWE-290): requester identity is derived strictly from Forge
   // req.context.accountId; any requestedBy / requestedByAccountId / demo sentinel in payload is ignored.
   return {
     issueKey,

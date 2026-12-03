@@ -239,7 +239,7 @@ describe('findNextSafeWindow & generateSiteSafetyBriefing', () => {
     expect(briefing.expiringWithinTwoHours.map((p) => p.issueKey)).toEqual(['OPS-1']);
   });
 
-  it('v2.7.0: fails closed on unmapped active neighbor zones (preset mismatch) in both evaluatePermit and findNextSafeWindow', () => {
+  it('fails closed on unmapped active neighbor zones (preset mismatch) in both evaluatePermit and findNextSafeWindow', () => {
     const legacyPermit: PermitRecord = {
       id: 'OPS-LEGACY',
       issueKey: 'OPS-LEGACY',
@@ -282,7 +282,7 @@ describe('findNextSafeWindow & generateSiteSafetyBriefing', () => {
     expect(slots).toEqual([]);
   });
 
-  it('v2.7.0: enforces intra-permit RESTRICTED combinations and vertical CONFINED_SPACE above HOT_WORK', () => {
+  it('enforces intra-permit RESTRICTED combinations and vertical CONFINED_SPACE above HOT_WORK', () => {
     const intraRestricted: PermitRecord = {
       id: 'OPS-INTRA',
       issueKey: 'OPS-INTRA',
@@ -338,7 +338,7 @@ describe('findNextSafeWindow & generateSiteSafetyBriefing', () => {
     expect(vertRes.conflicts[0]?.relation).toBe('VERTICAL_BELOW');
   });
 
-  it('v2.9.0: restricts adjacent OVERHEAD_CRANE pairs and lower-level OVERHEAD_CRANE beneath occupied upper decks', () => {
+  it('restricts adjacent OVERHEAD_CRANE pairs and lower-level OVERHEAD_CRANE beneath occupied upper decks', () => {
     expect(evaluateHazardPair('OVERHEAD_CRANE', 'OVERHEAD_CRANE', 'ADJACENT_ZONE').compatibility).toBe(
       'RESTRICTED',
     );

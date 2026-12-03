@@ -1,6 +1,6 @@
 {
   "name": "safegate-simops",
-  "version": "3.2.0",
+  "version": "3.4.0",
   "main": "src/index.ts",
   "license": "MIT",
   "private": true,

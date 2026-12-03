@@ -15,7 +15,7 @@ import {
 } from '@forge/react';
 import type { PermitEvaluationResult, PermitRecord } from '../core';
 import type { FourEyesStatus } from '../services';
-import { isPermitLiveExpired } from '../services/governance';
+import { isIssuedPermitExpired } from '../services/governance';
 import { cardStyle } from './constants';
 
 interface SafetyGateChecklistProps {
@@ -63,7 +63,7 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
     evaluation.simopsStatus !== 'RESTRICTED' ||
     (supervisorSignOff && supervisorName.trim().length > 0 && mitigationNotes.trim().length > 0);
   const isPermitExpired =
-    permit.status === 'EXPIRED' || isPermitLiveExpired(permit, new Date());
+    permit.status === 'EXPIRED' || isIssuedPermitExpired(permit, new Date());
   const isFourEyesBlocked = Boolean(
     (fourEyes?.isFourEyesBlocked ?? fourEyes?.isSelfRequester) && permit.status === 'PENDING',
   );
