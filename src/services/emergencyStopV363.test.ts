@@ -5,6 +5,7 @@ import {
   createNoopJiraSyncAdapter,
   getControlRoomState,
   JiraSyncAdapter,
+  savePermitParameters,
   triggerEmergencyStop,
   upsertProjectPermit,
 } from './index';
@@ -82,5 +83,34 @@ describe('v3.6.3 Emergency Stop honesty', () => {
     );
     const state = await getControlRoomState({ projectKey: 'ESTOP' }, deps);
     expect(state.governanceAlerts.find((a) => a.issueKey === 'ESTOP-4')?.category).toBe('NO_ISSUED_PERMIT');
+  });
+
+  it('a CANCELLED permit reopened as a new permit drops the old revokedAt', async () => {
+    const deps = await seed();
+    await upsertProjectPermit(
+      'ESTOP',
+      {
+        ...issued('ESTOP-5', 'DC_HALL_A', '2026-12-04T12:00:00.000Z', '2026-12-04T14:00:00.000Z'),
+        status: 'CANCELLED',
+        issuedBy: undefined,
+        revokedAt: '2026-12-04T07:00:00.000Z',
+      },
+      deps.storage,
+    );
+    const saved = await savePermitParameters(
+      {
+        issueKey: 'ESTOP-5',
+        projectKey: 'ESTOP',
+        zoneId: 'DC_HALL_A',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-04T12:00:00.000Z',
+        endTime: '2026-12-04T14:00:00.000Z',
+        team: '',
+        actorAccountId: 'req-1',
+      },
+      deps,
+    );
+    expect(saved.permit?.status).toBe('PENDING');
+    expect(saved.permit?.revokedAt).toBeUndefined();
   });
 });

@@ -90,7 +90,7 @@ export function validatePermitInput(
       code: 'INVALID_TIME_WINDOW',
       field: 'startTime/endTime',
       message:
-        'Single Permit-to-Work shift window cannot exceed 24 hours without formal shift handover revalidation (UK HSE HSG250 / IOGP Report 577).',
+        'SafeGate limit: a single permit window cannot exceed 24 hours. Raise a new permit at shift handover. Your site standard may be stricter.',
     });
   }
 
