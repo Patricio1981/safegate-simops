@@ -42,7 +42,8 @@ interface PermitScopeEditorProps {
   isSaving: boolean;
   isBusy: boolean;
   onChange: (patch: Partial<PermitFormValues>) => void;
-  onSave: () => void;
+  /** Receives values read at click time (e.g. Crew typed without blur). */
+  onSave: (overrides?: Partial<PermitFormValues>) => void;
   onCancel: () => void;
 }
 
@@ -260,10 +261,11 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
               (requiresWindowConfirmation && !confirmExtendedWindow)
             }
             onClick={() => {
-              if (teamRef.current !== values.team) {
-                onChange({ team: teamRef.current });
+              const team = teamRef.current;
+              if (team !== values.team) {
+                onChange({ team });
               }
-              onSave();
+              onSave({ team });
             }}
           >
             Save & Evaluate SIMOPS

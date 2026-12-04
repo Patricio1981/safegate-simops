@@ -3,11 +3,11 @@ import { invoke, view } from '@forge/bridge';
 import type { IssuePermitState } from '../services';
 import type { PermitFormValues } from './PermitScopeEditor';
 import {
-  buildUtcWindow,
   cleanBridgeErrorMessage,
   formatUtcWindow,
   splitIsoToDateAndTime,
 } from './timeUtils';
+import { buildPermitScopePayload } from './savePayload';
 
 export interface ActionFeedback {
   appearance: 'success' | 'warning' | 'error';
@@ -114,28 +114,21 @@ export function useIssuePermitController() {
   }, []);
 
   const handleSaveParameters = useCallback(
-    async (useSuggestedDraft = false) => {
+    async (useSuggestedDraft = false, overrides: Partial<PermitFormValues> = {}) => {
       if (!state) return;
       setBusyAction('save');
       setFeedback(null);
       setError(null);
       try {
-        const draft = state.suggestedDraft;
-        const windowObj = useSuggestedDraft
-          ? { startTime: draft.startTime, endTime: draft.endTime }
-          : buildUtcWindow(
-              form.workDate,
-              form.startHHMM,
-              form.endHHMM,
-              form.allowSameTimeAsFullDay,
-            );
+        const scope = buildPermitScopePayload(
+          form,
+          state.suggestedDraft,
+          useSuggestedDraft,
+          overrides,
+        );
 
         const next = (await invoke('savePermitParameters', {
-          zoneId: useSuggestedDraft ? draft.zoneId : form.zoneId,
-          hazards: useSuggestedDraft ? draft.hazards : form.hazards,
-          startTime: windowObj.startTime,
-          endTime: windowObj.endTime,
-          team: useSuggestedDraft ? draft.team : form.team,
+          ...scope,
           completedChecklistIds,
           supervisorSignOff,
           supervisorName,
