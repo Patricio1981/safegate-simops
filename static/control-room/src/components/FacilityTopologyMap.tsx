@@ -6,6 +6,7 @@ import type {
   SiteSafetyBriefing,
   ZoneNode,
 } from '../types';
+import { getPermitCountsAsLive } from '../utils';
 
 interface FacilityTopologyMapProps {
   facility: FacilityConfig;
@@ -74,7 +75,7 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
   const redZoneSet = useMemo(() => new Set(briefing.redZones), [briefing.redZones]);
 
   const activePermits = useMemo(
-    () => permits.filter((p) => p.status !== 'CANCELLED' && p.status !== 'EXPIRED'),
+    () => permits.filter((p) => getPermitCountsAsLive(p)),
     [permits],
   );
 

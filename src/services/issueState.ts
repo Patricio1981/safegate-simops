@@ -26,9 +26,11 @@ import { FourEyesStatus, IssuePermitState, ServiceDeps } from './serviceTypes';
 import {
   deriveProjectKeyFromIssueKey,
   forgeKvsAdapter,
+  getEmergencyStopState,
   getProjectSettings,
   listProjectPermits,
   ProjectFacilitySettings,
+  StorageAdapter,
   upsertProjectPermit,
 } from './storage';
 import {
@@ -46,6 +48,8 @@ export async function buildIssueState(params: {
   settings: ProjectFacilitySettings;
   jiraIssue: JiraIssueSnapshot | null;
   jira: JiraSyncAdapter;
+  /** Storage used to read the project Emergency Stop so every panel response carries it. */
+  storage?: StorageAdapter;
   actorAccountId?: string;
   now: Date;
   lastSync?: JiraSyncResult;
@@ -59,10 +63,14 @@ export async function buildIssueState(params: {
     settings,
     jiraIssue,
     jira,
+    storage,
     actorAccountId,
     now,
     lastSync,
   } = params;
+
+  const activeStop = await getEmergencyStopState(projectKey, storage ?? forgeKvsAdapter);
+  const emergencyStop = activeStop?.active ? activeStop : null;
 
   const suggestedDraft = inferDraftFromIssueTitle(
     jiraIssue?.summary ?? issueKey,
@@ -85,6 +93,7 @@ export async function buildIssueState(params: {
       settings,
       jiraIssue,
       governanceWarning: null,
+      emergencyStop,
       totalProjectPermits: allPermits.length,
       lastSync,
     };
@@ -108,6 +117,12 @@ export async function buildIssueState(params: {
       rawEvaluation.canApprove = false;
       rawEvaluation.blockReasons.push(
         'SafeGate rule: a named Shift Supervisor must authorize RESTRICTED SIMOPS operations.',
+      );
+    }
+    if (emergencyStop) {
+      rawEvaluation.canApprove = false;
+      rawEvaluation.blockReasons.push(
+        `Emergency Stop is ACTIVE for this project (${emergencyStop.reason}). Permits cannot be issued until a Project Admin acknowledges it in the Control Room.`,
       );
     }
   }
@@ -221,6 +236,7 @@ export async function buildIssueState(params: {
         }
       : {}),
     fourEyes,
+    emergencyStop,
     totalProjectPermits: allPermits.length,
     lastSync,
   };
@@ -386,6 +402,7 @@ export async function getIssuePermitState(
     settings,
     jiraIssue,
     jira,
+    storage,
     actorAccountId: input.actorAccountId,
     now,
     lastSync,

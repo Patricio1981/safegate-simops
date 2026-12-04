@@ -23,7 +23,11 @@ export {
   TIMELINE_SLOTS,
 } from './timeline';
 export type { TimelineBarPlacement } from './timeline';
-export { getPermitVisualVariant, isPermitLiveExpired } from './permitVisuals';
+export {
+  getPermitCountsAsLive,
+  getPermitVisualVariant,
+  isPermitLiveExpired,
+} from './permitVisuals';
 export type { PermitVisualVariant } from './permitVisuals';
 
 export function formatRelationBadge(relation: Exclude<ZoneRelation, 'NONE'>): {

@@ -16,6 +16,20 @@ export function isPermitLiveExpired(
   return !Number.isNaN(endMs) && endMs <= nowMs;
 }
 
+/**
+ * True when a permit still counts toward live Control Room state: it is ISSUED or PENDING and its
+ * window has not ended. This mirrors the server-side KPIs/briefing so the map, the matrix
+ * filter counts and the KPI strip always agree.
+ */
+export function getPermitCountsAsLive(
+  permit: PermitRecord,
+  nowMs: number = Date.now(),
+): boolean {
+  if (permit.status !== 'ISSUED' && permit.status !== 'PENDING') return false;
+  const endMs = Date.parse(permit.endTime);
+  return Number.isNaN(endMs) || endMs > nowMs;
+}
+
 export function getPermitVisualVariant(
   permit: PermitRecord,
   evaluation: PermitEvaluationResult | undefined,

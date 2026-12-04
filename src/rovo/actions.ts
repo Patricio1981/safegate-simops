@@ -4,6 +4,7 @@ import {
   getRequiredChecklist,
   HAZARD_CLASSES,
   HazardClass,
+  isPermitEffectivelyExpired,
   PermitRecord,
   ProjectFacilitySettings,
   VALID_HAZARD_SET,
@@ -64,6 +65,9 @@ export interface FindSafeWindowInput {
   durationMinutes?: number;
   earliestStart?: string;
 }
+
+/** Upper bound on scheduled permits returned by the briefing, to keep the MCP payload small. */
+const MAX_SCHEDULED_PERMITS = 50;
 
 export interface GetSiteSafetyBriefingInput {
   projectKey: string;
@@ -589,6 +593,32 @@ export async function getSiteSafetyBriefingAction(
         status: p.status,
       })),
       governanceAlerts: room.governanceAlerts,
+      emergencyStop: room.emergencyStop
+        ? {
+            active: true,
+            reason: room.emergencyStop.reason,
+            triggeredAt: room.emergencyStop.triggeredAt,
+            revokedIssueKeys: room.emergencyStop.revokedIssueKeys,
+          }
+        : null,
+      scheduledPermits: room.permits
+        .filter(
+          (p) =>
+            (p.status === 'ISSUED' || p.status === 'PENDING') &&
+            !isPermitEffectivelyExpired(p, Date.parse(room.briefing.generatedAt)),
+        )
+        .sort((a, b) => a.startTime.localeCompare(b.startTime))
+        .slice(0, MAX_SCHEDULED_PERMITS)
+        .map((p) => ({
+          issueKey: p.issueKey,
+          title: p.title,
+          zoneId: p.zoneId,
+          hazards: p.hazards,
+          startTime: p.startTime,
+          endTime: p.endTime,
+          status: p.status,
+          verdict: room.evaluations[p.issueKey]?.simopsStatus ?? null,
+        })),
       expiringWithinTwoHours: room.briefing.expiringWithinTwoHours.map((p) => ({
         issueKey: p.issueKey,
         title: p.title,

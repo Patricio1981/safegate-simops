@@ -135,7 +135,9 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({
         </SectionMessage>
       )}
 
-      {evaluation.simopsStatus === 'RESTRICTED' && (
+      {evaluation.simopsStatus === 'RESTRICTED' &&
+        permit.status === 'PENDING' &&
+        !liveExpired && (
         <SectionMessage
           appearance="warning"
           title={`RESTRICTED SIMOPS Gate (${evaluation.conflicts.length}) — Controls & Sign-Off Required`}
@@ -167,6 +169,20 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({
           </Stack>
         </SectionMessage>
       )}
+
+      {evaluation.simopsStatus === 'RESTRICTED' &&
+        permit.status === 'ISSUED' &&
+        !liveExpired && (
+          <SectionMessage
+            appearance="information"
+            title={`Permit ISSUED — Authorized with RESTRICTED SIMOPS Controls (${evaluation.conflicts.length})`}
+          >
+            <Text>
+              Controls were verified and the named Shift Supervisor signed off before issue. Keep the
+              mitigation in force for the whole window.
+            </Text>
+          </SectionMessage>
+        )}
 
       {evaluation.simopsStatus === 'CLEAR' &&
         permit.status !== 'CANCELLED' &&

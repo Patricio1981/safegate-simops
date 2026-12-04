@@ -14,6 +14,9 @@ function summarizeAuditEntry(entry: PublicConfigAuditEntry): string {
   if (entry.eventType === 'EMERGENCY_STOP_ACKNOWLEDGED') {
     return 'Emergency Stop acknowledged / resumed';
   }
+  if (entry.eventType === 'SELF_APPROVAL_OVERRIDE_USED') {
+    return entry.overrideReason ?? 'Single-user admin override used to issue a permit';
+  }
   const changes: string[] = [];
   if (entry.topologyVersion !== undefined) {
     const zones = entry.zonesChanged?.length ? ` (${entry.zonesChanged.join(', ')})` : '';
