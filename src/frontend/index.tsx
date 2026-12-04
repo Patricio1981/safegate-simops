@@ -255,6 +255,7 @@ const App = () => {
           supervisorName={supervisorName}
           mitigationNotes={mitigationNotes}
           allowSelfApprovalOverride={allowSelfApprovalOverride}
+          isEmergencyStopActive={Boolean(state.emergencyStop?.active)}
           busyAction={busyAction}
           onToggleChecklistItem={toggleChecklistItem}
           onSupervisorSignOffChange={setSupervisorSignOff}

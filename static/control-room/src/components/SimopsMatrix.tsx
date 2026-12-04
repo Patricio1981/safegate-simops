@@ -174,7 +174,12 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
       activeFilter === 'ALL'
         ? activePermits
         : activePermits.filter((p) =>
-            matchesMatrixFilter(p, evaluations[p.issueKey], activeFilter),
+            // Same rule as the chip counts: overdue permits do not match risk filters.
+            matchesMatrixFilter(
+              p,
+              getPermitCountsAsLive(p) ? evaluations[p.issueKey] : undefined,
+              activeFilter,
+            ),
           ),
     [activePermits, evaluations, activeFilter],
   );

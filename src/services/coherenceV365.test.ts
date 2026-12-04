@@ -256,3 +256,18 @@ describe('v3.6.5 Control Room evaluations ignore permits whose window already en
     expect(liveEval.conflicts.some((c) => c.conflictingIssueKey === 'ESTOP-1')).toBe(false);
   });
 });
+
+describe('v3.6.5 (AUD-10) post-work buffer tail still counts in Control Room evaluations', () => {
+  it('keeps a just-ended permit in the evaluation pool for the safety buffer, like the issue panel', async () => {
+    const storage = createMemoryStorageAdapter();
+    const deps = { storage, jira: adminJira(), now: () => NOW };
+    // ESTOP-1 ended 10 min ago in Hall A; default buffer is 30 min, so Hall A is still hot.
+    await upsertProjectPermit('ESTOP', issued('ESTOP-1', 'DC_HALL_A', '2026-12-04T05:00:00.000Z', '2026-12-04T07:50:00.000Z'), storage);
+    await upsertProjectPermit('ESTOP', { ...issued('ESTOP-2', 'DC_HALL_A', '2026-12-04T08:05:00.000Z', '2026-12-04T10:00:00.000Z'), status: 'PENDING' }, storage);
+
+    const room = await getControlRoomState({ projectKey: 'ESTOP' }, deps);
+    const panel = await getIssuePermitState({ issueKey: 'ESTOP-2', projectKey: 'ESTOP' }, deps);
+    expect(panel.evaluation?.simopsStatus).not.toBe('CLEAR');
+    expect(room.evaluations['ESTOP-2'].simopsStatus).toBe(panel.evaluation?.simopsStatus);
+  });
+});

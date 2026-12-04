@@ -63,17 +63,22 @@ export async function getControlRoomState(
 
   // Evaluate SIMOPS across ALL active permits in KVS first so physical safety never drops
   // hidden/restricted hazards, then enforce Jira Issue Security Level visibility on outputs.
-  // Permits whose window already ended no longer block anyone (the KPIs and the briefing
-  // already ignore them), so they must not paint zones or other permits as conflicted.
+  // A permit stops blocking only once its window AND the post-work safety buffer (fire watch,
+  // purge) are over. Using the same cut-off as the issue panel and the workflow validator keeps
+  // the Control Room from showing CLEAR while the panel still says PROHIBITED.
   const evalNowMs = now.getTime();
-  const evaluationPool = allPermits.filter((p) => !isPermitEffectivelyExpired(p, evalNowMs));
+  const bufferTailMs = Math.max(0, settings.bufferMinutes) * 60 * 1000;
+  const isBlockingNow = (p: PermitRecord): boolean => {
+    if (p.status === 'EXPIRED') return false;
+    const endMs = Date.parse(p.endTime);
+    return Number.isNaN(endMs) || endMs + bufferTailMs > evalNowMs;
+  };
+  const evaluationPool = allPermits.filter(isBlockingNow);
   const rawEvaluations: Record<string, ReturnType<typeof evaluatePermit>> = {};
   for (const permit of allPermits) {
     rawEvaluations[permit.issueKey] = evaluatePermit(
       permit,
-      isPermitEffectivelyExpired(permit, evalNowMs)
-        ? [permit, ...evaluationPool]
-        : evaluationPool,
+      isBlockingNow(permit) ? evaluationPool : [permit, ...evaluationPool],
       facility,
       { bufferMinutes: settings.bufferMinutes },
     );
