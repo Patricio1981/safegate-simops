@@ -7,7 +7,7 @@ import {
   formatUtcWindow,
   splitIsoToDateAndTime,
 } from './timeUtils';
-import { buildPermitScopePayload } from './savePayload';
+import { buildPermitScopePayload, buildSaveFeedback } from './savePayload';
 
 export interface ActionFeedback {
   appearance: 'success' | 'warning' | 'error';
@@ -98,6 +98,8 @@ export function useIssuePermitController() {
       const result = (await invoke('getIssuePermitState')) as IssuePermitState;
       setState(result);
       hydrateFormFromState(result);
+      // The Jira panel reloads after a save (view.refresh); restore the result message it just cleared.
+      if (result.recentSave) setFeedback(buildSaveFeedback(result));
     } catch (err) {
       setError(cleanBridgeErrorMessage(err, 'Unable to load SafeGate permit state.'));
     } finally {
@@ -138,36 +140,7 @@ export function useIssuePermitController() {
         setState(next);
         hydrateFormFromState(next);
         tryRefreshJiraView();
-        const simopsStatus = next.evaluation?.simopsStatus;
-        const hasPairwiseProhibited = (next.evaluation?.conflicts ?? []).some(
-          (c) =>
-            c.severity === 'PROHIBITED' &&
-            c.source !== 'INTRINSIC_ZONE' &&
-            c.source !== 'INTRA_PERMIT',
-        );
-        const baseBody =
-          simopsStatus === 'INVALID'
-            ? next.evaluation?.blockReasons.join(' ') ||
-              'Resolve the permit validation errors before issuing.'
-            : simopsStatus === 'PROHIBITED'
-              ? hasPairwiseProhibited
-                ? 'Active SIMOPS collision detected. Review conflicting permits or apply a safe window below.'
-                : 'Intrinsic zone or intra-permit prohibition detected. Change the facility zone or hazard scope to resolve.'
-              : simopsStatus === 'RESTRICTED'
-                ? 'Restricted SIMOPS gate detected. Complete mitigation controls, supervisor sign-off, and checklist before issuing.'
-                : 'No SIMOPS pair conflicts detected. Complete mandatory pre-work checklist to approve and issue permit.';
-        setFeedback({
-          appearance:
-            simopsStatus === 'PROHIBITED' || simopsStatus === 'INVALID'
-              ? 'error'
-              : simopsStatus === 'RESTRICTED'
-                ? 'warning'
-                : 'success',
-          title: `Permit parameters saved — SIMOPS verdict: ${
-            next.evaluation?.decision ?? 'EVALUATED'
-          }`,
-          body: next.checklistResetNotice ? `${next.checklistResetNotice} ${baseBody}` : baseBody,
-        });
+        setFeedback(buildSaveFeedback(next));
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to save permit parameters.'));
       } finally {

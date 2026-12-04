@@ -18,6 +18,7 @@ import type { PermitEvaluationResult, PermitRecord } from '../core';
 import type { FourEyesStatus } from '../services';
 import { isIssuedPermitExpired } from '../services/governance';
 import { cardStyle } from './constants';
+import { savedTextFieldKey } from './fieldKeys';
 
 interface SafetyGateChecklistProps {
   evaluation: PermitEvaluationResult;
@@ -121,7 +122,8 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
             </Label>
             <TextArea
               id="sg-mitigation"
-              value={mitigationNotes}
+              key={savedTextFieldKey('mit', permit)}
+              defaultValue={mitigationNotes}
               isDisabled={permit.status === 'ISSUED' || busyAction !== null}
               placeholder="Document barriers, continuous gas monitoring, spotters, or group LOTO lockbox ID..."
               onChange={(event) => onMitigationNotesChange(event.target.value)}
@@ -132,7 +134,8 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
               </Label>
               <Textfield
                 id="sg-supervisor-name"
-                value={supervisorName}
+                key={savedTextFieldKey('sup', permit)}
+                defaultValue={supervisorName}
                 isDisabled={permit.status === 'ISSUED' || busyAction !== null}
                 placeholder="e.g., M. Alvarez — On-Duty Shift Superintendent"
                 onChange={(event) => onSupervisorNameChange(event.target.value)}
@@ -251,7 +254,7 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
                   'Resolve the permit validation errors before issuing.'
                 : evaluation.simopsStatus === 'PROHIBITED'
                   ? hasPairwiseProhibited
-                    ? 'Hard safety block: PROHIBITED collisions cannot be overridden. Apply a safe window first.'
+                    ? 'Hard safety block: PROHIBITED collisions cannot be overridden. Apply a verified safe window, or reschedule manually.'
                     : 'Hard safety block: intrinsic zone or intra-permit prohibition cannot be resolved by rescheduling. Change the facility zone or hazard scope.'
                   : !allChecklistDone
                     ? 'Complete every mandatory pre-work checklist item to enable permit issuance.'

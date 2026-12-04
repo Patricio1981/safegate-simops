@@ -6,17 +6,31 @@ import { formatLocalWindowPreview, formatUtcWindow } from './timeUtils';
 
 interface SafeWindowSuggestionsProps {
   slots: SafeWindowSlot[];
+  /** True when a PROHIBITED collision blocks the permit: an empty list must then say so. */
+  isBlocked?: boolean;
   busyAction: string | null;
   onApply: (startTime: string, endTime: string) => void;
 }
 
 export const SafeWindowSuggestions: React.FC<SafeWindowSuggestionsProps> = ({
   slots,
+  isBlocked = false,
   busyAction,
   onApply,
 }) => {
   if (slots.length === 0) {
-    return null;
+    if (!isBlocked) return null;
+    return (
+      <Box xcss={cardStyle}>
+        <Stack space="space.100">
+          <Heading as="h4">No Verified Safe Window Found</Heading>
+          <Text size="small" color="color.text.subtlest">
+            SafeGate found no conflict-free slot for this zone and hazard scope. Reschedule manually
+            to a window clear of the conflicting permits above, or change the zone or hazard scope.
+          </Text>
+        </Stack>
+      </Box>
+    );
   }
 
   return (

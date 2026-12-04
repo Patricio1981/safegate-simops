@@ -534,6 +534,11 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                             }}
                             placeholder="Zone display name"
                           />
+                          {idLocked && (
+                            <span className="sg-control-hint">
+                              🔒 ID locked: existing permits use this zone. The name can still change.
+                            </span>
+                          )}
                         </div>
                       </td>
 

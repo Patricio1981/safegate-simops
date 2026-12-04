@@ -54,6 +54,8 @@ export interface IssuePermitState {
   governanceWarning: string | null;
   governanceWarningCategory?: GovernanceAlertCategory | null;
   checklistResetNotice?: string;
+  /** Set for 60 s after a panel save, so the result message survives the Jira panel refresh. */
+  recentSave?: { savedAt: string; checklistResetNotice?: string };
   fourEyes?: FourEyesStatus;
   totalProjectPermits: number;
   lastSync?: JiraSyncResult;

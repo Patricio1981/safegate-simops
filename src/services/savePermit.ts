@@ -141,6 +141,11 @@ export async function savePermitParameters(
     isDemo: existing?.isDemo,
     // A reopened CANCELLED/EXPIRED permit is a new authorization cycle: it carries no prior revocation.
     revokedAt: nextStatus === 'ISSUED' || isReopeningTerminal ? undefined : existing?.revokedAt,
+    lastSavedAt: now.toISOString(),
+    lastSaveResetNotice:
+      invalidatePhysicalVerifications && (existing?.completedChecklistIds.length ?? 0) > 0
+        ? 'Checklist reset because the permit scope changed.'
+        : undefined,
     mitigationNotes: invalidatePhysicalVerifications
       ? ''
       : (input.mitigationNotes !== undefined

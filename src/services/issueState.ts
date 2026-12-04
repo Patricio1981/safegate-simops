@@ -210,6 +210,14 @@ export async function buildIssueState(params: {
     jiraIssue,
     governanceWarning: classifiedWarning?.message ?? null,
     governanceWarningCategory: classifiedWarning?.category ?? null,
+    ...(permit.lastSavedAt && now.getTime() - Date.parse(permit.lastSavedAt) < 60_000
+      ? {
+          recentSave: {
+            savedAt: permit.lastSavedAt,
+            checklistResetNotice: permit.lastSaveResetNotice,
+          },
+        }
+      : {}),
     fourEyes,
     totalProjectPermits: allPermits.length,
     lastSync,

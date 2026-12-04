@@ -71,3 +71,28 @@ describe('Suggested draft summary line', () => {
     expect(text).toContain('ZONE_X');
   });
 });
+
+import { buildSaveFeedback } from './savePayload';
+
+describe('Save feedback text', () => {
+  const baseState = (simopsStatus: string, decision = 'X') =>
+    ({
+      evaluation: { simopsStatus, decision, conflicts: [], blockReasons: [] },
+      checklistResetNotice: undefined,
+    }) as never;
+
+  it('is an error for PROHIBITED and a warning for RESTRICTED', () => {
+    expect(buildSaveFeedback(baseState('PROHIBITED')).appearance).toBe('error');
+    expect(buildSaveFeedback(baseState('RESTRICTED')).appearance).toBe('warning');
+    expect(buildSaveFeedback(baseState('CLEAR')).appearance).toBe('success');
+  });
+
+  it('puts the checklist reset notice first, also when rebuilt from reloaded state', () => {
+    const state = {
+      ...(baseState('CLEAR') as object),
+      checklistResetNotice: undefined,
+      recentSave: { savedAt: 'x', checklistResetNotice: 'Checklist reset because the permit scope changed.' },
+    } as never;
+    expect(buildSaveFeedback(state).body.startsWith('Checklist reset')).toBe(true);
+  });
+});
