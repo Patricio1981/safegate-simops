@@ -96,6 +96,8 @@ export async function applySafeWindow(
       : existing.lastScopeEditedByDisplayName,
     scopeEditorAccountIds: Array.from(rescheduleEditorSet),
     revokedAt: existing.status === 'ISSUED' ? now.toISOString() : existing.revokedAt,
+    lastSavedAt: undefined,
+    lastSaveResetNotice: undefined,
   };
 
   const preCheck = evaluatePermit(proposed, existingPermits, facility, {

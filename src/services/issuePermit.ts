@@ -146,6 +146,8 @@ export async function approveAndIssuePermit(
     status: 'ISSUED',
     issuedBy: resolvedActor,
     revokedAt: undefined,
+    lastSavedAt: undefined,
+    lastSaveResetNotice: undefined,
   };
   const allPermits = await upsertProjectPermit(normalizedProjectKey, issuedPermit, storage);
 
