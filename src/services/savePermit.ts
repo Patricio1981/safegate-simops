@@ -240,6 +240,7 @@ export async function savePermitParameters(
     settings,
     jiraIssue,
     jira,
+    storage,
     actorAccountId: input.actorAccountId,
     now,
     lastSync,
@@ -312,6 +313,7 @@ export async function saveChecklistProgress(
     settings,
     jiraIssue,
     jira,
+    storage,
     actorAccountId: input.actorAccountId,
     now,
   });

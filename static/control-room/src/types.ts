@@ -51,7 +51,11 @@ export interface EmergencyStopState {
 export interface PublicConfigAuditEntry {
   timestamp: string;
   actorDisplayName: string;
-  eventType?: 'CONFIG_CHANGE' | 'EMERGENCY_STOP' | 'EMERGENCY_STOP_ACKNOWLEDGED';
+  eventType?:
+    | 'CONFIG_CHANGE'
+    | 'EMERGENCY_STOP'
+    | 'EMERGENCY_STOP_ACKNOWLEDGED'
+    | 'SELF_APPROVAL_OVERRIDE_USED';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;

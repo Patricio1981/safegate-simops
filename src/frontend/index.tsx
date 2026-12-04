@@ -124,6 +124,19 @@ const App = () => {
         </SectionMessage>
       )}
 
+      {state.emergencyStop?.active && (
+        <SectionMessage appearance="error" title="EMERGENCY STOP ACTIVE — Permits cannot be issued">
+          <Stack space="space.050">
+            <Text>
+              {`Triggered ${state.emergencyStop.triggeredAt.slice(0, 16).replace('T', ' ')} UTC by ${state.emergencyStop.triggeredByDisplayName}. Reason: ${state.emergencyStop.reason}.`}
+            </Text>
+            <Text size="small">
+              Issuing is blocked and workflow transitions are held until a Project Admin acknowledges the stop in the SafeGate Control Room.
+            </Text>
+          </Stack>
+        </SectionMessage>
+      )}
+
       {error && (
         <SectionMessage appearance="error" title="Operation failed">
           <Text>{error}</Text>
@@ -242,6 +255,7 @@ const App = () => {
           supervisorName={supervisorName}
           mitigationNotes={mitigationNotes}
           allowSelfApprovalOverride={allowSelfApprovalOverride}
+          isEmergencyStopActive={Boolean(state.emergencyStop?.active)}
           busyAction={busyAction}
           onToggleChecklistItem={toggleChecklistItem}
           onSupervisorSignOffChange={setSupervisorSignOff}

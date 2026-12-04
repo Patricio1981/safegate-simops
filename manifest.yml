@@ -109,7 +109,7 @@ modules:
       name: Get Site Safety Briefing
       function: fn-site-briefing
       actionVerb: GET
-      description: Generates a deterministic shift-handover safety briefing with active permits, prohibited collisions, red zones, expiring permits, and Jira governance alerts.
+      description: Generates a deterministic shift-handover safety briefing with the schedule of live permits, prohibited collisions, red zones, expiring permits, any active Emergency Stop, and Jira governance alerts.
       inputs:
         projectKey:
           title: Project Key

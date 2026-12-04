@@ -63,11 +63,25 @@ export async function getControlRoomState(
 
   // Evaluate SIMOPS across ALL active permits in KVS first so physical safety never drops
   // hidden/restricted hazards, then enforce Jira Issue Security Level visibility on outputs.
+  // A permit stops blocking only once its window AND the post-work safety buffer (fire watch,
+  // purge) are over. Using the same cut-off as the issue panel and the workflow validator keeps
+  // the Control Room from showing CLEAR while the panel still says PROHIBITED.
+  const evalNowMs = now.getTime();
+  const bufferTailMs = Math.max(0, settings.bufferMinutes) * 60 * 1000;
+  const isBlockingNow = (p: PermitRecord): boolean => {
+    if (p.status === 'EXPIRED') return false;
+    const endMs = Date.parse(p.endTime);
+    return Number.isNaN(endMs) || endMs + bufferTailMs > evalNowMs;
+  };
+  const evaluationPool = allPermits.filter(isBlockingNow);
   const rawEvaluations: Record<string, ReturnType<typeof evaluatePermit>> = {};
   for (const permit of allPermits) {
-    rawEvaluations[permit.issueKey] = evaluatePermit(permit, allPermits, facility, {
-      bufferMinutes: settings.bufferMinutes,
-    });
+    rawEvaluations[permit.issueKey] = evaluatePermit(
+      permit,
+      isBlockingNow(permit) ? evaluationPool : [permit, ...evaluationPool],
+      facility,
+      { bufferMinutes: settings.bufferMinutes },
+    );
   }
 
   // Prioritize active ISSUED/PENDING permits first so Jira JQL covers live permits cleanly
@@ -654,43 +668,51 @@ export async function triggerEmergencyStop(
   const revokedIssueKeys: string[] = [];
   let latestPermits = allPermits;
 
-  for (const permit of issuedPermits) {
-    const revokedPermit: PermitRecord = {
-      ...permit,
-      status: 'PENDING',
-      revokedAt: now.toISOString(),
-      lastSavedAt: undefined,
-      lastSaveResetNotice: undefined,
-      completedChecklistIds: [],
-      supervisorSignOff: false,
-      issuedBy: undefined,
-    };
-    latestPermits = await upsertProjectPermit(normalizedProjectKey, revokedPermit, storage);
-    revokedIssueKeys.push(permit.issueKey);
-
-    if (/^[A-Z][A-Z0-9_]*-\d+$/.test(permit.issueKey)) {
-      const postEval = evaluatePermit(revokedPermit, latestPermits, facility, {
-        bufferMinutes: settings.bufferMinutes,
-      });
-      await jira
-        .syncPermitState(permit.issueKey, revokedPermit, postEval, {
-          auditEvent: 'REVOKED',
-          actorName: actorLabel,
-          zoneName: zoneNameById.get(permit.zoneId),
-          note: `Permit REVOKED — Emergency Stop: ${reason}`,
-        })
-        .catch(() => undefined);
-    }
-  }
-
+  // Persist the stop FIRST (fail closed): from this instant no permit can be issued and the
+  // workflow validator holds transitions, even if the revoke loop below is cut short by a
+  // Forge timeout or a partial failure. The list of revoked keys is refreshed as we go.
   const emergencyStop: EmergencyStopState = {
     active: true,
     reason,
     triggeredAt: now.toISOString(),
     triggeredByDisplayName: actorLabel,
-    revokedIssueKeys,
+    revokedIssueKeys: [],
   };
   await saveEmergencyStopState(normalizedProjectKey, emergencyStop, storage);
+
+  try {
+    for (const permit of issuedPermits) {
+      const revokedPermit: PermitRecord = {
+        ...permit,
+        status: 'PENDING',
+        revokedAt: now.toISOString(),
+        lastSavedAt: undefined,
+        lastSaveResetNotice: undefined,
+        completedChecklistIds: [],
+        supervisorSignOff: false,
+        issuedBy: undefined,
+      };
+      latestPermits = await upsertProjectPermit(normalizedProjectKey, revokedPermit, storage);
+      revokedIssueKeys.push(permit.issueKey);
+
+      if (/^[A-Z][A-Z0-9_]*-\d+$/.test(permit.issueKey)) {
+        const postEval = evaluatePermit(revokedPermit, latestPermits, facility, {
+          bufferMinutes: settings.bufferMinutes,
+        });
+        await jira
+          .syncPermitState(permit.issueKey, revokedPermit, postEval, {
+            auditEvent: 'REVOKED',
+            actorName: actorLabel,
+            zoneName: zoneNameById.get(permit.zoneId),
+            note: `Permit REVOKED — Emergency Stop: ${reason}`,
+          })
+          .catch(() => undefined);
+      }
+    }
+  } finally {
+    emergencyStop.revokedIssueKeys = [...revokedIssueKeys];
+    await saveEmergencyStopState(normalizedProjectKey, emergencyStop, storage);
+  }
 
   await appendConfigAuditEntry(
     normalizedProjectKey,

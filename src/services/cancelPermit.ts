@@ -91,6 +91,7 @@ export async function cancelPermit(
     settings,
     jiraIssue,
     jira,
+    storage,
     actorAccountId: input.actorAccountId,
     now,
     lastSync,

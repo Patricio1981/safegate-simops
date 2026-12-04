@@ -9,6 +9,7 @@ import {
   computeTimelineOriginMs,
   formatUtcDateLabel,
   formatUtcTime,
+  getPermitCountsAsLive,
   getPermitVisualVariant,
   HAZARD_SHORT_LABELS,
   packZoneLanes,
@@ -139,7 +140,9 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
   }, [originMs]);
 
   const activePermits = useMemo(
-    () => permits.filter((p) => p.status !== 'CANCELLED' && p.status !== 'EXPIRED'),
+    // Overdue ISSUED permits stay visible (they carry an EXPIRED (OVERDUE) badge so a crew that
+    // overran its window is obvious); dead drafts and cancelled/expired permits are dropped.
+    () => permits.filter((p) => p.status === 'ISSUED' || getPermitCountsAsLive(p)),
     [permits],
   );
 
@@ -154,7 +157,9 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
       VERTICAL: 0,
     };
     for (const permit of activePermits) {
-      const ev = evaluations[permit.issueKey];
+      // An overdue permit no longer blocks anyone, so it must not inflate the BLOCKED/RESTRICTED
+      // chips while the KPI strip (live permits only) shows 0.
+      const ev = getPermitCountsAsLive(permit) ? evaluations[permit.issueKey] : undefined;
       for (const option of MATRIX_FILTERS) {
         if (option.id !== 'ALL' && matchesMatrixFilter(permit, ev, option.id)) {
           counts[option.id] += 1;
@@ -169,7 +174,12 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
       activeFilter === 'ALL'
         ? activePermits
         : activePermits.filter((p) =>
-            matchesMatrixFilter(p, evaluations[p.issueKey], activeFilter),
+            // Same rule as the chip counts: overdue permits do not match risk filters.
+            matchesMatrixFilter(
+              p,
+              getPermitCountsAsLive(p) ? evaluations[p.issueKey] : undefined,
+              activeFilter,
+            ),
           ),
     [activePermits, evaluations, activeFilter],
   );

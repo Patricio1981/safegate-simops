@@ -57,6 +57,8 @@ export interface IssuePermitState {
   /** Set for 60 s after a panel save, so the result message survives the Jira panel refresh. */
   recentSave?: { savedAt: string; checklistResetNotice?: string };
   fourEyes?: FourEyesStatus;
+  /** Active project-wide Emergency Stop, if any. While set, no permit may be issued. */
+  emergencyStop?: EmergencyStopState | null;
   totalProjectPermits: number;
   lastSync?: JiraSyncResult;
 }
@@ -102,7 +104,11 @@ export interface ApplySafeWindowInput {
 export interface PublicConfigAuditEntry {
   timestamp: string;
   actorDisplayName: string;
-  eventType?: 'CONFIG_CHANGE' | 'EMERGENCY_STOP' | 'EMERGENCY_STOP_ACKNOWLEDGED';
+  eventType?:
+    | 'CONFIG_CHANGE'
+    | 'EMERGENCY_STOP'
+    | 'EMERGENCY_STOP_ACKNOWLEDGED'
+    | 'SELF_APPROVAL_OVERRIDE_USED';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;

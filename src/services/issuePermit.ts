@@ -7,7 +7,9 @@ import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { assertIssueEditAccess } from './permissions';
 import { ApprovePermitInput, IssuePermitState, ServiceDeps } from './serviceTypes';
 import {
+  appendConfigAuditEntry,
   forgeKvsAdapter,
+  getEmergencyStopState,
   getProjectSettings,
   listProjectPermits,
   upsertProjectPermit,
@@ -30,9 +32,10 @@ export async function approveAndIssuePermit(
     'issue a permit',
   );
 
-  const [settings, existingPermits] = await Promise.all([
+  const [settings, existingPermits, emergencyStop] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
     listProjectPermits(normalizedProjectKey, storage),
+    getEmergencyStopState(normalizedProjectKey, storage),
   ]);
 
   const facility = await getEffectiveFacility(settings, storage);
@@ -67,6 +70,15 @@ export async function approveAndIssuePermit(
     evaluation.canApprove = false;
     evaluation.blockReasons.push(
       'Permit shift window has already expired (endTime <= current UTC time). Reschedule to a future window before issuing.',
+    );
+  }
+
+  // Emergency Stop is a project-wide brake: no permit may be issued until a Project Admin
+  // acknowledges it in the Control Room (the same state that shows the red banner there).
+  if (emergencyStop?.active) {
+    evaluation.canApprove = false;
+    evaluation.blockReasons.push(
+      `Emergency Stop is ACTIVE for this project (${emergencyStop.reason}). Permits cannot be issued until a Project Admin acknowledges it in the Control Room.`,
     );
   }
 
@@ -133,6 +145,7 @@ export async function approveAndIssuePermit(
         settings,
         jiraIssue,
         jira,
+        storage,
         actorAccountId: input.actorAccountId,
         now,
         lastSync,
@@ -183,6 +196,7 @@ export async function approveAndIssuePermit(
         settings,
         jiraIssue,
         jira,
+        storage,
         actorAccountId: input.actorAccountId,
         now,
         lastSync,
@@ -191,6 +205,23 @@ export async function approveAndIssuePermit(
   }
 
   const zoneName = facility.zones.find((z) => z.id === issuedPermit.zoneId)?.name;
+  if (usedAdminSelfApprovalOverride) {
+    await appendConfigAuditEntry(
+      normalizedProjectKey,
+      {
+        timestamp: now.toISOString(),
+        actorAccountId: normalizedActorAccountId || 'unknown',
+        actorDisplayName: resolvedActor,
+        eventType: 'SELF_APPROVAL_OVERRIDE_USED',
+        previousPresetId: settings.presetId,
+        nextPresetId: settings.presetId,
+        previousBufferMinutes: settings.bufferMinutes,
+        nextBufferMinutes: settings.bufferMinutes,
+        overrideReason: `Single-user admin override used to issue ${normalizedIssueKey} (issuer is also the requester or a scope editor)`,
+      },
+      storage,
+    );
+  }
   const [lastSync] = await Promise.all([
     jira.syncPermitState(normalizedIssueKey, issuedPermit, postWriteEvaluation, {
       auditEvent: 'ISSUED',
@@ -221,6 +252,7 @@ export async function approveAndIssuePermit(
       settings,
       jiraIssue,
       jira,
+      storage,
       actorAccountId: input.actorAccountId,
       now,
       lastSync,

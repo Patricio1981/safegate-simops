@@ -29,6 +29,8 @@ interface SafetyGateChecklistProps {
   supervisorName: string;
   mitigationNotes: string;
   allowSelfApprovalOverride: boolean;
+  /** True while a project-wide Emergency Stop is active; issuing is blocked server-side too. */
+  isEmergencyStopActive?: boolean;
   busyAction: string | null;
   onToggleChecklistItem: (id: string) => void;
   onSupervisorSignOffChange: (value: boolean) => void;
@@ -48,6 +50,7 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
   supervisorName,
   mitigationNotes,
   allowSelfApprovalOverride,
+  isEmergencyStopActive = false,
   busyAction,
   onToggleChecklistItem,
   onSupervisorSignOffChange,
@@ -86,6 +89,7 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
     permit.status !== 'CANCELLED' &&
     permit.status !== 'EXPIRED' &&
     !isPermitExpired &&
+    !isEmergencyStopActive &&
     evaluation.simopsStatus !== 'PROHIBITED' &&
     evaluation.simopsStatus !== 'INVALID' &&
     allChecklistDone &&
@@ -247,7 +251,9 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
 
         {!canClickApprove && permit.status !== 'ISSUED' && (
           <Text size="small" color="color.text.subtlest">
-            {isPermitExpired
+            {isEmergencyStopActive
+              ? 'Emergency Stop is active for this project. Issuing is blocked until a Project Admin acknowledges it in the SafeGate Control Room.'
+              : isPermitExpired
               ? 'This permit window has expired. Update the schedule to a future UTC window and re-save before issuing.'
               : evaluation.simopsStatus === 'INVALID'
                 ? evaluation.blockReasons.join(' ') ||

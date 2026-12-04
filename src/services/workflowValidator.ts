@@ -2,7 +2,12 @@ import { evaluatePermit, isPermitEffectivelyExpired } from '../core';
 import { getEffectiveFacility } from './facilityService';
 import { getStartWindowGraceMinutes, isPermitBeforeStartWindow } from './governance';
 import type { ServiceDeps } from './serviceTypes';
-import { forgeKvsAdapter, getProjectSettings, listProjectPermits } from './storage';
+import {
+  forgeKvsAdapter,
+  getEmergencyStopState,
+  getProjectSettings,
+  listProjectPermits,
+} from './storage';
 
 export interface WorkflowValidatorEvent {
   issue?: {
@@ -70,6 +75,16 @@ export async function evaluateWorkflowTransition(
     if (!permit) {
       // Unconfigured non-PTW Jira issues pass by default (zero-config opt-in)
       return { result: true };
+    }
+
+    const emergencyStop = await getEmergencyStopState(projectKey, storage);
+    if (emergencyStop?.active) {
+      return {
+        result: false,
+        errorMessage: fitValidatorMessage(
+          `SafeGate blocked ${issueKey}: Emergency Stop is active for this project. A Project Admin must acknowledge it in the Control Room before work resumes.`,
+        ),
+      };
     }
 
     if (permit.status !== 'ISSUED') {
