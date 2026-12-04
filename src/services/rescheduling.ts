@@ -142,10 +142,12 @@ export async function applySafeWindow(
     preCheck.simopsStatus === 'RESTRICTED'
       ? 'RESTRICTED slot (requires mitigation controls, checklist re-verification & named supervisor sign-off)'
       : 'verified conflict-free (CLEAR) slot (physical pre-work checklist re-verification required)';
+  const zoneName = facility.zones.find((z) => z.id === proposed.zoneId)?.name;
   const [lastSync] = await Promise.all([
     jira.syncPermitState(normalizedIssueKey, proposed, preCheck, {
       auditEvent: 'RESCHEDULED',
       actorName: resolvedActor,
+      zoneName,
       note: `Previous window ${existing.startTime}–${existing.endTime} moved to ${slotStatusLabel}: ${proposed.startTime}–${proposed.endTime}.`,
     }),
     resyncAffectedNeighbors(

@@ -5,6 +5,7 @@ import type {
   FacilityPresetId,
   PermitRecord,
   ProjectFacilitySettings,
+  StartWindowPolicy,
 } from '../core';
 
 export type { ProjectFacilitySettings } from '../core';
@@ -106,6 +107,13 @@ export function deriveProjectKeyFromIssueKey(issueKey: string): string | null {
   return match ? match[1] : null;
 }
 
+export function normalizeStartWindowPolicy(value: unknown): StartWindowPolicy {
+  if (value === 'STRICT_15M' || value === 'STRICT_30M' || value === 'FLEXIBLE') {
+    return value;
+  }
+  return 'FLEXIBLE';
+}
+
 export async function getProjectSettings(
   projectKey: string,
   storage: StorageAdapter = forgeKvsAdapter,
@@ -126,13 +134,15 @@ export async function getProjectSettings(
         Math.min(180, Number.isFinite(rawBuffer) ? Math.round(rawBuffer) : DEFAULT_BUFFER_MINUTES),
       ),
       allowSingleUserAdminOverride: Boolean(existing.allowSingleUserAdminOverride),
+      startWindowPolicy: normalizeStartWindowPolicy(existing.startWindowPolicy),
     };
   }
   return {
     projectKey: normalized,
-    presetId: 'ENERGY_PLANT',
+    presetId: 'DATA_CENTER',
     bufferMinutes: DEFAULT_BUFFER_MINUTES,
     allowSingleUserAdminOverride: false,
+    startWindowPolicy: 'FLEXIBLE',
     updatedAt: new Date().toISOString(),
   };
 }
@@ -142,7 +152,10 @@ export async function saveProjectSettings(
   presetId: FacilityPresetId,
   bufferMinutes: number = DEFAULT_BUFFER_MINUTES,
   storage: StorageAdapter = forgeKvsAdapter,
-  options: { allowSingleUserAdminOverride?: boolean } = {},
+  options: {
+    allowSingleUserAdminOverride?: boolean;
+    startWindowPolicy?: StartWindowPolicy;
+  } = {},
 ): Promise<ProjectFacilitySettings> {
   const normalized = normalizeProjectKey(projectKey);
   const rawBuffer = Number(bufferMinutes);
@@ -156,6 +169,7 @@ export async function saveProjectSettings(
     presetId,
     bufferMinutes: safeBuffer,
     allowSingleUserAdminOverride: Boolean(options.allowSingleUserAdminOverride),
+    startWindowPolicy: normalizeStartWindowPolicy(options.startWindowPolicy),
     updatedAt: new Date().toISOString(),
   };
   await storage.set(settingsKey(normalized), settings);
@@ -271,12 +285,16 @@ function configAuditKey(projectKey: string): string {
 export interface FacilityConfigAuditEntry {
   timestamp: string;
   actorAccountId: string;
+  actorDisplayName?: string;
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
   nextBufferMinutes: number;
   previousAllowSingleUserAdminOverride?: boolean;
   nextAllowSingleUserAdminOverride?: boolean;
+  previousStartWindowPolicy?: StartWindowPolicy;
+  nextStartWindowPolicy?: StartWindowPolicy;
+  overrideReason?: string;
   topologyVersion?: number;
   zonesChanged?: string[];
   removedRestrictions?: string[];

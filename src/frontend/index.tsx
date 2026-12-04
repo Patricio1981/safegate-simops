@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import ForgeReconciler, {
+  Button,
   Inline,
   LoadingButton,
   SectionMessage,
@@ -32,6 +33,7 @@ const App = () => {
     mitigationNotes,
     allowSelfApprovalOverride,
     showEditor,
+    showJiraReloadHint,
     setShowEditor,
     updateForm,
     setSupervisorSignOff,
@@ -43,6 +45,7 @@ const App = () => {
     handleApplySafeWindow,
     handleApprovePermit,
     handleCancelPermit,
+    handleCloneCancelledPermit,
     toggleChecklistItem,
   } = controller;
 
@@ -98,11 +101,13 @@ const App = () => {
 
       {state.governanceWarning && (
         <SectionMessage
-          appearance="error"
+          appearance={state.governanceWarningCategory === 'EARLY_START' ? 'warning' : 'error'}
           title={
-            state.jiraIssue?.statusCategoryKey === 'indeterminate'
-              ? 'ACTIVE WORK INVALIDATED — SafeGate Governance Alert'
-              : 'Jira Workflow Governance Alert'
+            state.governanceWarningCategory === 'EARLY_START'
+              ? 'Started before the permit window'
+              : state.governanceWarningCategory === 'REVOKED_IN_PROGRESS'
+                ? 'Permit revoked while in progress'
+                : 'In progress without an issued permit'
           }
         >
           <Text>{state.governanceWarning}</Text>
@@ -125,7 +130,14 @@ const App = () => {
 
       {feedback && (
         <SectionMessage appearance={feedback.appearance} title={feedback.title}>
-          <Text>{feedback.body}</Text>
+          <Stack space="space.050">
+            <Text>{feedback.body}</Text>
+            {showJiraReloadHint && (
+              <Text size="small" color="color.text.subtlest">
+                Reload the Jira page to refresh sidebar labels and audit comments.
+              </Text>
+            )}
+          </Stack>
         </SectionMessage>
       )}
 
@@ -161,7 +173,11 @@ const App = () => {
 
       {state.isConfigured && evaluation && permit && (
         <Stack space="space.150">
-          <ConflictAlerts evaluation={evaluation} permit={permit} />
+          <ConflictAlerts
+            evaluation={evaluation}
+            permit={permit}
+            zoneName={state.facility.zones.find((z) => z.id === permit.zoneId)?.name}
+          />
 
           {permit.status !== 'CANCELLED' && (
             <SafeWindowSuggestions
@@ -193,6 +209,21 @@ const App = () => {
           onSave={() => void handleSaveParameters(false)}
           onCancel={() => setShowEditor(false)}
         />
+      )}
+
+      {state.isConfigured && permit && permit.status === 'CANCELLED' && (
+        <SectionMessage appearance="warning" title="Permit Cancelled">
+          <Stack space="space.100">
+            <Text size="small">
+              Create a new permit; cancelled permits cannot be reopened.
+            </Text>
+            <Inline space="space.100">
+              <Button appearance="primary" onClick={handleCloneCancelledPermit}>
+                Clone as New Permit
+              </Button>
+            </Inline>
+          </Stack>
+        </SectionMessage>
       )}
 
       {state.isConfigured && permit && evaluation && permit.status !== 'CANCELLED' && (

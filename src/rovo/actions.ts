@@ -330,7 +330,13 @@ export async function checkPermitSafetyAction(
     const evaluation = redactEvaluationConflicts(rawEvaluation, candidate.issueKey, visibleKeys);
 
     let suggestedSafeWindows: ReturnType<typeof findSafeWindowWithRestrictedFallback> = [];
-    if (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') {
+    const hasPairwiseConflict = evaluation.conflicts.some(
+      (c) => c.source !== 'INTRINSIC_ZONE' && c.source !== 'INTRA_PERMIT',
+    );
+    if (
+      (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') &&
+      hasPairwiseConflict
+    ) {
       const startMs = Date.parse(candidate.startTime);
       const endMs = Date.parse(candidate.endTime);
       const durationMinutes =

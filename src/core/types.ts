@@ -72,11 +72,14 @@ export interface CustomFacilityDocument {
   facility: FacilityConfig;
 }
 
+export type StartWindowPolicy = 'FLEXIBLE' | 'STRICT_15M' | 'STRICT_30M';
+
 export interface ProjectFacilitySettings {
   projectKey: string;
   presetId: FacilityPresetId;
   bufferMinutes: number;
   allowSingleUserAdminOverride?: boolean;
+  startWindowPolicy?: StartWindowPolicy;
   updatedAt: string;
 }
 
@@ -124,6 +127,7 @@ export interface ConflictDetail {
   reason: string;
   overlapStart: string;
   overlapEnd: string;
+  source?: 'PAIRWISE' | 'INTRINSIC_ZONE' | 'INTRA_PERMIT';
 }
 
 export interface PermitEvaluationOptions {

@@ -6,13 +6,19 @@ import { GovernanceAlertsBanner } from './components/GovernanceAlertsBanner';
 import { FacilityTopologyMap } from './components/FacilityTopologyMap';
 import { SimopsMatrix } from './components/SimopsMatrix';
 import { CollisionsPanel } from './components/CollisionsPanel';
+import { ConfigAuditPanel } from './components/ConfigAuditPanel';
 import { PermitInspectorDrawer } from './components/PermitInspectorDrawer';
 import {
   CustomFacilityModal,
   type CustomFacilitySavePayload,
 } from './components/CustomFacilityModal';
-import type { ControlRoomState, FacilityPresetId, SeedDemoResult } from './types';
-import { isSyntheticDemoKey, openJiraIssue } from './utils';
+import type {
+  ControlRoomState,
+  FacilityPresetId,
+  SeedDemoResult,
+  StartWindowPolicy,
+} from './types';
+import { cleanBridgeErrorMessage, isSyntheticDemoKey, openJiraIssue } from './utils';
 
 interface SeedConfirmation {
   presetId: FacilityPresetId;
@@ -46,6 +52,8 @@ export const App: React.FC = () => {
   const [showCustomizeModal, setShowCustomizeModal] = useState<boolean>(false);
   const [isSavingCustom, setIsSavingCustom] = useState<boolean>(false);
   const [customModalError, setCustomModalError] = useState<string | null>(null);
+  const [showOverrideModal, setShowOverrideModal] = useState<boolean>(false);
+  const [overrideReason, setOverrideReason] = useState<string>('');
 
   const loadControlRoom = useCallback(async () => {
     setIsLoading(true);
@@ -54,9 +62,7 @@ export const App: React.FC = () => {
       const data = await callResolver<ControlRoomState>('getControlRoomState');
       setState(data);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to load SafeGate Control Room state.',
-      );
+      setError(cleanBridgeErrorMessage(err, 'Unable to load SafeGate Control Room state.'));
     } finally {
       setIsLoading(false);
     }
@@ -70,7 +76,11 @@ export const App: React.FC = () => {
     async (
       presetId: FacilityPresetId,
       bufferMinutes: number,
-      allowSingleUserAdminOverride?: boolean,
+      options: {
+        allowSingleUserAdminOverride?: boolean;
+        startWindowPolicy?: StartWindowPolicy;
+        overrideReason?: string;
+      } = {},
     ) => {
       setIsUpdatingConfig(true);
       setError(null);
@@ -78,16 +88,20 @@ export const App: React.FC = () => {
         const updated = await callResolver<ControlRoomState>('updateFacilityConfig', {
           presetId,
           bufferMinutes,
-          ...(allowSingleUserAdminOverride !== undefined
-            ? { allowSingleUserAdminOverride }
+          ...(options.allowSingleUserAdminOverride !== undefined
+            ? { allowSingleUserAdminOverride: options.allowSingleUserAdminOverride }
             : {}),
+          ...(options.startWindowPolicy !== undefined
+            ? { startWindowPolicy: options.startWindowPolicy }
+            : {}),
+          ...(options.overrideReason ? { overrideReason: options.overrideReason } : {}),
         });
         setState(updated);
         setSelectedZoneId(null);
+        setShowOverrideModal(false);
+        setOverrideReason('');
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Failed to update facility configuration.',
-        );
+        setError(cleanBridgeErrorMessage(err, 'Failed to update facility configuration.'));
       } finally {
         setIsUpdatingConfig(false);
       }
@@ -105,19 +119,50 @@ export const App: React.FC = () => {
 
   const handleChangeBuffer = useCallback(
     (bufferMinutes: number) => {
-      const currentPreset = state?.settings.presetId ?? 'ENERGY_PLANT';
+      const currentPreset = state?.settings.presetId ?? 'DATA_CENTER';
       void handleUpdateConfig(currentPreset, bufferMinutes);
+    },
+    [state, handleUpdateConfig],
+  );
+
+  const handleChangeStartWindowPolicy = useCallback(
+    (startWindowPolicy: StartWindowPolicy) => {
+      const currentPreset = state?.settings.presetId ?? 'DATA_CENTER';
+      const currentBuffer = state?.settings.bufferMinutes ?? 30;
+      void handleUpdateConfig(currentPreset, currentBuffer, { startWindowPolicy });
     },
     [state, handleUpdateConfig],
   );
 
   const handleToggleAdminOverride = useCallback(
     (enabled: boolean) => {
-      const currentPreset = state?.settings.presetId ?? 'ENERGY_PLANT';
+      if (enabled) {
+        setOverrideReason('');
+        setShowOverrideModal(true);
+        return;
+      }
+      const currentPreset = state?.settings.presetId ?? 'DATA_CENTER';
       const currentBuffer = state?.settings.bufferMinutes ?? 30;
-      void handleUpdateConfig(currentPreset, currentBuffer, enabled);
+      void handleUpdateConfig(currentPreset, currentBuffer, {
+        allowSingleUserAdminOverride: false,
+      });
     },
     [state, handleUpdateConfig],
+  );
+
+  const handleConfirmEnableOverride = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      const trimmed = overrideReason.trim();
+      if (trimmed.length < 3) return;
+      const currentPreset = state?.settings.presetId ?? 'DATA_CENTER';
+      const currentBuffer = state?.settings.bufferMinutes ?? 30;
+      void handleUpdateConfig(currentPreset, currentBuffer, {
+        allowSingleUserAdminOverride: true,
+        overrideReason: trimmed,
+      });
+    },
+    [state, overrideReason, handleUpdateConfig],
   );
 
   const handleSaveCustomFacility = useCallback(async (payload: CustomFacilitySavePayload) => {
@@ -139,7 +184,7 @@ export const App: React.FC = () => {
       }
     } catch (err) {
       setCustomModalError(
-        err instanceof Error ? err.message : 'Failed to save custom facility topology.',
+        cleanBridgeErrorMessage(err, 'Failed to save custom facility topology.'),
       );
     } finally {
       setIsSavingCustom(false);
@@ -169,8 +214,14 @@ export const App: React.FC = () => {
             result.createdIssueKeys.filter((k) => !isSyntheticDemoKey(k)),
           usedRealJiraIssues: result.usedRealJiraIssues,
         });
+        // A17: Re-fetch live Control Room state immediately after seeding so all permits/KPIs stay fresh without navigating away
+        void callResolver<ControlRoomState>('getControlRoomState')
+          .then((fresh) => {
+            if (fresh) setState(fresh);
+          })
+          .catch(() => undefined);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to seed demo facility permits.');
+        setError(cleanBridgeErrorMessage(err, 'Failed to seed demo facility permits.'));
       } finally {
         setSeedingPreset(null);
       }
@@ -280,6 +331,7 @@ export const App: React.FC = () => {
         }}
         onChangePreset={handleChangePreset}
         onChangeBuffer={handleChangeBuffer}
+        onChangeStartWindowPolicy={handleChangeStartWindowPolicy}
         onToggleAdminOverride={handleToggleAdminOverride}
         onSeedDemo={handleSeedDemo}
       />
@@ -376,7 +428,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <KpiStrip kpis={state.kpis} />
+      <KpiStrip kpis={state.kpis} governanceAlerts={state.governanceAlerts} />
 
       <GovernanceAlertsBanner alerts={state.governanceAlerts} />
 
@@ -414,38 +466,87 @@ export const App: React.FC = () => {
       )}
 
       {state.permits.length === 0 ? (
-        <section className="sg-empty-card" aria-label="Zero-Config Onboarding">
-          <div className="sg-empty-badge">ZERO-CONFIG ONBOARDING</div>
-          <h2 className="sg-empty-title">No Permits Configured in {state.projectKey} Yet</h2>
-          <p className="sg-empty-desc">
-            Seed a complete 6-ticket facility shift in one click to inspect live{' '}
-            <strong>PROHIBITED</strong> collisions (same-zone &amp; vertical drop),{' '}
-            <strong>RESTRICTED</strong> adjacency gates, and <strong>CLEAR</strong> permits — or
-            open any Jira issue in this project to configure a permit from the SafeGate issue panel.
-          </p>
-          <div className="sg-empty-actions">
-            <button
-              type="button"
-              className="sg-btn sg-btn-primary sg-btn-lg"
-              disabled={seedingPreset !== null}
-              onClick={() => handleSeedDemo('ENERGY_PLANT')}
-            >
-              {seedingPreset === 'ENERGY_PLANT'
-                ? 'Creating 6 Energy Plant Tickets…'
-                : 'Load Energy Plant Demo (6 Jira Tickets)'}
-            </button>
-            <button
-              type="button"
-              className="sg-btn sg-btn-secondary sg-btn-lg"
-              disabled={seedingPreset !== null}
-              onClick={() => handleSeedDemo('DATA_CENTER')}
-            >
-              {seedingPreset === 'DATA_CENTER'
-                ? 'Creating 6 Data Center Tickets…'
-                : 'Load Data Center Demo (6 Jira Tickets)'}
-            </button>
-          </div>
-        </section>
+        <>
+          <FacilityTopologyMap
+            facility={state.facility}
+            permits={state.permits}
+            evaluations={state.evaluations}
+            briefing={state.briefing}
+            selectedZoneId={selectedZoneId}
+            onSelectZone={setSelectedZoneId}
+          />
+          <section className="sg-empty-card" aria-label="Zero-Config Onboarding">
+            <div className="sg-empty-badge">
+              {state.settings.presetId === 'CUSTOM' ? 'CUSTOM TOPOLOGY READY' : 'GETTING STARTED'}
+            </div>
+            <h2 className="sg-empty-title">No Permits Configured in {state.projectKey} Yet</h2>
+            <p className="sg-empty-desc">
+              {state.settings.presetId === 'CUSTOM'
+                ? 'Your custom site topology is live above. Open any Jira issue in this project and attach the SafeGate SIMOPS panel (Apps icon) to register and evaluate permits against your zones.'
+                : 'Model your own facility zones first, seed a 6-ticket demo shift to inspect live PROHIBITED collisions and RESTRICTED gates, or open any Jira issue to configure a permit from the SafeGate issue panel.'}
+            </p>
+            <div className="sg-empty-actions">
+              <button
+                type="button"
+                className="sg-btn sg-btn-primary sg-btn-lg"
+                disabled={!state.canAdministerProject || isUpdatingConfig || seedingPreset !== null}
+                title={
+                  state.canAdministerProject
+                    ? 'Model your site zones, elevations, and safety restrictions'
+                    : 'Requires Jira Project Administrator permission (ADMINISTER_PROJECTS)'
+                }
+                onClick={() => {
+                  setCustomModalError(null);
+                  setShowCustomizeModal(true);
+                }}
+              >
+                ⚙ Model Your Site (Customize Zones)
+              </button>
+              <button
+                type="button"
+                className="sg-btn sg-btn-secondary sg-btn-lg"
+                disabled={
+                  !state.canAdministerProject ||
+                  state.settings.presetId === 'CUSTOM' ||
+                  seedingPreset !== null
+                }
+                title={
+                  state.settings.presetId === 'CUSTOM'
+                    ? 'Demo Seeder is disabled in CUSTOM mode. Switch to Data Center or Energy Plant preset first.'
+                    : state.canAdministerProject
+                      ? undefined
+                      : 'Requires Jira Project Administrator permission (ADMINISTER_PROJECTS)'
+                }
+                onClick={() => handleSeedDemo('DATA_CENTER')}
+              >
+                {seedingPreset === 'DATA_CENTER'
+                  ? 'Creating 6 Data Center Tickets…'
+                  : 'Load Data Center Demo (6 Jira Tickets)'}
+              </button>
+              <button
+                type="button"
+                className="sg-btn sg-btn-subtle sg-btn-lg"
+                disabled={
+                  !state.canAdministerProject ||
+                  state.settings.presetId === 'CUSTOM' ||
+                  seedingPreset !== null
+                }
+                title={
+                  state.settings.presetId === 'CUSTOM'
+                    ? 'Demo Seeder is disabled in CUSTOM mode. Switch to Data Center or Energy Plant preset first.'
+                    : state.canAdministerProject
+                      ? undefined
+                      : 'Requires Jira Project Administrator permission (ADMINISTER_PROJECTS)'
+                }
+                onClick={() => handleSeedDemo('ENERGY_PLANT')}
+              >
+                {seedingPreset === 'ENERGY_PLANT'
+                  ? 'Creating 6 Energy Plant Tickets…'
+                  : 'Load Energy Plant Demo (6 Jira Tickets)'}
+              </button>
+            </div>
+          </section>
+        </>
       ) : (
         <>
           <FacilityTopologyMap
@@ -479,6 +580,8 @@ export const App: React.FC = () => {
         </>
       )}
 
+      <ConfigAuditPanel entries={state.configAudit ?? []} />
+
       <PermitInspectorDrawer
         permit={selectedPermit}
         evaluation={selectedEvaluation}
@@ -486,6 +589,76 @@ export const App: React.FC = () => {
         onClose={() => setSelectedIssueKey(null)}
         onSelectPermit={(issueKey) => setSelectedIssueKey(issueKey)}
       />
+
+      {showOverrideModal && (
+        <div
+          className="sg-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enable Single-User Admin Override"
+        >
+          <div className="sg-modal-card sg-modal-card-sm">
+            <div className="sg-modal-header">
+              <div>
+                <h2 className="sg-modal-title">Enable Single-User Admin Override</h2>
+                <p className="sg-modal-subtitle">
+                  Four-Eyes Separation of Duties normally requires a second Jira user to issue a
+                  permit. Enabling this waiver allows Project Admins to self-approve with an audited
+                  ADMIN_SELF_APPROVAL_OVERRIDE entry.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="sg-btn sg-btn-secondary"
+                onClick={() => setShowOverrideModal(false)}
+                disabled={isUpdatingConfig}
+              >
+                ✕ Close
+              </button>
+            </div>
+            <form onSubmit={handleConfirmEnableOverride} className="sg-modal-body">
+              <div className="sg-control-group">
+                <label className="sg-control-label" htmlFor="sg-override-reason">
+                  Justification Reason (required, recorded in Configuration Audit Log)
+                </label>
+                <input
+                  id="sg-override-reason"
+                  type="text"
+                  className="sg-input"
+                  required
+                  minLength={3}
+                  maxLength={300}
+                  value={overrideReason}
+                  onChange={(e) => setOverrideReason(e.target.value)}
+                  placeholder="e.g., Single-user sandbox evaluation / Emergency night shift coverage"
+                />
+              </div>
+              <div className="sg-modal-footer">
+                <span className="sg-modal-hint">
+                  This action is recorded with your name and timestamp in Forge KVS.
+                </span>
+                <div className="sg-modal-actions">
+                  <button
+                    type="button"
+                    className="sg-btn sg-btn-secondary"
+                    onClick={() => setShowOverrideModal(false)}
+                    disabled={isUpdatingConfig}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="sg-btn sg-btn-primary"
+                    disabled={isUpdatingConfig || overrideReason.trim().length < 3}
+                  >
+                    {isUpdatingConfig ? 'Enabling…' : 'Confirm & Enable Override'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {showCustomizeModal && (
         <CustomFacilityModal

@@ -9,9 +9,24 @@ import { formatUtcWindow } from './timeUtils';
 interface ConflictAlertsProps {
   evaluation: PermitEvaluationResult;
   permit: PermitRecord;
+  zoneName?: string;
 }
 
-function ConflictIssueKey({ issueKey }: { issueKey: string }) {
+function ConflictIssueKey({
+  issueKey,
+  permitIssueKey,
+  source,
+}: {
+  issueKey: string;
+  permitIssueKey: string;
+  source?: 'PAIRWISE' | 'INTRINSIC_ZONE' | 'INTRA_PERMIT';
+}) {
+  if (source === 'INTRINSIC_ZONE') {
+    return <Lozenge appearance="default">Zone Safety Rule</Lozenge>;
+  }
+  if (source === 'INTRA_PERMIT' || issueKey === permitIssueKey) {
+    return <Lozenge appearance="default">Intra-Permit Rule</Lozenge>;
+  }
   if (isSyntheticDemoKey(issueKey)) {
     return <Lozenge appearance="default">{issueKey}</Lozenge>;
   }
@@ -22,8 +37,20 @@ function ConflictIssueKey({ issueKey }: { issueKey: string }) {
   );
 }
 
-export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({ evaluation, permit }) => {
+export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({
+  evaluation,
+  permit,
+  zoneName,
+}) => {
   const liveExpired = isIssuedPermitExpired(permit, new Date());
+  const zoneLabel = zoneName ? `${zoneName} (${permit.zoneId})` : permit.zoneId;
+  const hasPairwiseProhibited = evaluation.conflicts.some(
+    (c) =>
+      c.severity === 'PROHIBITED' &&
+      c.source !== 'INTRINSIC_ZONE' &&
+      c.source !== 'INTRA_PERMIT' &&
+      c.conflictingIssueKey !== permit.issueKey,
+  );
 
   return (
     <Stack space="space.150">
@@ -66,12 +93,17 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({ evaluation, perm
       {evaluation.simopsStatus === 'PROHIBITED' && (
         <SectionMessage
           appearance="error"
-          title={`PROHIBITED SIMOPS Collision (${evaluation.conflicts.length}) — Permit Cannot Be Issued`}
+          title={
+            hasPairwiseProhibited
+              ? `PROHIBITED SIMOPS Collision (${evaluation.conflicts.length}) — Permit Cannot Be Issued`
+              : `PROHIBITED Zone / Scope Restriction (${evaluation.conflicts.length}) — Permit Cannot Be Issued`
+          }
         >
           <Stack space="space.100">
             <Text>
-              Deterministic engine detected incompatible simultaneous operations. Resolve or
-              reschedule before authorization.
+              {hasPairwiseProhibited
+                ? 'Deterministic engine detected incompatible simultaneous operations. Resolve or reschedule before authorization.'
+                : 'This zone or hazard combination is intrinsically prohibited. Change the facility zone or hazard scope to resolve.'}
             </Text>
             {evaluation.conflicts.map((conflict, index) => (
               <Box
@@ -80,7 +112,11 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({ evaluation, perm
               >
                 <Stack space="space.050">
                   <Inline space="space.100" alignBlock="center" shouldWrap rowSpace="space.050">
-                    <ConflictIssueKey issueKey={conflict.conflictingIssueKey} />
+                    <ConflictIssueKey
+                      issueKey={conflict.conflictingIssueKey}
+                      permitIssueKey={permit.issueKey}
+                      source={conflict.source}
+                    />
                     <Lozenge maxWidth="100%" appearance="removed">
                       {conflict.severity}
                     </Lozenge>
@@ -102,7 +138,7 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({ evaluation, perm
       {evaluation.simopsStatus === 'RESTRICTED' && (
         <SectionMessage
           appearance="warning"
-          title={`RESTRICTED SIMOPS Overlap (${evaluation.conflicts.length}) — Controls & Sign-Off Required`}
+          title={`RESTRICTED SIMOPS Gate (${evaluation.conflicts.length}) — Controls & Sign-Off Required`}
         >
           <Stack space="space.100">
             {evaluation.conflicts.map((conflict, index) => (
@@ -112,7 +148,11 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({ evaluation, perm
               >
                 <Stack space="space.050">
                   <Inline space="space.100" alignBlock="center" shouldWrap rowSpace="space.050">
-                    <ConflictIssueKey issueKey={conflict.conflictingIssueKey} />
+                    <ConflictIssueKey
+                      issueKey={conflict.conflictingIssueKey}
+                      permitIssueKey={permit.issueKey}
+                      source={conflict.source}
+                    />
                     <Lozenge maxWidth="100%" appearance="moved">
                       {conflict.severity}
                     </Lozenge>
@@ -140,7 +180,7 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({ evaluation, perm
             }
           >
             <Text>
-              {`No SIMOPS pair conflicts detected in ${permit.zoneId} or connected adjacent/vertical zones within the ${evaluation.bufferMinutesApplied}-minute safety buffer. Verify all mandatory on-site safety controls before work begins.`}
+              {`No SIMOPS pair conflicts detected in ${zoneLabel} or connected adjacent/vertical zones within the ${evaluation.bufferMinutesApplied}-minute safety buffer. Verify all mandatory on-site safety controls before work begins.`}
             </Text>
           </SectionMessage>
         )}

@@ -18,6 +18,7 @@ import {
   JiraSyncAdapter,
   JiraSyncOptions,
   savePermitParameters,
+  saveProjectSettings,
   seedDemoFacility,
   selectDefaultIssueTypeId,
   updateFacilityConfig,
@@ -67,6 +68,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
       },
     };
     const deps = { storage, jira, now: FIXED_NOW };
+    await saveProjectSettings('OPS', 'ENERGY_PLANT', 30, storage);
     const ndtChecklist = getRequiredChecklist(['PRESSURE_NDT']).map((c) => c.id);
 
     // (f) Demo sentinel sent in resolver payload is ignored; actorAccountId comes strictly from context
@@ -206,6 +208,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
         projectKey: 'OPS',
         presetId: 'ENERGY_PLANT',
         allowSingleUserAdminOverride: true,
+        overrideReason: 'Emergency night shift coverage',
         actorAccountId: 'admin-e',
       },
       deps,
@@ -574,6 +577,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
     const storage = createMemoryStorageAdapter();
     const jira = createNoopJiraSyncAdapter();
     const deps = { storage, jira, now: FIXED_NOW };
+    await saveProjectSettings('ROT', 'ENERGY_PLANT', 30, storage);
     const checklist = getRequiredChecklist(['PRESSURE_NDT']).map((c) => c.id);
 
     // A creates

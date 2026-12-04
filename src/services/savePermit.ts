@@ -145,11 +145,14 @@ export async function savePermitParameters(
           ? boundedString(input.mitigationNotes, 2000)
           : (existing?.mitigationNotes ?? '')),
     assignee: jiraIssue.assigneeDisplayName ?? existing?.assignee,
-    team: boundedString(input.team, 100) || existing?.team || 'Operations Crew',
+    team:
+      input.team !== undefined
+        ? boundedString(input.team, 100)
+        : existing?.team ?? '',
   };
 
-  // Pre-persist evaluation: if an ISSUED permit lost mandatory controls (e.g. unchecked checklist
-  // or removed supervisor sign-off/name/mitigation), automatically downgrade it to PENDING and log an audit event.
+  // Pre-persist evaluation: if an ISSUED permit lost mandatory controls (e.g. scope edit, unchecked checklist,
+  // or removed supervisor sign-off/name/mitigation), automatically revoke it to PENDING and log a REVOKED audit event.
   const simulatedPermits = [
     ...existingPermits.filter((p) => p.issueKey !== normalizedIssueKey),
     updatedPermit,
@@ -166,11 +169,11 @@ export async function savePermitParameters(
       'Named Shift Supervisor identification is required to maintain RESTRICTED SIMOPS authorization.',
     );
   }
-  let autoDowngraded = false;
+  let autoRevoked = existing?.status === 'ISSUED' && updatedPermit.status === 'PENDING';
   if (updatedPermit.status === 'ISSUED' && !preCheckEval.canApprove) {
     updatedPermit.status = 'PENDING';
     updatedPermit.issuedBy = undefined;
-    autoDowngraded = true;
+    autoRevoked = true;
   }
 
   const allPermits = await upsertProjectPermit(normalizedProjectKey, updatedPermit, storage);
@@ -178,28 +181,34 @@ export async function savePermitParameters(
     bufferMinutes: settings.bufferMinutes,
   });
 
-  const downgradeActor = autoDowngraded
+  const revokeActor = autoRevoked
     ? await resolveActorDisplayLabel({
         actorAccountId: input.actorAccountId,
         jira,
         jiraIssue,
       })
     : undefined;
+  const zoneName = facility.zones.find((z) => z.id === updatedPermit.zoneId)?.name;
+  const revokeDetail = scopeChanged
+    ? 'Permit scope (zone, hazards, or shift window) was modified after issuance; physical controls and Four-Eyes sign-off must be re-verified.'
+    : `Mandatory safety controls are no longer satisfied: ${preCheckEval.blockReasons.join(' | ')}`;
 
   const [lastSync] = await Promise.all([
     jira.syncPermitState(
       normalizedIssueKey,
       updatedPermit,
       evaluation,
-      autoDowngraded
+      autoRevoked
         ? {
             auditEvent: 'REVOKED',
-            actorName: downgradeActor,
-            note: `Auto-downgraded from ISSUED to PENDING because mandatory safety controls are no longer satisfied: ${preCheckEval.blockReasons.join(' | ')}`,
+            actorName: revokeActor,
+            note: `Permit REVOKED from ISSUED to PENDING: ${revokeDetail}`,
             isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
+            zoneName,
           }
         : {
             isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
+            zoneName,
           },
     ),
     resyncAffectedNeighbors(
@@ -212,7 +221,7 @@ export async function savePermitParameters(
     ),
   ]);
 
-  return buildIssueState({
+  const builtState = await buildIssueState({
     issueKey: normalizedIssueKey,
     projectKey: normalizedProjectKey,
     permit: updatedPermit,
@@ -224,5 +233,76 @@ export async function savePermitParameters(
     actorAccountId: input.actorAccountId,
     now,
     lastSync,
+  });
+
+  if (invalidatePhysicalVerifications && (existing?.completedChecklistIds.length ?? 0) > 0) {
+    builtState.checklistResetNotice = 'Checklist reset because the permit scope changed.';
+  }
+
+  return builtState;
+}
+
+/**
+ * Persists pre-work checklist progress in Forge KVS without modifying permit scope
+ * or Four-Eyes scope editor history (so refreshing the Jira page preserves checked items).
+ */
+export async function saveChecklistProgress(
+  input: {
+    issueKey: string;
+    projectKey: string;
+    completedChecklistIds: string[];
+    actorAccountId?: string;
+  },
+  deps: ServiceDeps = {},
+): Promise<IssuePermitState> {
+  const storage = deps.storage ?? forgeKvsAdapter;
+  const jira = deps.jira ?? forgeJiraSyncAdapter;
+  const now = deps.now ? deps.now() : new Date();
+
+  const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
+  const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
+  const jiraIssue = await assertIssueEditAccess(
+    jira,
+    normalizedIssueKey,
+    normalizedProjectKey,
+    'update checklist progress',
+  );
+
+  const [settings, existingPermits] = await Promise.all([
+    getProjectSettings(normalizedProjectKey, storage),
+    listProjectPermits(normalizedProjectKey, storage),
+  ]);
+  const facility = await getEffectiveFacility(settings, storage);
+  const existing = existingPermits.find((p) => p.issueKey === normalizedIssueKey);
+  if (!existing) {
+    throw new Error(`Permit ${normalizedIssueKey} is not configured.`);
+  }
+  if (existing.status !== 'PENDING' && existing.status !== 'DRAFT') {
+    throw new Error(
+      `Checklist progress can only be updated while permit status is PENDING (current: ${existing.status}).`,
+    );
+  }
+
+  const validChecklistIds = new Set(getRequiredChecklist(existing.hazards).map((item) => item.id));
+  const filteredCompleted = Array.from(
+    new Set((input.completedChecklistIds ?? []).filter((id) => validChecklistIds.has(id))),
+  );
+  const updated: PermitRecord = {
+    ...existing,
+    completedChecklistIds: filteredCompleted,
+  };
+  const allPermits = await upsertProjectPermit(normalizedProjectKey, updated, storage);
+
+  return buildIssueState({
+    issueKey: normalizedIssueKey,
+    projectKey: normalizedProjectKey,
+    permit: updated,
+    allPermits,
+    facility,
+    settings,
+    jiraIssue,
+    jira,
+    actorAccountId: input.actorAccountId,
+    now,
   });
 }

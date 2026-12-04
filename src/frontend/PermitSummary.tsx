@@ -2,7 +2,7 @@ import React from 'react';
 import { Box, Button, Heading, Inline, Stack, Text } from '@forge/react';
 import type { FacilityConfig, PermitRecord } from '../core';
 import { cardStyle, HAZARD_LABELS } from './constants';
-import { formatUtcWindow } from './timeUtils';
+import { formatLocalWindowPreview, formatUtcWindow } from './timeUtils';
 
 interface PermitSummaryProps {
   permit: PermitRecord;
@@ -17,6 +17,8 @@ export const PermitSummary: React.FC<PermitSummaryProps> = ({
   showEditor,
   onToggleEditor,
 }) => {
+  const localPreview = formatLocalWindowPreview(permit.startTime, permit.endTime);
+  const crewLabel = permit.team && permit.team.trim().length > 0 ? permit.team.trim() : 'Not specified';
   return (
     <Box xcss={cardStyle}>
       <Stack space="space.100">
@@ -37,10 +39,9 @@ export const PermitSummary: React.FC<PermitSummaryProps> = ({
             .join(' · ')}`}
         </Text>
         <Text size="small">
-          {`Window: ${formatUtcWindow(
-            permit.startTime,
-            permit.endTime,
-          )} · Crew: ${permit.team ?? 'Operations Crew'}`}
+          {`Window: ${formatUtcWindow(permit.startTime, permit.endTime)}${
+            localPreview ? ` (Local: ${localPreview})` : ''
+          } · Crew: ${crewLabel}`}
         </Text>
       </Stack>
     </Box>

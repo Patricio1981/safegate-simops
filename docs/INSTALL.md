@@ -1,4 +1,4 @@
-# SafeGate SIMOPS (`v3.5.0`) — Judge Installation & Verification Guide
+# SafeGate SIMOPS (`v3.6.1`) — Judge Installation & Verification Guide
 
 **SafeGate SIMOPS** is a zero-config Atlassian Forge app for **Pre-Permit SIMOPS Coordination & Safety Gates** in Jira Cloud, designed for **data center construction/commissioning, critical facilities, and contractor operations** (with an additional **Industrial Energy & Process Plant** preset). It complements, and never replaces, certified site e-PTW/LOTO systems.
 
@@ -14,16 +14,18 @@
    - `write:jira-work` — sync managed labels (`simops-*`, `ptw-*`, `simops-invalidated`), structured `safegate.simops` property, and audit comments.
    - `storage:app` — store authoritative permit state, facility config, and config audit log in Forge Hosted Storage (KVS).
 4. **No manual custom fields or workflow edits are required** to test the Control Room and Issue Panel.
+   - *Empty Jira site tip:* If creating a brand-new project on an empty site, choose **Software Development → Company-managed** (Kanban or Scrum) so you have full workflow validator support. **Jira Service Management (JSM)** company-managed spaces are also supported for the Issue Panel, Control Room, and workflow validator.
 
 ---
 
 ## 2. Opening the SafeGate Control Room
 
 1. Open any Jira Software or Jira Service Management project (e.g., `PLAT`).
+   - *Note (fresh company-managed projects):* Jira Cloud may not automatically assign the project creator to the **Administrators** project role. To use Project Admin controls (*Customize Zones*, *Facility Preset*, *Safety Buffer*, *Start-Window Policy*, *Single-User Admin Override*, or *Demo Seeder*), verify your account has the **Administrators** role under **Project Settings → Access / People**.
 2. In the left sidebar or top project navigation bar, click **SafeGate Control Room**.
    - *Note (fresh Jira Cloud 2026 projects):* If **SafeGate Control Room** is not pinned in the top project navigation bar yet, click **`+` (Add to navigation)** → **Apps** → **SafeGate Control Room** → **Add to navigation**.
    - *Note (narrow Jira 2026 view):* If the project navigation bar collapses items, click **More** (`More 9+`) → **SafeGate Control Room**.
-3. On a fresh project, SafeGate displays the **Zero-Config Onboarding** screen.
+3. On a fresh project (default preset: **Hyperscale Critical Data Center**), SafeGate displays the live 3D facility map and the onboarding options: **Model Your Site (Customize Zones)** or **Load Data Center Demo**.
 4. Click **Load Data Center Demo** (primary demo preset) — requires Jira `ADMINISTER_PROJECTS`.
    - SafeGate creates 6 real Jira tickets with realistic same-zone, adjacent-zone, and vertical crane drop-zone collisions (`DC_ROOF_CHILLER` above `DC_HALL_A` & `DC_HALL_B`), plus `DC_UPS_ROOM` and `DC_GEN_YARD`.
    - You can also switch presets to **Industrial Energy & Process Plant (`ENERGY_PLANT`)** or configure the post-work safety buffer (`30 min` OSHA 29 CFR 1910.252(a)(2)(iii) baseline, `60 min` NFPA 51B, up to `180 min`).
@@ -44,19 +46,24 @@
 
 ---
 
-## 4. Attaching the Live Server-Side Workflow Validator (Optional Hard Gate)
+## 4. Attaching the Live Server-Side Workflow Validator (Required for Hard Blocking & Strict Start-Window Policy)
+
+> **Important:** Both transition blocking (blocking `PENDING`, `PROHIBITED`, or expired permits) and **Strict Start-Window Policy** (`15 min` / `30 min` early-start blocking) **only block transitions that have the `SafeGate SIMOPS Safety Gate` validator attached**. Without the validator attached, SafeGate surfaces live Governance Alerts in the Issue Panel and Control Room rather than blocking Jira transitions.
 
 To enforce hard server-side transition blocking backed by Forge KVS (immune to manual Jira Issue Property tampering):
 
-1. Go to **Project Settings → Workflows** and edit the active workflow.
-2. Click the transition into active work (e.g., **`To Do → In Progress`** or **`All → In Progress`**).
+1. Go to **Project Settings → Workflows** and edit the active workflow (requires a **company-managed** Jira Software or Jira Service Management project).
+2. Click the transition into active work:
+   - In **Jira Software**, select **`To Do → In Progress`** (or **`All → In Progress`**).
+   - In **Jira Service Management (JSM)**, select the **`Start progress`** transition.
 3. Open **Rules / Validators → Add validator → `SafeGate SIMOPS Safety Gate`**.
 4. Click **Update workflow** to publish.
 5. Verify:
    - A ticket with a `PENDING`, `PROHIBITED`, or expired permit is **blocked** from moving to *In Progress*.
-   - A ticket with an `ISSUED`, conflict-free, non-expired permit **passes**.
+   - A ticket with an `ISSUED`, conflict-free, non-expired permit **passes** under the default **Flexible** Start-Window Policy (while surfacing an early-start Governance Alert in the Issue Panel and Control Room if moved to *In Progress* before `startTime`).
+   - Switching **Start-Window Policy** to **Strict (15 min / 30 min)** in Control Room additionally hard-blocks transitions before the permit's start window opens.
    - Unconfigured non-PTW Jira issues in the same project pass by default (zero-config opt-in).
-   - If an already *In Progress* permit is invalidated (e.g., scope edited or checklist unchecked), SafeGate auto-downgrades it to `PENDING`, applies the `simops-invalidated` label, and displays a prominent **ACTIVE WORK INVALIDATED** alert in the panel.
+   - If an already *In Progress* permit is invalidated (e.g., scope edited or checklist unchecked), SafeGate auto-revokes it to `PENDING`, writes a `REVOKED` audit comment, applies the `simops-invalidated` label, and displays a prominent **ACTIVE WORK INVALIDATED** alert in the panel.
 
 ---
 
@@ -83,7 +90,7 @@ All MCP calls are **100% read-only** (`readOnlyHint: true`, `destructiveHint: fa
 
 ---
 
-## 5. Optional: Customize Your Own Site Topology (`CUSTOM`)
+## 6. Optional: Customize Your Own Site Topology (`CUSTOM`)
 
 1. In the **SafeGate Control Room** (as a Jira Project Administrator), click **⚙ Customize Zones**.
 2. Choose **Start from Preset** (`DATA_CENTER` or `ENERGY_PLANT`), rename the facility (e.g., `Hospital Wing Renovation`), and edit zone names, elevation levels (`ROOF`, `ELEVATED`, `GROUND`, `ISOLATED`), horizontal adjacencies, vertical `Zones Directly Below` links, or intrinsic zone restrictions (up to 12 zones).

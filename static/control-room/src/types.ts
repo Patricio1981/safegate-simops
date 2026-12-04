@@ -11,6 +11,7 @@ import type {
   ProjectFacilitySettings,
   SimopsStatus,
   SiteSafetyBriefing,
+  StartWindowPolicy,
   ValidationError,
   ZoneHazardRestriction,
   ZoneNode,
@@ -30,17 +31,41 @@ export type {
   ProjectFacilitySettings,
   SimopsStatus,
   SiteSafetyBriefing,
+  StartWindowPolicy,
   ValidationError,
   ZoneHazardRestriction,
   ZoneNode,
   ZoneRelation,
 };
 
+export interface PublicConfigAuditEntry {
+  timestamp: string;
+  actorDisplayName: string;
+  previousPresetId: FacilityPresetId;
+  nextPresetId: FacilityPresetId;
+  previousBufferMinutes: number;
+  nextBufferMinutes: number;
+  previousAllowSingleUserAdminOverride?: boolean;
+  nextAllowSingleUserAdminOverride?: boolean;
+  previousStartWindowPolicy?: StartWindowPolicy;
+  nextStartWindowPolicy?: StartWindowPolicy;
+  overrideReason?: string;
+  topologyVersion?: number;
+  zonesChanged?: string[];
+  removedRestrictions?: string[];
+}
+
+export type GovernanceAlertCategory =
+  | 'NO_ISSUED_PERMIT'
+  | 'EARLY_START'
+  | 'REVOKED_IN_PROGRESS';
+
 export interface GovernanceAlert {
   issueKey: string;
   jiraStatusName: string;
   permitStatus: PermitLifecycleStatus;
   simopsStatus: SimopsStatus;
+  category?: GovernanceAlertCategory;
   message: string;
 }
 
@@ -64,6 +89,7 @@ export interface ControlRoomState {
   referencedZoneIds?: string[];
   activeZoneIds?: string[];
   presets?: Record<BuiltInFacilityPresetId, FacilityConfig>;
+  configAudit?: PublicConfigAuditEntry[];
   permits: PermitRecord[];
   unmappedPermits?: PermitRecord[];
   topologyUpdateWarning?: string;

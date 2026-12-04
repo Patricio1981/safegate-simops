@@ -237,6 +237,7 @@ export async function seedDemoFacility(
   ]);
   const preservedBufferMinutes = currentSettings.bufferMinutes;
   const preservedAdminOverride = Boolean(currentSettings.allowSingleUserAdminOverride);
+  const preservedStartWindowPolicy = currentSettings.startWindowPolicy ?? 'FLEXIBLE';
   const previousFacility = await getEffectiveFacility(currentSettings, storage);
 
   // Sync any replaced real Jira demo permits as CANCELLED so no orphaned issues keep canTransition:true
@@ -262,7 +263,10 @@ export async function seedDemoFacility(
     builtInPresetId,
     preservedBufferMinutes,
     storage,
-    { allowSingleUserAdminOverride: preservedAdminOverride },
+    {
+      allowSingleUserAdminOverride: preservedAdminOverride,
+      startWindowPolicy: preservedStartWindowPolicy,
+    },
   );
   const facility = await getEffectiveFacility(
     {

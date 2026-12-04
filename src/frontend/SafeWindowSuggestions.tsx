@@ -2,7 +2,7 @@ import React from 'react';
 import { Box, Heading, Inline, LoadingButton, Lozenge, Stack, Text } from '@forge/react';
 import type { SafeWindowSlot } from '../core';
 import { cardStyle } from './constants';
-import { formatUtcWindow } from './timeUtils';
+import { formatLocalWindowPreview, formatUtcWindow } from './timeUtils';
 
 interface SafeWindowSuggestionsProps {
   slots: SafeWindowSlot[];
@@ -27,31 +27,41 @@ export const SafeWindowSuggestions: React.FC<SafeWindowSuggestionsProps> = ({
           Computed deterministically across target, adjacent, and vertical zones with buffer.
           RESTRICTED slots still require mitigation controls and named supervisor sign-off.
         </Text>
-        {slots.map((slot) => (
-          <Inline
-            key={slot.startTime}
-            spread="space-between"
-            alignBlock="center"
-            shouldWrap
-            rowSpace="space.100"
-          >
-            <Inline space="space.100" alignBlock="center" shouldWrap rowSpace="space.050">
-              <Text>{formatUtcWindow(slot.startTime, slot.endTime)}</Text>
-              <Lozenge appearance={slot.simopsStatus === 'CLEAR' ? 'success' : 'moved'}>
-                {slot.simopsStatus}
-              </Lozenge>
-            </Inline>
-            <LoadingButton
-              appearance="primary"
-              spacing="compact"
-              isLoading={busyAction === `window:${slot.startTime}`}
-              isDisabled={busyAction !== null}
-              onClick={() => onApply(slot.startTime, slot.endTime)}
+        {slots.map((slot) => {
+          const localPreview = formatLocalWindowPreview(slot.startTime, slot.endTime);
+          return (
+            <Inline
+              key={slot.startTime}
+              spread="space-between"
+              alignBlock="center"
+              shouldWrap
+              rowSpace="space.100"
             >
-              Apply Safe Window
-            </LoadingButton>
-          </Inline>
-        ))}
+              <Stack space="space.025">
+                <Inline space="space.100" alignBlock="center" shouldWrap rowSpace="space.050">
+                  <Text>{formatUtcWindow(slot.startTime, slot.endTime)}</Text>
+                  <Lozenge appearance={slot.simopsStatus === 'CLEAR' ? 'success' : 'moved'}>
+                    {slot.simopsStatus}
+                  </Lozenge>
+                </Inline>
+                {localPreview && (
+                  <Text size="small" color="color.text.subtlest">
+                    {`Local: ${localPreview}`}
+                  </Text>
+                )}
+              </Stack>
+              <LoadingButton
+                appearance="primary"
+                spacing="compact"
+                isLoading={busyAction === `window:${slot.startTime}`}
+                isDisabled={busyAction !== null}
+                onClick={() => onApply(slot.startTime, slot.endTime)}
+              >
+                Apply Safe Window
+              </LoadingButton>
+            </Inline>
+          );
+        })}
       </Stack>
     </Box>
   );

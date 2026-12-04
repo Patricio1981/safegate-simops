@@ -200,3 +200,59 @@
   display: flex;
   gap: 8px;
 }
+
+.sg-modal-card-sm {
+  width: min(560px, 100%);
+}
+
+.sg-chip-orphan {
+  border-color: #de350b;
+  background: #ffebe6;
+  color: #bf2600;
+  font-weight: 600;
+}
+
+.sg-toggle-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sg-select:disabled,
+.sg-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.sg-audit-panel {
+  margin-top: 16px;
+}
+
+.sg-audit-body {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.sg-audit-table td {
+  font-size: 12px;
+  vertical-align: top;
+}
+
+.sg-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: nowrap;
+}
+
+.sg-control-hint {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: #5e6c84;
+  max-width: 240px;
+}
+
+.sg-governance-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

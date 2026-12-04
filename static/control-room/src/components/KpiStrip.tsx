@@ -1,11 +1,26 @@
 import React from 'react';
-import type { ControlRoomKpis } from '../types';
+import type { ControlRoomKpis, GovernanceAlert } from '../types';
 
 interface KpiStripProps {
   kpis: ControlRoomKpis;
+  governanceAlerts?: GovernanceAlert[];
 }
 
-export const KpiStrip: React.FC<KpiStripProps> = ({ kpis }) => {
+function summarizeGovernanceKpi(alerts: GovernanceAlert[], count: number): string {
+  if (count === 0) return 'All Jira statuses compliant';
+  const revoked = alerts.filter((a) => a.category === 'REVOKED_IN_PROGRESS').length;
+  const noIssued = alerts.filter(
+    (a) => !a.category || a.category === 'NO_ISSUED_PERMIT',
+  ).length;
+  const early = alerts.filter((a) => a.category === 'EARLY_START').length;
+  const parts: string[] = [];
+  if (revoked > 0) parts.push(`${revoked} revoked in progress`);
+  if (noIssued > 0) parts.push(`${noIssued} without issued permit`);
+  if (early > 0) parts.push(`${early} started early`);
+  return parts.length > 0 ? parts.join(' · ') : 'Review governance alerts';
+}
+
+export const KpiStrip: React.FC<KpiStripProps> = ({ kpis, governanceAlerts = [] }) => {
   return (
     <section className="sg-kpi-strip" aria-label="Control Room Key Performance Indicators">
       <article className="sg-kpi-card sg-kpi-neutral">
@@ -58,9 +73,7 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ kpis }) => {
         <div className="sg-kpi-label">Governance Alerts</div>
         <div className="sg-kpi-value">{kpis.governanceAlerts}</div>
         <div className="sg-kpi-meta">
-          {kpis.governanceAlerts > 0
-            ? 'Jira In Progress without PTW!'
-            : 'All Jira statuses compliant'}
+          {summarizeGovernanceKpi(governanceAlerts, kpis.governanceAlerts)}
         </div>
       </article>
     </section>

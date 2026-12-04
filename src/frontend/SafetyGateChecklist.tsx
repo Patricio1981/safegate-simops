@@ -69,6 +69,13 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
   );
   const canAdminOverrideSelf = Boolean(fourEyes?.canAdminSelfApprove);
   const fourEyesReady = !isFourEyesBlocked || (canAdminOverrideSelf && allowSelfApprovalOverride);
+  const hasPairwiseProhibited = evaluation.conflicts.some(
+    (c) =>
+      c.severity === 'PROHIBITED' &&
+      c.source !== 'INTRINSIC_ZONE' &&
+      c.source !== 'INTRA_PERMIT' &&
+      c.conflictingIssueKey !== permit.issueKey,
+  );
   const canClickApprove =
     permit.status !== 'ISSUED' &&
     permit.status !== 'CANCELLED' &&
@@ -193,7 +200,9 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
                 ? evaluation.blockReasons.join(' ') ||
                   'Resolve the permit validation errors before issuing.'
                 : evaluation.simopsStatus === 'PROHIBITED'
-                  ? 'Hard safety block: PROHIBITED collisions cannot be overridden. Apply a safe window first.'
+                  ? hasPairwiseProhibited
+                    ? 'Hard safety block: PROHIBITED collisions cannot be overridden. Apply a safe window first.'
+                    : 'Hard safety block: intrinsic zone or intra-permit prohibition cannot be resolved by rescheduling. Change the facility zone or hazard scope.'
                   : !allChecklistDone
                     ? 'Complete every mandatory pre-work checklist item to enable permit issuance.'
                     : !restrictedReady

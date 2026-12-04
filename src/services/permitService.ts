@@ -21,15 +21,17 @@ export { DEMO_BLUEPRINTS, seedDemoFacility } from './demoBlueprints';
 export { inferDraftFromIssueTitle, roundToNextHourUtc } from './draftInference';
 export {
   boundedString,
+  classifyGovernanceWarning,
   computeGovernanceWarning,
   isIssuedPermitExpired,
   isSyntheticDemoKey,
 } from './governance';
+export type { ClassifiedGovernanceWarning, GovernanceAlertCategory } from './governance';
 export { clampEarliestStartToNow, findSafeWindowWithRestrictedFallback } from './safeWindows';
 export { getEffectiveFacility } from './facilityService';
 export { DEMO_REQUESTER_SENTINEL, getFourEyesActors, sanitizeActorAccountId } from './fourEyes';
 export { buildIssueState, getIssuePermitState, resyncAffectedNeighbors } from './issueState';
-export { savePermitParameters } from './savePermit';
+export { saveChecklistProgress, savePermitParameters } from './savePermit';
 export { approveAndIssuePermit } from './issuePermit';
 export { applySafeWindow } from './rescheduling';
 export { cancelPermit } from './cancelPermit';

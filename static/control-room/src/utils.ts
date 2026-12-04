@@ -51,6 +51,48 @@ export function formatUtcTime(iso: string): string {
   return `${hh}:${mm}`;
 }
 
+export function cleanBridgeErrorMessage(err: unknown, fallback = 'Operation failed.'): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const cleaned = raw
+    .replace(/^There was an error invoking the function\s*[-–:]\s*/i, '')
+    .trim();
+  return cleaned || fallback;
+}
+
+export function formatLocalWindowPreview(startIso: string, endIso: string): string | null {
+  const s = new Date(startIso);
+  const e = new Date(endIso);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) {
+    return null;
+  }
+  try {
+    const tzName =
+      new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
+        .formatToParts(s)
+        .find((part) => part.type === 'timeZoneName')?.value ?? 'Local';
+    const formatIsoLocalDate = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+    const timeFmt = new Intl.DateTimeFormat('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const sDate = formatIsoLocalDate(s);
+    const eDate = formatIsoLocalDate(e);
+    const sTime = timeFmt.format(s);
+    const eTime = timeFmt.format(e);
+    return sDate === eDate
+      ? `${sDate} ${sTime}–${eTime} ${tzName}`
+      : `${sDate} ${sTime} – ${eDate} ${eTime} ${tzName}`;
+  } catch {
+    return null;
+  }
+}
+
 export function formatUtcWindow(startIso: string, endIso: string): string {
   const startMs = Date.parse(startIso);
   const endMs = Date.parse(endIso);
@@ -59,28 +101,18 @@ export function formatUtcWindow(startIso: string, endIso: string): string {
   }
   const s = new Date(startMs);
   const e = new Date(endMs);
-  const sameDay =
-    s.getUTCFullYear() === e.getUTCFullYear() &&
-    s.getUTCMonth() === e.getUTCMonth() &&
-    s.getUTCDate() === e.getUTCDate();
-
-  const dateFmt = (d: Date) => {
-    const mon = d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
-    const day = String(d.getUTCDate()).padStart(2, '0');
-    return `${mon} ${day}`;
-  };
-
-  if (sameDay) {
-    return `${dateFmt(s)}, ${formatUtcTime(startIso)}–${formatUtcTime(endIso)} UTC`;
+  const dateFmt = (d: Date) => d.toISOString().slice(0, 10);
+  const sDate = dateFmt(s);
+  const eDate = dateFmt(e);
+  if (sDate === eDate) {
+    return `${sDate} ${formatUtcTime(startIso)}–${formatUtcTime(endIso)} UTC`;
   }
-  return `${dateFmt(s)} ${formatUtcTime(startIso)} – ${dateFmt(e)} ${formatUtcTime(endIso)} UTC`;
+  return `${sDate} ${formatUtcTime(startIso)} – ${eDate} ${formatUtcTime(endIso)} UTC`;
 }
 
 export function formatUtcDateLabel(ms: number): string {
   const d = new Date(ms);
-  const mon = d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${mon} ${day}, ${d.getUTCFullYear()} UTC`;
+  return `${d.toISOString().slice(0, 10)} UTC`;
 }
 
 export function getLocalTimezoneBadge(now: Date = new Date()): string {

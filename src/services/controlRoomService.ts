@@ -9,19 +9,22 @@ import {
   isBuiltInPresetId,
   isPermitEffectivelyExpired,
   PermitRecord,
+  StartWindowPolicy,
   validateFacilityConfig,
 } from '../core';
 import { getEffectiveFacility } from './facilityService';
-import { computeGovernanceWarning, isIssuedPermitExpired } from './governance';
+import { boundedString, classifyGovernanceWarning, isIssuedPermitExpired } from './governance';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { assertProjectPermission } from './permissions';
-import type { ControlRoomState, ServiceDeps } from './serviceTypes';
+import type { ControlRoomState, PublicConfigAuditEntry, ServiceDeps } from './serviceTypes';
 import {
   appendConfigAuditEntry,
   forgeKvsAdapter,
   getCustomFacility,
   getProjectSettings,
+  listConfigAuditEntries,
   listProjectPermits,
+  normalizeStartWindowPolicy,
   saveCustomFacility,
   saveProjectSettings,
   upsertProjectPermit,
@@ -43,13 +46,15 @@ export async function getControlRoomState(
   const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
   await assertProjectPermission(jira, normalizedProjectKey, 'BROWSE_PROJECTS');
 
-  const [settings, allPermits, canAdministerProject, customDoc] = await Promise.all([
+  const [settings, allPermits, canAdministerProject, customDoc, rawConfigAudit] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
     listProjectPermits(normalizedProjectKey, storage),
     jira.checkProjectPermission(normalizedProjectKey, 'ADMINISTER_PROJECTS'),
     getCustomFacility(normalizedProjectKey, storage),
+    listConfigAuditEntries(normalizedProjectKey, storage),
   ]);
   const facility = await getEffectiveFacility(settings, storage);
+  const zoneNameById = new Map(facility.zones.map((z) => [z.id, z.name]));
 
   // Evaluate SIMOPS across ALL active permits in KVS first so physical safety never drops
   // hidden/restricted hazards, then enforce Jira Issue Security Level visibility on outputs.
@@ -89,10 +94,11 @@ export async function getControlRoomState(
   );
 
   const governanceAlerts: ControlRoomState['governanceAlerts'] = [];
+  const nowMsForAlerts = now.getTime();
   for (const permit of visiblePermits) {
     const liveStatus = jiraStatusMap[permit.issueKey];
     if (!liveStatus) continue;
-    const warning = computeGovernanceWarning(
+    const classified = classifyGovernanceWarning(
       permit,
       evaluations[permit.issueKey],
       {
@@ -105,14 +111,20 @@ export async function getControlRoomState(
         assigneeDisplayName: permit.assignee ?? null,
       },
       now,
+      {
+        startWindowPolicy: settings.startWindowPolicy,
+        zoneName: zoneNameById.get(permit.zoneId),
+      },
     );
-    if (warning) {
+    if (classified) {
+      const liveExpired = isPermitEffectivelyExpired(permit, nowMsForAlerts);
       governanceAlerts.push({
         issueKey: permit.issueKey,
         jiraStatusName: liveStatus.statusName,
         permitStatus: isIssuedPermitExpired(permit, now) ? 'EXPIRED' : permit.status,
-        simopsStatus: evaluations[permit.issueKey].simopsStatus,
-        message: warning,
+        simopsStatus: liveExpired ? 'INVALID' : evaluations[permit.issueKey].simopsStatus,
+        category: classified.category,
+        message: classified.message,
       });
     }
   }
@@ -189,6 +201,23 @@ export async function getControlRoomState(
     ),
   ).sort();
 
+  const configAudit: PublicConfigAuditEntry[] = rawConfigAudit.slice(0, 25).map((entry) => ({
+    timestamp: entry.timestamp,
+    actorDisplayName: entry.actorDisplayName || 'Project Admin',
+    previousPresetId: entry.previousPresetId,
+    nextPresetId: entry.nextPresetId,
+    previousBufferMinutes: entry.previousBufferMinutes,
+    nextBufferMinutes: entry.nextBufferMinutes,
+    previousAllowSingleUserAdminOverride: entry.previousAllowSingleUserAdminOverride,
+    nextAllowSingleUserAdminOverride: entry.nextAllowSingleUserAdminOverride,
+    previousStartWindowPolicy: entry.previousStartWindowPolicy,
+    nextStartWindowPolicy: entry.nextStartWindowPolicy,
+    overrideReason: entry.overrideReason,
+    topologyVersion: entry.topologyVersion,
+    zonesChanged: entry.zonesChanged,
+    removedRestrictions: entry.removedRestrictions,
+  }));
+
   return {
     projectKey: normalizedProjectKey,
     canAdministerProject,
@@ -200,6 +229,7 @@ export async function getControlRoomState(
     referencedZoneIds,
     activeZoneIds,
     presets: FACILITY_PRESETS,
+    configAudit,
     permits: visiblePermits,
     unmappedPermits,
     evaluations,
@@ -224,6 +254,8 @@ export async function updateFacilityConfig(
     presetId: FacilityPresetId;
     bufferMinutes?: number;
     allowSingleUserAdminOverride?: boolean;
+    startWindowPolicy?: StartWindowPolicy;
+    overrideReason?: string;
     actorAccountId?: string;
   },
   deps: ServiceDeps = {},
@@ -265,10 +297,10 @@ export async function updateFacilityConfig(
     }
     if (orphanedByZone.size > 0) {
       const details = Array.from(orphanedByZone.entries())
-        .map(([zId, keys]) => `${zId} (${keys.join(', ')})`)
+        .map(([zId, keys]) => `${zId}: ${keys.join(', ')}`)
         .join('; ');
       throw new Error(
-        `Cannot switch facility to "${targetFacility.name}" while active permit(s) reference zone(s) not present in the target topology: ${details}. Cancel or reassign them first.`,
+        `Cannot switch to "${targetFacility.name}": active permits use unmapped zones (${details}). Cancel or reassign them first.`,
       );
     }
   }
@@ -278,21 +310,41 @@ export async function updateFacilityConfig(
     input.allowSingleUserAdminOverride !== undefined
       ? Boolean(input.allowSingleUserAdminOverride)
       : previousOverride;
+  const previousStartWindowPolicy = normalizeStartWindowPolicy(currentSettings.startWindowPolicy);
+  const nextStartWindowPolicy =
+    input.startWindowPolicy !== undefined
+      ? normalizeStartWindowPolicy(input.startWindowPolicy)
+      : previousStartWindowPolicy;
+  const overrideReason = boundedString(input.overrideReason, 300);
+  if (!previousOverride && nextOverride && overrideReason.length < 3) {
+    throw new Error(
+      'An explicit justification reason (at least 3 characters) is required to enable Single-User Admin Override.',
+    );
+  }
+  const actorDisplayName = input.actorAccountId
+    ? await resolveActorDisplayLabel({ actorAccountId: input.actorAccountId, jira })
+    : 'Project Admin';
+
   await Promise.all([
     saveProjectSettings(normalizedProjectKey, input.presetId, nextBufferMinutes, storage, {
       allowSingleUserAdminOverride: nextOverride,
+      startWindowPolicy: nextStartWindowPolicy,
     }),
     appendConfigAuditEntry(
       normalizedProjectKey,
       {
         timestamp: now.toISOString(),
         actorAccountId: input.actorAccountId?.trim() || 'unknown-admin',
+        actorDisplayName,
         previousPresetId: currentSettings.presetId,
         nextPresetId: input.presetId,
         previousBufferMinutes: currentSettings.bufferMinutes,
         nextBufferMinutes,
         previousAllowSingleUserAdminOverride: previousOverride,
         nextAllowSingleUserAdminOverride: nextOverride,
+        previousStartWindowPolicy,
+        nextStartWindowPolicy,
+        ...(overrideReason ? { overrideReason } : {}),
       },
       storage,
     ),
@@ -417,6 +469,10 @@ export async function updateCustomFacility(
     }
   }
 
+  const actorLabel = input.actorAccountId
+    ? await resolveActorDisplayLabel({ actorAccountId: input.actorAccountId, jira })
+    : 'Project Admin';
+
   const nextVersion = (existingCustomDoc?.version ?? 0) + 1;
   await Promise.all([
     saveCustomFacility(
@@ -434,19 +490,25 @@ export async function updateCustomFacility(
       'CUSTOM',
       currentSettings.bufferMinutes,
       storage,
-      { allowSingleUserAdminOverride: Boolean(currentSettings.allowSingleUserAdminOverride) },
+      {
+        allowSingleUserAdminOverride: Boolean(currentSettings.allowSingleUserAdminOverride),
+        startWindowPolicy: normalizeStartWindowPolicy(currentSettings.startWindowPolicy),
+      },
     ),
     appendConfigAuditEntry(
       normalizedProjectKey,
       {
         timestamp: now.toISOString(),
         actorAccountId: input.actorAccountId?.trim() || 'unknown-admin',
+        actorDisplayName: actorLabel,
         previousPresetId: currentSettings.presetId,
         nextPresetId: 'CUSTOM',
         previousBufferMinutes: currentSettings.bufferMinutes,
         nextBufferMinutes: currentSettings.bufferMinutes,
         previousAllowSingleUserAdminOverride: Boolean(currentSettings.allowSingleUserAdminOverride),
         nextAllowSingleUserAdminOverride: Boolean(currentSettings.allowSingleUserAdminOverride),
+        previousStartWindowPolicy: normalizeStartWindowPolicy(currentSettings.startWindowPolicy),
+        nextStartWindowPolicy: normalizeStartWindowPolicy(currentSettings.startWindowPolicy),
         topologyVersion: nextVersion,
         zonesChanged,
         ...(removedRestrictions.length > 0
@@ -465,9 +527,7 @@ export async function updateCustomFacility(
   // any ISSUED permit that is no longer approvable (e.g. new adjacency creates PROHIBITED).
   let latestPermits = await listProjectPermits(normalizedProjectKey, storage);
   const nowMs = now.getTime();
-  const actorLabel = input.actorAccountId
-    ? await resolveActorDisplayLabel({ actorAccountId: input.actorAccountId, jira })
-    : 'Project Admin';
+  const nextZoneNameById = new Map(validation.facility.zones.map((z) => [z.id, z.name]));
 
   const downgradedKeys = new Set<string>();
   const revocationFailures: string[] = [];
@@ -503,7 +563,8 @@ export async function updateCustomFacility(
           await jira.syncPermitState(permit.issueKey, downgraded, postEval, {
             auditEvent: 'REVOKED',
             actorName: actorLabel,
-            note: `Auto-downgraded from ISSUED to PENDING after custom facility topology update (v${nextVersion}): ${reasons.join(' | ')}`,
+            zoneName: nextZoneNameById.get(permit.zoneId),
+            note: `Permit REVOKED from ISSUED to PENDING after custom facility topology update (v${nextVersion}): ${reasons.join(' | ')}`,
           });
         }
       }

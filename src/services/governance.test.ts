@@ -14,6 +14,7 @@ import { approveAndIssuePermit, savePermitParameters } from './permitService';
 import {
   createMemoryStorageAdapter,
   listConfigAuditEntries,
+  saveProjectSettings,
   upsertProjectPermit,
 } from './storage';
 import { evaluateWorkflowTransition } from './workflowValidator';
@@ -25,6 +26,7 @@ const FUTURE_END = '2026-12-03T12:00:00.000Z';
 describe('PTW governance, auto-revocation, admin permissions, and input resilience', () => {
   it('live KVS workflow validator blocks pending, blocked, and expired ISSUED permits while passing unconfigured and valid ISSUED issues', async () => {
     const storage = createMemoryStorageAdapter();
+    await saveProjectSettings('OPS', 'ENERGY_PLANT', 30, storage);
     const hotChecklist = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);
 
     // 1. Unconfigured issue passes opt-in
@@ -105,6 +107,7 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
       },
     };
     const deps = { storage, jira, now: () => NOW };
+    await saveProjectSettings('OPS', 'ENERGY_PLANT', 30, storage);
     const hotChecklist = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);
 
     await savePermitParameters(
@@ -177,20 +180,24 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
       ),
     ).rejects.toThrow(/ADMINISTER_PROJECTS/);
 
-    // Admin config update succeeds and writes KVS config audit entry
+    // Admin config update succeeds and writes KVS config audit entry (default preset is DATA_CENTER)
     await updateFacilityConfig(
-      { projectKey: 'OPS', presetId: 'DATA_CENTER', bufferMinutes: 60, actorAccountId: 'admin-1' },
+      { projectKey: 'OPS', presetId: 'ENERGY_PLANT', bufferMinutes: 60, actorAccountId: 'admin-1' },
       { storage, jira: baseJira, now: () => NOW },
     );
     const auditLog = await listConfigAuditEntries('OPS', storage);
     expect(auditLog).toHaveLength(1);
     expect(auditLog[0]).toMatchObject({
       actorAccountId: 'admin-1',
-      previousPresetId: 'ENERGY_PLANT',
-      nextPresetId: 'DATA_CENTER',
+      previousPresetId: 'DATA_CENTER',
+      nextPresetId: 'ENERGY_PLANT',
       previousBufferMinutes: 30,
       nextBufferMinutes: 60,
     });
+    await updateFacilityConfig(
+      { projectKey: 'OPS', presetId: 'DATA_CENTER', bufferMinutes: 60, actorAccountId: 'admin-1' },
+      { storage, jira: baseJira, now: () => NOW },
+    );
 
     // Real non-demo permit blocks destructive demo seeding server-side
     await savePermitParameters(
@@ -217,6 +224,7 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
     const storage = createMemoryStorageAdapter();
     const baseJira = createNoopJiraSyncAdapter();
     const deps = { storage, jira: baseJira, now: () => NOW };
+    await saveProjectSettings('OPS', 'ENERGY_PLANT', 30, storage);
     const checklist = getRequiredChecklist(['PRESSURE_NDT']).map((c) => c.id);
 
     await savePermitParameters(

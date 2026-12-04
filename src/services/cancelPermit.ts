@@ -59,10 +59,12 @@ export async function cancelPermit(
     bufferMinutes: settings.bufferMinutes,
   });
 
+  const zoneName = facility.zones.find((z) => z.id === cancelled.zoneId)?.name;
   const [lastSync] = await Promise.all([
     jira.syncPermitState(normalizedIssueKey, cancelled, evaluation, {
       auditEvent: 'CANCELLED',
       actorName: resolvedActor,
+      zoneName,
       note: boundedString(input.reason, 500) || 'Permit revoked from SafeGate panel.',
     }),
     resyncAffectedNeighbors(

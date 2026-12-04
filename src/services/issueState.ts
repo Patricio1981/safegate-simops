@@ -13,7 +13,7 @@ import {
   getFourEyesActors,
   sanitizeActorAccountId,
 } from './fourEyes';
-import { boundedString, computeGovernanceWarning } from './governance';
+import { boundedString, classifyGovernanceWarning } from './governance';
 import {
   forgeJiraSyncAdapter,
   JiraIssueSnapshot,
@@ -162,7 +162,13 @@ export async function buildIssueState(params: {
   }
 
   let safeWindows: SafeWindowSlot[] = [];
-  if (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') {
+  const hasPairwiseConflict = evaluation.conflicts.some(
+    (c) => c.source !== 'INTRINSIC_ZONE' && c.source !== 'INTRA_PERMIT',
+  );
+  if (
+    (evaluation.simopsStatus === 'PROHIBITED' || evaluation.simopsStatus === 'RESTRICTED') &&
+    hasPairwiseConflict
+  ) {
     const startMs = Date.parse(permit.startTime);
     const endMs = Date.parse(permit.endTime);
     const durationMinutes =
@@ -185,7 +191,11 @@ export async function buildIssueState(params: {
     );
   }
 
-  const governanceWarning = computeGovernanceWarning(permit, evaluation, jiraIssue, now);
+  const permitZoneName = facility.zones.find((z) => z.id === permit.zoneId)?.name;
+  const classifiedWarning = classifyGovernanceWarning(permit, evaluation, jiraIssue, now, {
+    startWindowPolicy: settings.startWindowPolicy,
+    zoneName: permitZoneName,
+  });
 
   return {
     issueKey,
@@ -198,7 +208,8 @@ export async function buildIssueState(params: {
     facility,
     settings,
     jiraIssue,
-    governanceWarning,
+    governanceWarning: classifiedWarning?.message ?? null,
+    governanceWarningCategory: classifiedWarning?.category ?? null,
     fourEyes,
     totalProjectPermits: allPermits.length,
     lastSync,

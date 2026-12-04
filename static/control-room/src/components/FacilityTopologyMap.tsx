@@ -114,8 +114,11 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
 
       tier.zones.forEach((zone, idx) => {
         const zonePermits = activePermits.filter((p) => p.zoneId === zone.id);
+        const isRedZone = redZoneSet.has(zone.id);
         let tone: ZoneTone = 'idle';
-        if (zonePermits.length > 0) {
+        if (isRedZone) {
+          tone = 'prohibited';
+        } else if (zonePermits.length > 0) {
           const hasProhibited = zonePermits.some(
             (p) => evaluations[p.issueKey]?.simopsStatus === 'PROHIBITED',
           );
@@ -136,7 +139,7 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
           cy: nodeY + NODE_H / 2,
           tone,
           permitCount: zonePermits.length,
-          isRedZone: redZoneSet.has(zone.id),
+          isRedZone,
         };
         nodeMap.set(zone.id, layout);
         layoutNodes.push(layout);

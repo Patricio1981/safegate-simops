@@ -187,10 +187,12 @@ export async function approveAndIssuePermit(
     };
   }
 
+  const zoneName = facility.zones.find((z) => z.id === issuedPermit.zoneId)?.name;
   const [lastSync] = await Promise.all([
     jira.syncPermitState(normalizedIssueKey, issuedPermit, postWriteEvaluation, {
       auditEvent: 'ISSUED',
       actorName: resolvedActor,
+      zoneName,
       note: usedAdminSelfApprovalOverride
         ? 'ADMIN_SELF_APPROVAL_OVERRIDE: Issued by requester under explicit Project Admin single-user override.'
         : undefined,

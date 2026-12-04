@@ -1,4 +1,4 @@
-import type { PermitEvaluationResult, PermitRecord } from '../core';
+import type { PermitEvaluationResult, PermitRecord, StartWindowPolicy } from '../core';
 import { isPermitEffectivelyExpired, isSyntheticDemoKey } from '../core';
 import type { JiraIssueSnapshot } from './jiraSync';
 
@@ -9,28 +9,63 @@ export function boundedString(value: unknown, maxLength: number): string {
   return value.trim().slice(0, maxLength);
 }
 
+export function getStartWindowGraceMinutes(policy?: StartWindowPolicy): number | null {
+  if (policy === 'STRICT_15M') return 15;
+  if (policy === 'STRICT_30M') return 30;
+  return null;
+}
+
+export function isPermitBeforeStartWindow(
+  permit: PermitRecord,
+  nowMs: number,
+  graceMinutes = 0,
+): boolean {
+  const startMs = Date.parse(permit.startTime);
+  if (Number.isNaN(startMs)) return false;
+  return nowMs < startMs - Math.max(0, graceMinutes) * 60_000;
+}
+
 export function isIssuedPermitExpired(permit: PermitRecord, now: Date): boolean {
   return permit.status === 'ISSUED' && isPermitEffectivelyExpired(permit, now.getTime());
 }
 
-export function computeGovernanceWarning(
+export type GovernanceAlertCategory =
+  | 'NO_ISSUED_PERMIT'
+  | 'EARLY_START'
+  | 'REVOKED_IN_PROGRESS';
+
+export interface ClassifiedGovernanceWarning {
+  category: GovernanceAlertCategory;
+  message: string;
+}
+
+export function classifyGovernanceWarning(
   permit: PermitRecord | null,
   evaluation: PermitEvaluationResult | null,
   jiraIssue: JiraIssueSnapshot | null,
   now: Date = new Date(),
-): string | null {
+  options: { startWindowPolicy?: StartWindowPolicy; zoneName?: string } = {},
+): ClassifiedGovernanceWarning | null {
   if (!permit || !jiraIssue) return null;
+  const zoneLabel = options.zoneName ? `${options.zoneName} (${permit.zoneId})` : permit.zoneId;
+  const hasInvalidatedLabel = Boolean(jiraIssue.labels?.includes('simops-invalidated'));
 
   if (isPermitEffectivelyExpired(permit, now.getTime())) {
     if (permit.status === 'ISSUED') {
       if (jiraIssue.statusCategoryKey === 'indeterminate') {
-        return `Governance alert: Jira issue status is "${jiraIssue.statusName}" while issued SafeGate PTW has EXPIRED (endTime ${permit.endTime} <= current UTC time). Halt work immediately and renew or hand back the permit.`;
+        return {
+          category: 'NO_ISSUED_PERMIT',
+          message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} while issued SafeGate PTW has EXPIRED (ended ${permit.endTime} UTC). Halt work immediately and renew or hand back the permit.`,
+        };
       }
       return null;
     }
     if (permit.status === 'PENDING') {
       if (jiraIssue.statusCategoryKey === 'indeterminate' || jiraIssue.statusCategoryKey === 'done') {
-        return `Governance alert: Jira issue status is "${jiraIssue.statusName}" before SafeGate Permit-to-Work authorization (PTW status: PENDING, window expired at ${permit.endTime}). Complete pre-work gates with a valid future window and issue the permit.`;
+        return {
+          category: hasInvalidatedLabel ? 'REVOKED_IN_PROGRESS' : 'NO_ISSUED_PERMIT',
+          message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} before SafeGate Permit-to-Work authorization (PTW status: PENDING, window expired at ${permit.endTime} UTC). Complete pre-work gates with a valid future window and issue the permit.`,
+        };
       }
       return null;
     }
@@ -38,7 +73,10 @@ export function computeGovernanceWarning(
 
   if (permit.status === 'CANCELLED' || permit.status === 'EXPIRED') {
     if (jiraIssue.statusCategoryKey === 'indeterminate') {
-      return `Governance alert: Jira issue status is "${jiraIssue.statusName}" while SafeGate PTW is ${permit.status}. Halt unauthorized work immediately — a ${permit.status.toLowerCase()} permit cannot authorize active execution.`;
+      return {
+        category: permit.status === 'CANCELLED' ? 'REVOKED_IN_PROGRESS' : 'NO_ISSUED_PERMIT',
+        message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} while SafeGate PTW is ${permit.status}. Halt unauthorized work immediately — a ${permit.status.toLowerCase()} permit cannot authorize active execution.`,
+      };
     }
     return null;
   }
@@ -49,10 +87,42 @@ export function computeGovernanceWarning(
   if (!isActiveOrDoneInJira) return null;
 
   if (evaluation?.simopsStatus === 'PROHIBITED') {
-    return `Governance alert: Jira issue status is "${jiraIssue.statusName}" while a PROHIBITED SIMOPS collision is active. Halt work immediately or attach the optional SafeGate Workflow Validator to block premature transitions.`;
+    return {
+      category: hasInvalidatedLabel ? 'REVOKED_IN_PROGRESS' : 'NO_ISSUED_PERMIT',
+      message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} while a PROHIBITED SIMOPS collision is active. Halt work immediately or attach the optional SafeGate Workflow Validator to block premature transitions.`,
+    };
   }
   if (permit.status !== 'ISSUED') {
-    return `Governance alert: Jira issue status is "${jiraIssue.statusName}" before SafeGate Permit-to-Work authorization (PTW status: ${permit.status}). Complete pre-work gates and issue the permit.`;
+    return {
+      category: hasInvalidatedLabel ? 'REVOKED_IN_PROGRESS' : 'NO_ISSUED_PERMIT',
+      message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} before SafeGate Permit-to-Work authorization (PTW status: ${permit.status}). Complete pre-work gates and issue the permit.`,
+    };
   }
+
+  // Always warn when an ISSUED permit is moved to In Progress before its authorized start window opens
+  if (jiraIssue.statusCategoryKey === 'indeterminate') {
+    const graceMinutes = getStartWindowGraceMinutes(options.startWindowPolicy) ?? 0;
+    if (isPermitBeforeStartWindow(permit, now.getTime(), graceMinutes)) {
+      const startShort = permit.startTime.slice(0, 16).replace('T', ' ');
+      const isStrict = Boolean(options.startWindowPolicy && options.startWindowPolicy !== 'FLEXIBLE');
+      return {
+        category: 'EARLY_START',
+        message: isStrict
+          ? `Strict policy is on, but this workflow transition has no SafeGate validator. Jira issue is "${jiraIssue.statusName}" in ${zoneLabel} before the permit window opens (${startShort} UTC).`
+          : `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} before the authorized permit window opens (${startShort} UTC). Hold physical work until the shift window starts (Strict blocks only on transitions that have the SafeGate SIMOPS Safety Gate validator; see INSTALL).`,
+      };
+    }
+  }
+
   return null;
+}
+
+export function computeGovernanceWarning(
+  permit: PermitRecord | null,
+  evaluation: PermitEvaluationResult | null,
+  jiraIssue: JiraIssueSnapshot | null,
+  now: Date = new Date(),
+  options: { startWindowPolicy?: StartWindowPolicy; zoneName?: string } = {},
+): string | null {
+  return classifyGovernanceWarning(permit, evaluation, jiraIssue, now, options)?.message ?? null;
 }

@@ -7,7 +7,9 @@ import type {
   PermitRecord,
   SafeWindowSlot,
   SiteSafetyBriefing,
+  StartWindowPolicy,
 } from '../core';
+import type { GovernanceAlertCategory } from './governance';
 import type { JiraIssueSnapshot, JiraSyncAdapter, JiraSyncResult } from './jiraSync';
 import type { ProjectFacilitySettings, StorageAdapter } from './storage';
 
@@ -50,6 +52,8 @@ export interface IssuePermitState {
   settings: ProjectFacilitySettings;
   jiraIssue: JiraIssueSnapshot | null;
   governanceWarning: string | null;
+  governanceWarningCategory?: GovernanceAlertCategory | null;
+  checklistResetNotice?: string;
   fourEyes?: FourEyesStatus;
   totalProjectPermits: number;
   lastSync?: JiraSyncResult;
@@ -93,6 +97,23 @@ export interface ApplySafeWindowInput {
   requireClearOnly?: boolean;
 }
 
+export interface PublicConfigAuditEntry {
+  timestamp: string;
+  actorDisplayName: string;
+  previousPresetId: FacilityPresetId;
+  nextPresetId: FacilityPresetId;
+  previousBufferMinutes: number;
+  nextBufferMinutes: number;
+  previousAllowSingleUserAdminOverride?: boolean;
+  nextAllowSingleUserAdminOverride?: boolean;
+  previousStartWindowPolicy?: StartWindowPolicy;
+  nextStartWindowPolicy?: StartWindowPolicy;
+  overrideReason?: string;
+  topologyVersion?: number;
+  zonesChanged?: string[];
+  removedRestrictions?: string[];
+}
+
 export interface ControlRoomState {
   projectKey: string;
   canAdministerProject?: boolean;
@@ -104,6 +125,7 @@ export interface ControlRoomState {
   referencedZoneIds?: string[];
   activeZoneIds?: string[];
   presets?: Record<BuiltInFacilityPresetId, FacilityConfig>;
+  configAudit?: PublicConfigAuditEntry[];
   permits: PermitRecord[];
   unmappedPermits: PermitRecord[];
   topologyUpdateWarning?: string;
@@ -114,6 +136,7 @@ export interface ControlRoomState {
     jiraStatusName: string;
     permitStatus: PermitRecord['status'];
     simopsStatus: PermitEvaluationResult['simopsStatus'];
+    category: GovernanceAlertCategory;
     message: string;
   }>;
   kpis: {

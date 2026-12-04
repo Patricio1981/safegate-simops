@@ -1,5 +1,6 @@
 import { evaluatePermit, isPermitEffectivelyExpired } from '../core';
 import { getEffectiveFacility } from './facilityService';
+import { getStartWindowGraceMinutes, isPermitBeforeStartWindow } from './governance';
 import type { ServiceDeps } from './serviceTypes';
 import { forgeKvsAdapter, getProjectSettings, listProjectPermits } from './storage';
 
@@ -19,11 +20,27 @@ export interface WorkflowValidatorResponse {
   errorMessage?: string;
 }
 
+const MAX_VALIDATOR_MESSAGE_LEN = 165;
+
+function fitValidatorMessage(prefix: string, detail?: string): string {
+  if (!detail) {
+    return prefix.length <= MAX_VALIDATOR_MESSAGE_LEN
+      ? prefix
+      : `${prefix.slice(0, MAX_VALIDATOR_MESSAGE_LEN - 1)}…`;
+  }
+  const combined = `${prefix} ${detail}`;
+  if (combined.length <= MAX_VALIDATOR_MESSAGE_LEN) {
+    return combined;
+  }
+  const budget = Math.max(24, MAX_VALIDATOR_MESSAGE_LEN - prefix.length - 2);
+  return `${prefix} ${detail.slice(0, budget).trimEnd()}…`;
+}
+
 /**
  * Server-side Forge jira:workflowValidator handler enforcing deterministic permit clearance.
  * Reads authoritative permit state directly from Forge Hosted Storage (KVS) — immune to
  * Jira Issue Property REST tampering — and re-evaluates SIMOPS collisions, checklist
- * completeness, and live UTC expiration on every workflow transition.
+ * completeness, live UTC expiration, and optional strict start-window policy on every transition.
  *
  * Opt-in behavior: Jira issues without a SafeGate permit record in KVS pass by default.
  */
@@ -38,8 +55,7 @@ export async function evaluateWorkflowTransition(
   if (!issueKey || !/^[A-Z][A-Z0-9_]*-\d+$/.test(issueKey)) {
     return {
       result: false,
-      errorMessage:
-        'SafeGate SIMOPS blocked this transition: unable to resolve a valid Jira issue key.',
+      errorMessage: 'SafeGate blocked transition: unable to resolve a valid Jira issue key.',
     };
   }
 
@@ -59,14 +75,33 @@ export async function evaluateWorkflowTransition(
     if (permit.status !== 'ISSUED') {
       return {
         result: false,
-        errorMessage: `SafeGate SIMOPS blocked this transition: permit ${issueKey} has status "${permit.status}" and must be ISSUED in the SafeGate panel before work execution.`,
+        errorMessage: fitValidatorMessage(
+          `SafeGate blocked ${issueKey}: permit is ${permit.status}. Issue the permit in the SafeGate panel before starting work.`,
+        ),
       };
     }
 
     if (isPermitEffectivelyExpired(permit, now.getTime())) {
+      const endShort = permit.endTime.slice(0, 16).replace('T', ' ');
       return {
         result: false,
-        errorMessage: `SafeGate SIMOPS blocked this transition: permit ${issueKey} expired at ${permit.endTime} UTC. Reschedule and re-issue before proceeding.`,
+        errorMessage: fitValidatorMessage(
+          `SafeGate blocked ${issueKey}: permit expired at ${endShort} UTC. Reschedule and re-issue before starting work.`,
+        ),
+      };
+    }
+
+    const strictGraceMinutes = getStartWindowGraceMinutes(settings.startWindowPolicy);
+    if (
+      strictGraceMinutes !== null &&
+      isPermitBeforeStartWindow(permit, now.getTime(), strictGraceMinutes)
+    ) {
+      const startShort = permit.startTime.slice(0, 16).replace('T', ' ');
+      return {
+        result: false,
+        errorMessage: fitValidatorMessage(
+          `SafeGate blocked ${issueKey}: permit window opens at ${startShort} UTC (strict ${strictGraceMinutes}m early-start policy active).`,
+        ),
       };
     }
 
@@ -79,12 +114,18 @@ export async function evaluateWorkflowTransition(
       !evaluation.canApprove ||
       (evaluation.simopsStatus !== 'CLEAR' && evaluation.simopsStatus !== 'RESTRICTED')
     ) {
-      const detail =
-        evaluation.blockReasons[0] ??
-        `SIMOPS verdict is ${evaluation.simopsStatus} (${evaluation.decision}).`;
+      const firstConflict = evaluation.conflicts[0];
+      const extraCount = evaluation.conflicts.length > 1 ? ` (+${evaluation.conflicts.length - 1} more)` : '';
+      const shortDetail = firstConflict
+        ? firstConflict.source === 'INTRINSIC_ZONE'
+          ? `PROHIBITED zone restriction (${firstConflict.candidateHazard})${extraCount}.`
+          : firstConflict.source === 'INTRA_PERMIT'
+            ? `PROHIBITED intra-permit hazards (${firstConflict.candidateHazard} × ${firstConflict.existingHazard})${extraCount}.`
+            : `${firstConflict.severity} conflict with ${firstConflict.conflictingIssueKey} (${firstConflict.relation})${extraCount}.`
+        : evaluation.blockReasons[0] ?? `SIMOPS verdict is ${evaluation.simopsStatus}.`;
       return {
         result: false,
-        errorMessage: `SafeGate SIMOPS blocked this transition for ${issueKey}: ${detail}`,
+        errorMessage: fitValidatorMessage(`SafeGate blocked ${issueKey}:`, shortDetail),
       };
     }
 
@@ -94,7 +135,9 @@ export async function evaluateWorkflowTransition(
     ) {
       return {
         result: false,
-        errorMessage: `SafeGate SIMOPS blocked this transition for ${issueKey}: RESTRICTED permit is missing a named authorizing Shift Supervisor.`,
+        errorMessage: fitValidatorMessage(
+          `SafeGate blocked ${issueKey}: RESTRICTED permit requires a named authorizing Shift Supervisor.`,
+        ),
       };
     }
 
@@ -102,9 +145,10 @@ export async function evaluateWorkflowTransition(
   } catch (err) {
     return {
       result: false,
-      errorMessage: `SafeGate SIMOPS fail-closed error validating ${issueKey}: ${
-        err instanceof Error ? err.message : 'Unable to read Forge safety state.'
-      }`,
+      errorMessage: fitValidatorMessage(
+        `SafeGate fail-closed error for ${issueKey}:`,
+        err instanceof Error ? err.message : 'Unable to read Forge safety state.',
+      ),
     };
   }
 }

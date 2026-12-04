@@ -1,5 +1,10 @@
 import React from 'react';
-import type { FacilityConfig, FacilityPresetId, ProjectFacilitySettings } from '../types';
+import type {
+  FacilityConfig,
+  FacilityPresetId,
+  ProjectFacilitySettings,
+  StartWindowPolicy,
+} from '../types';
 import { getLocalTimezoneBadge } from '../utils';
 
 interface CommandBarProps {
@@ -16,6 +21,7 @@ interface CommandBarProps {
   onOpenCustomizeZones: () => void;
   onChangePreset: (presetId: FacilityPresetId) => void;
   onChangeBuffer: (bufferMinutes: number) => void;
+  onChangeStartWindowPolicy: (policy: StartWindowPolicy) => void;
   onToggleAdminOverride: (enabled: boolean) => void;
   onSeedDemo: (presetId: FacilityPresetId) => void;
 }
@@ -34,6 +40,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   onOpenCustomizeZones,
   onChangePreset,
   onChangeBuffer,
+  onChangeStartWindowPolicy,
   onToggleAdminOverride,
   onSeedDemo,
 }) => {
@@ -102,11 +109,11 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             title={adminTooltip}
             onChange={(e) => onChangePreset(e.target.value as FacilityPresetId)}
           >
-            <option value="ENERGY_PLANT">
-              Industrial Energy &amp; Process Plant (ENERGY_PLANT)
-            </option>
             <option value="DATA_CENTER">
               Hyperscale Critical Data Center (DATA_CENTER)
+            </option>
+            <option value="ENERGY_PLANT">
+              Industrial Energy &amp; Process Plant (ENERGY_PLANT)
             </option>
             {(hasCustomFacility || isCustomMode) && (
               <option value="CUSTOM">
@@ -138,13 +145,38 @@ export const CommandBar: React.FC<CommandBarProps> = ({
         </div>
 
         <div className="sg-control-group">
+          <label className="sg-control-label" htmlFor="sg-start-window-select">
+            Start-Window Policy
+          </label>
+          <select
+            id="sg-start-window-select"
+            className="sg-select"
+            value={settings.startWindowPolicy ?? 'FLEXIBLE'}
+            disabled={adminDisabled}
+            title={
+              adminTooltip ??
+              'Strict blocks only on transitions that have the SafeGate SIMOPS Safety Gate validator (see INSTALL).'
+            }
+            onChange={(e) => onChangeStartWindowPolicy(e.target.value as StartWindowPolicy)}
+          >
+            <option value="FLEXIBLE">Flexible — Alert only on early start</option>
+            <option value="STRICT_15M">Strict — Block &gt;15 min before start</option>
+            <option value="STRICT_30M">Strict — Block &gt;30 min before start</option>
+          </select>
+          <span className="sg-control-hint">
+            Strict blocks only on transitions that have the SafeGate SIMOPS Safety Gate validator
+            (see INSTALL).
+          </span>
+        </div>
+
+        <div className="sg-control-group">
           <span className="sg-control-label">Four-Eyes Governance Policy</span>
           <label
-            className="sg-toggle-label"
+            className={`sg-toggle-label${adminDisabled ? ' sg-toggle-disabled' : ''}`}
             htmlFor="sg-admin-override-toggle"
             title={
               canAdministerProject
-                ? 'Allow Jira Project Admins to self-approve permits under an audited ADMIN_SELF_APPROVAL_OVERRIDE entry'
+                ? 'Allow Jira Project Admins to self-approve permits under an audited ADMIN_SELF_APPROVAL_OVERRIDE entry (requires explicit reason)'
                 : 'Requires Jira Project Administrator permission (ADMINISTER_PROJECTS)'
             }
           >
@@ -167,22 +199,22 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               className="sg-btn sg-btn-primary"
               disabled={adminDisabled || isCustomMode}
               title={seedTooltip}
-              onClick={() => onSeedDemo('ENERGY_PLANT')}
+              onClick={() => onSeedDemo('DATA_CENTER')}
             >
-              {seedingPreset === 'ENERGY_PLANT'
-                ? 'Seeding Energy Plant…'
-                : '⚡ Load Energy Plant Demo'}
+              {seedingPreset === 'DATA_CENTER'
+                ? 'Seeding Data Center…'
+                : '🖥 Load Data Center Demo'}
             </button>
             <button
               type="button"
               className="sg-btn sg-btn-subtle"
               disabled={adminDisabled || isCustomMode}
               title={seedTooltip}
-              onClick={() => onSeedDemo('DATA_CENTER')}
+              onClick={() => onSeedDemo('ENERGY_PLANT')}
             >
-              {seedingPreset === 'DATA_CENTER'
-                ? 'Seeding Data Center…'
-                : '🖥 Load Data Center Demo'}
+              {seedingPreset === 'ENERGY_PLANT'
+                ? 'Seeding Energy Plant…'
+                : '⚡ Load Energy Plant Demo'}
             </button>
           </div>
         </div>

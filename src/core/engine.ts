@@ -232,6 +232,7 @@ export function evaluatePermit(
         reason: rule.reason,
         overlapStart: new Date(candStartMs).toISOString(),
         overlapEnd: new Date(candEndMs).toISOString(),
+        source: 'INTRINSIC_ZONE',
       });
     }
   }
@@ -259,6 +260,7 @@ export function evaluatePermit(
           reason: `${intraPair.compatibility === 'PROHIBITED' ? 'Incompatible' : 'Restricted'} hazards declared on the same permit (${hA} × ${hB}): ${intraPair.reason}${suffix}`,
           overlapStart: new Date(candStartMs).toISOString(),
           overlapEnd: new Date(candEndMs).toISOString(),
+          source: 'INTRA_PERMIT',
         });
       }
     }
@@ -320,16 +322,28 @@ export function evaluatePermit(
   const hasProhibited = conflicts.some((c) => c.severity === 'PROHIBITED');
   const hasRestricted = conflicts.some((c) => c.severity === 'RESTRICTED');
   const blockReasons: string[] = [];
+  const checklistLabelById = new Map(requiredChecklist.map((item) => [item.id, item.label]));
+  const missingChecklistLabels = missingChecklistIds.map(
+    (id) => checklistLabelById.get(id) ?? id,
+  );
 
   if (hasProhibited) {
     for (const c of conflicts.filter((x) => x.severity === 'PROHIBITED')) {
-      blockReasons.push(
-        `PROHIBITED conflict with ${c.conflictingIssueKey} (${c.relation}): ${c.reason}`,
-      );
+      if (c.source === 'INTRINSIC_ZONE') {
+        blockReasons.push(
+          `PROHIBITED zone restriction in ${candidateZone.name}: ${c.reason}`,
+        );
+      } else if (c.source === 'INTRA_PERMIT') {
+        blockReasons.push(`PROHIBITED intra-permit scope conflict: ${c.reason}`);
+      } else {
+        blockReasons.push(
+          `PROHIBITED conflict with ${c.conflictingIssueKey} (${c.relation}): ${c.reason}`,
+        );
+      }
     }
-    if (missingChecklistIds.length > 0) {
+    if (missingChecklistLabels.length > 0) {
       blockReasons.push(
-        `Missing mandatory checklist item(s): ${missingChecklistIds.join(', ')}.`,
+        `Missing mandatory checklist item(s): ${missingChecklistLabels.join('; ')}.`,
       );
     }
 
@@ -348,9 +362,9 @@ export function evaluatePermit(
     const hasMitigation = Boolean(candidate.mitigationNotes && candidate.mitigationNotes.trim());
     const hasSignOff = Boolean(candidate.supervisorSignOff);
 
-    if (missingChecklistIds.length > 0) {
+    if (missingChecklistLabels.length > 0) {
       blockReasons.push(
-        `Missing mandatory checklist item(s): ${missingChecklistIds.join(', ')}.`,
+        `Missing mandatory checklist item(s): ${missingChecklistLabels.join('; ')}.`,
       );
     }
     if (!hasSignOff) {
@@ -361,7 +375,7 @@ export function evaluatePermit(
     }
     if (isTerminalStatus) {
       blockReasons.push(
-        `Permit status is ${candidate.status}; terminal permits cannot be approved without explicit reopening.`,
+        `Permit status is ${candidate.status}; create a new permit, as ${candidate.status.toLowerCase()} permits cannot be reopened.`,
       );
     }
 
@@ -375,9 +389,9 @@ export function evaluatePermit(
     });
   }
 
-  if (missingChecklistIds.length > 0) {
+  if (missingChecklistLabels.length > 0) {
     blockReasons.push(
-      `Missing mandatory checklist item(s): ${missingChecklistIds.join(', ')}.`,
+      `Missing mandatory checklist item(s): ${missingChecklistLabels.join('; ')}.`,
     );
     return buildResult({
       decision: 'INCOMPLETE',

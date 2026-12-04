@@ -29,6 +29,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     const storage = createMemoryStorageAdapter();
     const jira = createNoopJiraSyncAdapter();
     const deps = { storage, jira, now: FIXED_NOW };
+    await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
 
     // 1. Save & issue an existing fuel purge in ZONE_B (10:00–12:00 UTC)
     await savePermitParameters(
@@ -235,6 +236,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
 
   it('enforces HSG250 PTW governance: checklist reset on scope change, expired block, named supervisor, cancelled alert & 30m buffer floor', async () => {
     const storage = createMemoryStorageAdapter();
+    await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
     const baseJira = createNoopJiraSyncAdapter();
     let liveStatusCategory = 'new';
     let liveStatusName = 'To Do';
@@ -453,6 +455,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
       },
     };
     const deps = { storage, jira: trackingJira, now: FIXED_NOW };
+    await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
 
     // 1. Create two colliding permits in ZONE_B; saving the second must re-sync the first neighbor!
     await savePermitParameters(
@@ -678,6 +681,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
 
   it('clamps live reschedule suggestions to future windows', async () => {
     const storage = createMemoryStorageAdapter();
+    await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 
     await savePermitParameters(

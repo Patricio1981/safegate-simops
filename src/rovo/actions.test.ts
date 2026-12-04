@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createMemoryStorageAdapter,
   createNoopJiraSyncAdapter,
+  saveProjectSettings,
   seedDemoFacility,
   upsertProjectPermit,
 } from '../services';
@@ -133,6 +134,7 @@ describe('Rovo & MCP shared actions (deterministic & read-only MCP invariants)',
   it('clamps Rovo safe-window searches away from expired permit windows', async () => {
     const storage = createMemoryStorageAdapter();
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
+    await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
 
     await upsertProjectPermit(
       'PLAT',

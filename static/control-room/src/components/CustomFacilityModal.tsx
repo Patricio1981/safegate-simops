@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type {
   BuiltInFacilityPresetId,
   FacilityConfig,
@@ -19,6 +19,11 @@ const ALL_HAZARDS: HazardClass[] = [
 const LEVELS: Array<ZoneNode['level']> = ['ROOF', 'ELEVATED', 'GROUND', 'ISOLATED'];
 const MAX_ZONES = 12;
 
+interface EditableZoneRow extends ZoneNode {
+  _uid: string;
+  idTouched: boolean;
+}
+
 function slugifyZoneId(rawName: string): string {
   const cleaned = rawName
     .trim()
@@ -30,7 +35,10 @@ function slugifyZoneId(rawName: string): string {
   return /^[A-Z]/.test(cleaned) ? cleaned : `Z_${cleaned}`.slice(0, 32);
 }
 
-function cloneFacility(f: FacilityConfig): { name: string; zones: ZoneNode[] } {
+function cloneFacilityRows(
+  f: FacilityConfig,
+  nextUid: () => string,
+): { name: string; zones: EditableZoneRow[] } {
   return {
     name: f.name,
     zones: f.zones.map((z) => ({
@@ -39,8 +47,30 @@ function cloneFacility(f: FacilityConfig): { name: string; zones: ZoneNode[] } {
       zonesBelow: [...z.zonesBelow],
       zonesAbove: [...z.zonesAbove],
       intrinsicRestrictions: (z.intrinsicRestrictions ?? []).map((r) => ({ ...r })),
+      _uid: nextUid(),
+      // Existing zones keep their ID stable unless the user edits the ID field directly
+      idTouched: true,
     })),
   };
+}
+
+function serializeForDirtyCheck(siteName: string, zones: EditableZoneRow[]): string {
+  return JSON.stringify({
+    name: siteName,
+    zones: zones.map(({ _uid: _u, idTouched: _t, ...rest }) => rest),
+  });
+}
+
+function rewriteListRef(list: string[], oldId: string, nextId: string): string[] {
+  if (!oldId || oldId === nextId) return list;
+  const out: string[] = [];
+  for (const item of list) {
+    const mapped = item === oldId ? nextId : item;
+    if (mapped && !out.includes(mapped)) {
+      out.push(mapped);
+    }
+  }
+  return out;
 }
 
 export interface CustomFacilitySavePayload {
@@ -77,15 +107,34 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const uidCounter = useRef(0);
+  const nextUid = () => {
+    uidCounter.current += 1;
+    return `zone-row-${uidCounter.current}`;
+  };
+
   const initialSourcePreset: BuiltInFacilityPresetId =
     clonedFromPresetId ??
     (currentPresetId === 'ENERGY_PLANT' ? 'ENERGY_PLANT' : 'DATA_CENTER');
 
   const [sourcePreset, setSourcePreset] = useState<BuiltInFacilityPresetId>(initialSourcePreset);
-  const initialClone = useMemo(() => cloneFacility(currentFacility), [currentFacility]);
-  const [siteName, setSiteName] = useState<string>(initialClone.name);
-  const [zones, setZones] = useState<ZoneNode[]>(initialClone.zones);
+  const [initialState] = useState(() => cloneFacilityRows(currentFacility, nextUid));
+  const [siteName, setSiteName] = useState<string>(initialState.name);
+  const [zones, setZones] = useState<EditableZoneRow[]>(initialState.zones);
+  const [baselineSnapshot] = useState<string>(() =>
+    serializeForDirtyCheck(initialState.name, initialState.zones),
+  );
   const [confirmRemoved, setConfirmRemoved] = useState<boolean>(false);
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<
+    | { kind: 'close' }
+    | { kind: 'preset'; presetId: BuiltInFacilityPresetId }
+    | null
+  >(null);
+
+  const isDirty = useMemo(
+    () => serializeForDirtyCheck(siteName, zones) !== baselineSnapshot,
+    [siteName, zones, baselineSnapshot],
+  );
 
   const referencedSet = useMemo(() => new Set(referencedZoneIds), [referencedZoneIds]);
   const activeSet = useMemo(() => new Set(activeZoneIds), [activeZoneIds]);
@@ -112,22 +161,69 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
     return removed;
   }, [currentFacility, zones]);
 
-  const handleCloneFromPreset = (presetId: BuiltInFacilityPresetId) => {
+  const applyPresetClone = (presetId: BuiltInFacilityPresetId) => {
     setSourcePreset(presetId);
     const tpl = presets?.[presetId];
     if (tpl) {
-      const cloned = cloneFacility(tpl);
+      const cloned = cloneFacilityRows(tpl, nextUid);
       setSiteName(cloned.name);
       setZones(cloned.zones);
       setConfirmRemoved(false);
     }
+    setPendingDiscardAction(null);
   };
 
-  const updateZone = (index: number, patch: Partial<ZoneNode>) => {
+  const handleRequestClose = () => {
+    if (isSaving) return;
+    if (isDirty) {
+      setPendingDiscardAction({ kind: 'close' });
+      return;
+    }
+    onClose();
+  };
+
+  const handleCloneFromPreset = (presetId: BuiltInFacilityPresetId) => {
+    if (isDirty) {
+      setPendingDiscardAction({ kind: 'preset', presetId });
+      return;
+    }
+    applyPresetClone(presetId);
+  };
+
+  const updateZone = (index: number, patch: Partial<EditableZoneRow>) => {
     setZones((prev) => prev.map((z, i) => (i === index ? { ...z, ...patch } : z)));
   };
 
-  const toggleRelation = (index: number, field: 'adjacentZones' | 'zonesBelow', targetId: string) => {
+  const renameZoneId = (index: number, rawNextId: string, markTouched: boolean) => {
+    const nextId = rawNextId.toUpperCase();
+    setZones((prev) => {
+      const oldId = prev[index]?.id ?? '';
+      return prev.map((z, i) => {
+        if (i === index) {
+          return {
+            ...z,
+            id: nextId,
+            idTouched: markTouched ? true : z.idTouched,
+            adjacentZones: z.adjacentZones.filter((id) => id !== nextId),
+            zonesBelow: z.zonesBelow.filter((id) => id !== nextId),
+            zonesAbove: z.zonesAbove.filter((id) => id !== nextId),
+          };
+        }
+        return {
+          ...z,
+          adjacentZones: rewriteListRef(z.adjacentZones, oldId, nextId),
+          zonesBelow: rewriteListRef(z.zonesBelow, oldId, nextId),
+          zonesAbove: rewriteListRef(z.zonesAbove, oldId, nextId),
+        };
+      });
+    });
+  };
+
+  const toggleRelation = (
+    index: number,
+    field: 'adjacentZones' | 'zonesBelow',
+    targetId: string,
+  ) => {
     setZones((prev) =>
       prev.map((z, i) => {
         if (i !== index) return z;
@@ -153,6 +249,8 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
     setZones((prev) => [
       ...prev,
       {
+        _uid: nextUid(),
+        idTouched: false,
         id: candidateId,
         name: `New Zone ${suffix}`,
         level: 'GROUND',
@@ -180,18 +278,23 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
   };
 
   const handleAddRestriction = (zoneIndex: number) => {
-    const zone = zones[zoneIndex];
-    const used = new Set((zone.intrinsicRestrictions ?? []).map((r) => r.hazard));
-    const nextHazard = ALL_HAZARDS.find((h) => !used.has(h));
-    if (!nextHazard) return;
-    const nextRule: ZoneHazardRestriction = {
-      hazard: nextHazard,
-      severity: 'RESTRICTED',
-      reason: 'Site-specific safety restriction enforced by Project Admin.',
-    };
-    updateZone(zoneIndex, {
-      intrinsicRestrictions: [...(zone.intrinsicRestrictions ?? []), nextRule],
-    });
+    setZones((prev) =>
+      prev.map((zone, i) => {
+        if (i !== zoneIndex) return zone;
+        const used = new Set((zone.intrinsicRestrictions ?? []).map((r) => r.hazard));
+        const nextHazard = ALL_HAZARDS.find((h) => !used.has(h));
+        if (!nextHazard) return zone;
+        const nextRule: ZoneHazardRestriction = {
+          hazard: nextHazard,
+          severity: 'RESTRICTED',
+          reason: 'Site-specific safety restriction enforced by Project Admin.',
+        };
+        return {
+          ...zone,
+          intrinsicRestrictions: [...(zone.intrinsicRestrictions ?? []), nextRule],
+        };
+      }),
+    );
   };
 
   const handleUpdateRestriction = (
@@ -199,38 +302,60 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
     ruleIndex: number,
     patch: Partial<ZoneHazardRestriction>,
   ) => {
-    const list = zones[zoneIndex].intrinsicRestrictions ?? [];
-    updateZone(zoneIndex, {
-      intrinsicRestrictions: list.map((r, i) => (i === ruleIndex ? { ...r, ...patch } : r)),
-    });
+    setZones((prev) =>
+      prev.map((zone, i) => {
+        if (i !== zoneIndex) return zone;
+        const list = zone.intrinsicRestrictions ?? [];
+        return {
+          ...zone,
+          intrinsicRestrictions: list.map((r, ri) => (ri === ruleIndex ? { ...r, ...patch } : r)),
+        };
+      }),
+    );
   };
 
   const handleRemoveRestriction = (zoneIndex: number, ruleIndex: number) => {
-    const list = zones[zoneIndex].intrinsicRestrictions ?? [];
-    updateZone(zoneIndex, {
-      intrinsicRestrictions: list.filter((_, i) => i !== ruleIndex),
-    });
+    setZones((prev) =>
+      prev.map((zone, i) => {
+        if (i !== zoneIndex) return zone;
+        const list = zone.intrinsicRestrictions ?? [];
+        return {
+          ...zone,
+          intrinsicRestrictions: list.filter((_, ri) => ri !== ruleIndex),
+        };
+      }),
+    );
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedZones: ZoneNode[] = zones.map(({ _uid: _u, idTouched: _t, ...z }) => ({
+      ...z,
+      id: z.id.trim().toUpperCase(),
+      name: z.name.trim(),
+      adjacentZones: z.adjacentZones.map((id) => id.trim().toUpperCase()).filter(Boolean),
+      zonesBelow: z.zonesBelow.map((id) => id.trim().toUpperCase()).filter(Boolean),
+      zonesAbove: [], // Server auto-symmetrizes zonesAbove from zonesBelow
+    }));
     onSave({
       facility: {
         name: siteName.trim(),
-        zones: zones.map((z) => ({
-          ...z,
-          id: z.id.trim().toUpperCase(),
-          name: z.name.trim(),
-          zonesAbove: [], // Server auto-symmetrizes zonesAbove from zonesBelow
-        })),
+        zones: cleanedZones,
       },
       clonedFromPresetId: sourcePreset,
       confirmRemovedRestrictions: confirmRemoved,
     });
   };
 
+  const allCurrentIds = useMemo(() => new Set(zones.map((z) => z.id).filter(Boolean)), [zones]);
+
   return (
-    <div className="sg-modal-backdrop" role="dialog" aria-modal="true" aria-label="Customize Facility Zones">
+    <div
+      className="sg-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Customize Facility Zones"
+    >
       <div className="sg-modal-card">
         <div className="sg-modal-header">
           <div>
@@ -243,7 +368,7 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
           <button
             type="button"
             className="sg-btn sg-btn-secondary"
-            onClick={onClose}
+            onClick={handleRequestClose}
             disabled={isSaving}
           >
             ✕ Close
@@ -251,6 +376,40 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="sg-modal-body">
+          {pendingDiscardAction && (
+            <div className="sg-banner sg-banner-warn" role="alert">
+              <span>
+                <strong>Unsaved topology changes:</strong>{' '}
+                {pendingDiscardAction.kind === 'close'
+                  ? 'Discard your unsaved zone edits and close?'
+                  : 'Switching presets will discard your unsaved edits. Continue?'}
+              </span>
+              <div className="sg-banner-actions">
+                <button
+                  type="button"
+                  className="sg-btn sg-btn-secondary sg-btn-xs"
+                  onClick={() => setPendingDiscardAction(null)}
+                >
+                  Keep Editing
+                </button>
+                <button
+                  type="button"
+                  className="sg-btn sg-btn-primary sg-btn-xs"
+                  onClick={() => {
+                    if (pendingDiscardAction.kind === 'close') {
+                      setPendingDiscardAction(null);
+                      onClose();
+                    } else {
+                      applyPresetClone(pendingDiscardAction.presetId);
+                    }
+                  }}
+                >
+                  Discard Changes
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="sg-custom-toolbar">
             <div className="sg-control-group">
               <label className="sg-control-label" htmlFor="sg-custom-site-name">
@@ -290,7 +449,9 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
             )}
 
             <div className="sg-control-group">
-              <span className="sg-control-label">Zones ({zones.length}/{MAX_ZONES})</span>
+              <span className="sg-control-label">
+                Zones ({zones.length}/{MAX_ZONES})
+              </span>
               <button
                 type="button"
                 className="sg-btn sg-btn-secondary"
@@ -324,9 +485,16 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                 {zones.map((zone, idx) => {
                   const idLocked = referencedSet.has(zone.id);
                   const deleteLocked = activeSet.has(zone.id);
-                  const otherZones = zones.filter((o) => o.id && o.id !== zone.id);
+                  const otherZones = zones.filter((o) => o._uid !== zone._uid && o.id);
+                  const danglingAdjacent = zone.adjacentZones.filter(
+                    (id) => !allCurrentIds.has(id) || id === zone.id,
+                  );
+                  const danglingBelow = zone.zonesBelow.filter(
+                    (id) => !allCurrentIds.has(id) || id === zone.id,
+                  );
+
                   return (
-                    <tr key={`${zone.id}-${idx}`}>
+                    <tr key={zone._uid}>
                       <td>
                         <div className="sg-zone-id-cell">
                           <input
@@ -338,11 +506,9 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                             title={
                               idLocked
                                 ? 'Zone ID is immutable while referenced by existing permits'
-                                : 'Uppercase ID (A-Z, 0-9, _)'
+                                : 'Uppercase ID (A-Z, 0-9, _). Renaming updates links across all zones.'
                             }
-                            onChange={(e) =>
-                              updateZone(idx, { id: e.target.value.toUpperCase() })
-                            }
+                            onChange={(e) => renameZoneId(idx, e.target.value, true)}
                             placeholder="ZONE_ID"
                           />
                           <input
@@ -353,10 +519,14 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                             required
                             onChange={(e) => {
                               const nextName = e.target.value;
-                              if (!idLocked && zone.id.startsWith('ZONE_')) {
+                              if (!idLocked && !zone.idTouched) {
                                 const slug = slugifyZoneId(nextName);
-                                if (slug && !zones.some((o, oi) => oi !== idx && o.id === slug)) {
-                                  updateZone(idx, { name: nextName, id: slug });
+                                if (
+                                  slug &&
+                                  !zones.some((o, oi) => oi !== idx && o.id === slug)
+                                ) {
+                                  updateZone(idx, { name: nextName });
+                                  renameZoneId(idx, slug, false);
                                   return;
                                 }
                               }
@@ -388,7 +558,7 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                           {otherZones.map((other) => {
                             const checked = zone.adjacentZones.includes(other.id);
                             return (
-                              <label key={other.id} className="sg-chip-toggle">
+                              <label key={other._uid} className="sg-chip-toggle">
                                 <input
                                   type="checkbox"
                                   checked={checked}
@@ -398,6 +568,17 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                               </label>
                             );
                           })}
+                          {danglingAdjacent.map((orphanId) => (
+                            <button
+                              key={`orphan-adj-${orphanId}`}
+                              type="button"
+                              className="sg-chip-toggle sg-chip-orphan"
+                              title="Unknown zone reference — click to remove"
+                              onClick={() => toggleRelation(idx, 'adjacentZones', orphanId)}
+                            >
+                              ⚠ {orphanId} ✕
+                            </button>
+                          ))}
                         </div>
                       </td>
 
@@ -406,7 +587,7 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                           {otherZones.map((other) => {
                             const checked = zone.zonesBelow.includes(other.id);
                             return (
-                              <label key={other.id} className="sg-chip-toggle">
+                              <label key={other._uid} className="sg-chip-toggle">
                                 <input
                                   type="checkbox"
                                   checked={checked}
@@ -416,13 +597,24 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                               </label>
                             );
                           })}
+                          {danglingBelow.map((orphanId) => (
+                            <button
+                              key={`orphan-below-${orphanId}`}
+                              type="button"
+                              className="sg-chip-toggle sg-chip-orphan"
+                              title="Unknown zone reference — click to remove"
+                              onClick={() => toggleRelation(idx, 'zonesBelow', orphanId)}
+                            >
+                              ⚠ {orphanId} ✕
+                            </button>
+                          ))}
                         </div>
                       </td>
 
                       <td>
                         <div className="sg-restrictions-cell">
                           {(zone.intrinsicRestrictions ?? []).map((rule, rIdx) => (
-                            <div key={`${rule.hazard}-${rIdx}`} className="sg-restriction-row">
+                            <div key={`${zone._uid}-r-${rIdx}`} className="sg-restriction-row">
                               <select
                                 className="sg-select sg-select-xs"
                                 value={rule.hazard}
@@ -513,11 +705,13 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                 />
                 <span>
                   <strong>
-                    This removes or weakens {removedRestrictions.length} safety restriction(s)
-                    inherited from the preset
+                    This removes or weakens {removedRestrictions.length} safety restriction(s){' '}
+                    {currentPresetId === 'CUSTOM'
+                      ? 'configured for this facility'
+                      : 'inherited from the preset'}
                   </strong>{' '}
                   ({removedRestrictions.map((r) => `${r.zoneId}:${r.hazard}`).join(', ')}). Confirm
-                  removal (recorded in config_audit).
+                  removal (recorded in Configuration Audit Log).
                 </span>
               </label>
             </div>
@@ -526,13 +720,13 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
           <div className="sg-modal-footer">
             <span className="sg-modal-hint">
               Adjacencies and vertical links are auto-symmetrized. Active ISSUED permits affected by
-              new conflicts are automatically downgraded to PENDING (REVOKED).
+              new conflicts are automatically revoked to PENDING (REVOKED).
             </span>
             <div className="sg-modal-actions">
               <button
                 type="button"
                 className="sg-btn sg-btn-secondary"
-                onClick={onClose}
+                onClick={handleRequestClose}
                 disabled={isSaving}
               >
                 Cancel

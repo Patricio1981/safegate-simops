@@ -38,6 +38,7 @@ export interface JiraSyncOptions {
   actorName?: string;
   note?: string;
   isInProgressInJira?: boolean;
+  zoneName?: string;
 }
 
 export interface JiraSyncResult {
@@ -190,11 +191,12 @@ function buildAuditAdfComment(
         : event === 'CANCELLED'
           ? `SafeGate SIMOPS — Permit Cancelled / Revoked`
           : event === 'REVOKED'
-            ? `SafeGate SIMOPS — Permit Auto-Downgraded to PENDING (${evaluation.decision})`
+            ? `SafeGate SIMOPS — Permit REVOKED to PENDING (${evaluation.decision})`
             : `SafeGate SIMOPS — Permit Issuance BLOCKED (${evaluation.decision})`;
 
+  const zoneLabel = options.zoneName ? `${options.zoneName} (${permit.zoneId})` : permit.zoneId;
   const lines = [
-    `Zone: ${permit.zoneId} | Hazards: ${permit.hazards.join(', ')}`,
+    `Zone: ${zoneLabel} | Hazards: ${permit.hazards.join(', ')}`,
     `Window (UTC): ${permit.startTime} to ${permit.endTime} (buffer: ${evaluation.bufferMinutesApplied} min)`,
     `Deterministic Verdict: ${evaluation.decision} (SIMOPS: ${evaluation.simopsStatus})`,
   ];
@@ -220,9 +222,15 @@ function buildAuditAdfComment(
       `Authorizing Shift Supervisor: ${permit.supervisorName || (permit.supervisorSignOff ? 'Confirmed (unnamed)' : 'Pending')}`,
     );
   }
+  const checklistLabelById = new Map(
+    evaluation.requiredChecklist.map((item) => [item.id, item.label]),
+  );
+  const completedLabels = permit.completedChecklistIds.map(
+    (id) => checklistLabelById.get(id) ?? id,
+  );
   lines.push(
     `Verified Pre-Work Checklist (${permit.completedChecklistIds.length}/${evaluation.requiredChecklist.length}): ${
-      permit.completedChecklistIds.length > 0 ? permit.completedChecklistIds.join(', ') : 'None'
+      completedLabels.length > 0 ? completedLabels.join('; ') : 'None'
     }`,
   );
   if (permit.mitigationNotes && evaluation.simopsStatus === 'RESTRICTED') {

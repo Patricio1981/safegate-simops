@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { invoke } from '@forge/bridge';
+import { invoke, view } from '@forge/bridge';
 import type { IssuePermitState } from '../services';
 import type { PermitFormValues } from './PermitScopeEditor';
-import { buildUtcWindow, formatUtcWindow, splitIsoToDateAndTime } from './timeUtils';
+import {
+  buildUtcWindow,
+  cleanBridgeErrorMessage,
+  formatUtcWindow,
+  splitIsoToDateAndTime,
+} from './timeUtils';
 
 export interface ActionFeedback {
   appearance: 'success' | 'warning' | 'error';
@@ -16,7 +21,7 @@ const DEFAULT_FORM: PermitFormValues = {
   workDate: '',
   startHHMM: '10:00',
   endHHMM: '12:00',
-  team: 'Operations Crew',
+  team: '',
   allowSameTimeAsFullDay: false,
 };
 
@@ -33,6 +38,18 @@ export function useIssuePermitController() {
   const [mitigationNotes, setMitigationNotes] = useState('');
   const [allowSelfApprovalOverride, setAllowSelfApprovalOverride] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
+  const [showJiraReloadHint, setShowJiraReloadHint] = useState(false);
+
+  const tryRefreshJiraView = useCallback(() => {
+    void view
+      .refresh()
+      .then(() => {
+        setShowJiraReloadHint(false);
+      })
+      .catch(() => {
+        setShowJiraReloadHint(true);
+      });
+  }, []);
 
   const hydrateFormFromState = useCallback((next: IssuePermitState) => {
     const source = next.permit ?? next.suggestedDraft;
@@ -53,7 +70,7 @@ export function useIssuePermitController() {
       workDate: startParts.date,
       startHHMM: startParts.time,
       endHHMM: endParts.time,
-      team: source.team || 'Operations Crew',
+      team: source.team ?? '',
       allowSameTimeAsFullDay: isFullDay,
     });
 
@@ -82,7 +99,7 @@ export function useIssuePermitController() {
       setState(result);
       hydrateFormFromState(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(cleanBridgeErrorMessage(err, 'Unable to load SafeGate permit state.'));
     } finally {
       setLoading(false);
     }
@@ -127,7 +144,25 @@ export function useIssuePermitController() {
 
         setState(next);
         hydrateFormFromState(next);
+        tryRefreshJiraView();
         const simopsStatus = next.evaluation?.simopsStatus;
+        const hasPairwiseProhibited = (next.evaluation?.conflicts ?? []).some(
+          (c) =>
+            c.severity === 'PROHIBITED' &&
+            c.source !== 'INTRINSIC_ZONE' &&
+            c.source !== 'INTRA_PERMIT',
+        );
+        const baseBody =
+          simopsStatus === 'INVALID'
+            ? next.evaluation?.blockReasons.join(' ') ||
+              'Resolve the permit validation errors before issuing.'
+            : simopsStatus === 'PROHIBITED'
+              ? hasPairwiseProhibited
+                ? 'Active SIMOPS collision detected. Review conflicting permits or apply a safe window below.'
+                : 'Intrinsic zone or intra-permit prohibition detected. Change the facility zone or hazard scope to resolve.'
+              : simopsStatus === 'RESTRICTED'
+                ? 'Restricted SIMOPS gate detected. Complete mitigation controls, supervisor sign-off, and checklist before issuing.'
+                : 'No SIMOPS pair conflicts detected. Complete mandatory pre-work checklist to approve and issue permit.';
         setFeedback({
           appearance:
             simopsStatus === 'PROHIBITED' || simopsStatus === 'INVALID'
@@ -138,18 +173,10 @@ export function useIssuePermitController() {
           title: `Permit parameters saved — SIMOPS verdict: ${
             next.evaluation?.decision ?? 'EVALUATED'
           }`,
-          body:
-            simopsStatus === 'INVALID'
-              ? next.evaluation?.blockReasons.join(' ') ||
-                'Resolve the permit validation errors before issuing.'
-              : simopsStatus === 'PROHIBITED'
-                ? 'Active SIMOPS collision detected. Review conflicting permits or apply a safe window below.'
-                : simopsStatus === 'RESTRICTED'
-                  ? 'Restricted SIMOPS overlap detected. Complete mitigation controls, supervisor sign-off, and checklist before issuing.'
-                  : 'No SIMOPS pair conflicts detected. Complete mandatory pre-work checklist to approve and issue permit.',
+          body: next.checklistResetNotice ? `${next.checklistResetNotice} ${baseBody}` : baseBody,
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(cleanBridgeErrorMessage(err, 'Failed to save permit parameters.'));
       } finally {
         setBusyAction(null);
       }
@@ -162,6 +189,7 @@ export function useIssuePermitController() {
       supervisorName,
       mitigationNotes,
       hydrateFormFromState,
+      tryRefreshJiraView,
     ],
   );
 
@@ -180,6 +208,7 @@ export function useIssuePermitController() {
         setState(next);
         hydrateFormFromState(next);
         if (next.rescheduled) {
+          tryRefreshJiraView();
           setFeedback({
             appearance: 'success',
             title: 'Rescheduled to verified safe window',
@@ -196,12 +225,12 @@ export function useIssuePermitController() {
           });
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(cleanBridgeErrorMessage(err, 'Failed to apply safe window.'));
       } finally {
         setBusyAction(null);
       }
     },
-    [state, hydrateFormFromState],
+    [state, hydrateFormFromState, tryRefreshJiraView],
   );
 
   const handleApprovePermit = useCallback(async () => {
@@ -221,6 +250,7 @@ export function useIssuePermitController() {
       setState(next);
       hydrateFormFromState(next);
       if (next.approved) {
+        tryRefreshJiraView();
         setFeedback(
           next.lastSync?.warning
             ? {
@@ -242,7 +272,7 @@ export function useIssuePermitController() {
         });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(cleanBridgeErrorMessage(err, 'Failed to issue permit.'));
     } finally {
       setBusyAction(null);
     }
@@ -254,6 +284,7 @@ export function useIssuePermitController() {
     mitigationNotes,
     allowSelfApprovalOverride,
     hydrateFormFromState,
+    tryRefreshJiraView,
   ]);
 
   const handleCancelPermit = useCallback(async () => {
@@ -267,23 +298,65 @@ export function useIssuePermitController() {
       })) as IssuePermitState;
       setState(next);
       hydrateFormFromState(next);
+      tryRefreshJiraView();
       setFeedback({
         appearance: 'warning',
         title: 'Permit Cancelled / Revoked',
         body: 'Zone and time window have been released for other simultaneous operations.',
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(cleanBridgeErrorMessage(err, 'Failed to cancel permit.'));
     } finally {
       setBusyAction(null);
     }
-  }, [state, hydrateFormFromState]);
+  }, [state, hydrateFormFromState, tryRefreshJiraView]);
 
-  const toggleChecklistItem = useCallback((id: string) => {
-    setCompletedChecklistIds((previous) =>
-      previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id],
-    );
-  }, []);
+  const toggleChecklistItem = useCallback(
+    (id: string) => {
+      setCompletedChecklistIds((previous) => {
+        const nextIds = previous.includes(id)
+          ? previous.filter((item) => item !== id)
+          : [...previous, id];
+        if (state?.permit && (state.permit.status === 'PENDING' || state.permit.status === 'DRAFT')) {
+          void invoke('saveChecklistProgress', { completedChecklistIds: nextIds })
+            .then((updated) => {
+              if (updated && typeof updated === 'object') {
+                setState(updated as IssuePermitState);
+              }
+            })
+            .catch(() => {
+              // Keep optimistic selection; will also be submitted on Save / Approve
+            });
+        }
+        return nextIds;
+      });
+    },
+    [state],
+  );
+
+  const handleCloneCancelledPermit = useCallback(() => {
+    if (!state?.permit) return;
+    setForm({
+      zoneId: state.permit.zoneId,
+      hazards: [...state.permit.hazards],
+      workDate: '',
+      startHHMM: '10:00',
+      endHHMM: '12:00',
+      team: state.permit.team ?? '',
+      allowSameTimeAsFullDay: false,
+    });
+    setCompletedChecklistIds([]);
+    setSupervisorSignOff(false);
+    setSupervisorName('');
+    setMitigationNotes('');
+    setAllowSelfApprovalOverride(false);
+    setFeedback({
+      appearance: 'warning',
+      title: 'Cloned from cancelled permit',
+      body: 'Zone, hazards, and crew copied. Select a new future shift window and click Save & Evaluate SIMOPS.',
+    });
+    setShowEditor(true);
+  }, [state]);
 
   return {
     state,
@@ -298,6 +371,7 @@ export function useIssuePermitController() {
     mitigationNotes,
     allowSelfApprovalOverride,
     showEditor,
+    showJiraReloadHint,
     setShowEditor,
     updateForm,
     setSupervisorSignOff,
@@ -309,6 +383,7 @@ export function useIssuePermitController() {
     handleApplySafeWindow,
     handleApprovePermit,
     handleCancelPermit,
+    handleCloneCancelledPermit,
     toggleChecklistItem,
   };
 }

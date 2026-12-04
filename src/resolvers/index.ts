@@ -7,6 +7,7 @@ import {
   cancelPermit,
   getControlRoomState,
   getIssuePermitState,
+  saveChecklistProgress,
   savePermitParameters,
   seedDemoFacility,
   updateCustomFacility,
@@ -111,6 +112,26 @@ resolver.define('savePermitParameters', async (req) => {
   return savePermitParameters(buildSavePermitInput(req));
 });
 
+resolver.define('saveChecklistProgress', async (req) => {
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
+  if (!issueKey || !projectKey) {
+    throw new Error('Missing Jira issueKey or projectKey.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to update checklist progress.');
+  }
+  const p = (req.payload ?? {}) as { completedChecklistIds?: unknown };
+  const completedChecklistIds = Array.isArray(p.completedChecklistIds)
+    ? p.completedChecklistIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  return saveChecklistProgress({
+    issueKey,
+    projectKey,
+    completedChecklistIds,
+    actorAccountId: accountId,
+  });
+});
+
 resolver.define('approveAndIssuePermit', async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
@@ -213,12 +234,20 @@ resolver.define('updateFacilityConfig', async (req) => {
     presetId?: unknown;
     bufferMinutes?: unknown;
     allowSingleUserAdminOverride?: unknown;
+    startWindowPolicy?: unknown;
+    overrideReason?: unknown;
   };
   if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER' && p.presetId !== 'CUSTOM') {
     throw new Error(
       `Invalid facility presetId "${String(p.presetId ?? '')}". Expected ENERGY_PLANT, DATA_CENTER, or CUSTOM.`,
     );
   }
+  const startWindowPolicy =
+    p.startWindowPolicy === 'FLEXIBLE' ||
+    p.startWindowPolicy === 'STRICT_15M' ||
+    p.startWindowPolicy === 'STRICT_30M'
+      ? p.startWindowPolicy
+      : undefined;
 
   return updateFacilityConfig({
     projectKey,
@@ -228,6 +257,9 @@ resolver.define('updateFacilityConfig', async (req) => {
       typeof p.allowSingleUserAdminOverride === 'boolean'
         ? p.allowSingleUserAdminOverride
         : undefined,
+    startWindowPolicy,
+    overrideReason:
+      typeof p.overrideReason === 'string' ? boundedString(p.overrideReason, 300) : undefined,
     actorAccountId: accountId,
   });
 });

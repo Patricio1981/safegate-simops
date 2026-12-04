@@ -13,6 +13,7 @@ import {
   getIssuePermitState,
   JiraSyncAdapter,
   savePermitParameters,
+  saveProjectSettings,
   updateFacilityConfig,
   upsertProjectPermit,
 } from './index';
@@ -53,6 +54,7 @@ describe('Issue Security Level visibility, intrinsic zone restrictions, and buff
       },
     };
     const deps = { storage, jira, now: FIXED_NOW };
+    await saveProjectSettings('SEC', 'ENERGY_PLANT', 30, storage);
 
     // Secret permit (restricted by Issue Security Level) holds FLAMMABLE_LINE in ZONE_B
     const secretPermit: PermitRecord = {
@@ -206,6 +208,7 @@ describe('Issue Security Level visibility, intrinsic zone restrictions, and buff
       },
     };
     const deps = { storage, jira, now: FIXED_NOW };
+    await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
 
     const saved = await savePermitParameters(
       {
@@ -237,6 +240,7 @@ describe('Issue Security Level visibility, intrinsic zone restrictions, and buff
         presetId: 'ENERGY_PLANT',
         bufferMinutes: 30,
         allowSingleUserAdminOverride: true,
+        overrideReason: 'Single-user evaluation audit test',
         actorAccountId: 'acct-patricio',
       },
       deps,

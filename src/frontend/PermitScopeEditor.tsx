@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Button,
+  Checkbox,
   DatePicker,
   Heading,
   HelperMessage,
@@ -72,6 +73,15 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
   const localPreview = !previewWindow.sameStartAndEnd
     ? formatLocalWindowPreview(previewWindow.startTime, previewWindow.endTime)
     : null;
+  const requiresWindowConfirmation =
+    !previewWindow.sameStartAndEnd &&
+    Boolean(values.workDate) &&
+    (previewWindow.crossesMidnight || previewWindow.durationMinutes > 12 * 60);
+  const [confirmExtendedWindow, setConfirmExtendedWindow] = useState(false);
+
+  useEffect(() => {
+    setConfirmExtendedWindow(false);
+  }, [values.workDate, values.startHHMM, values.endHHMM, values.allowSameTimeAsFullDay]);
 
   const handleTimeChange = (patch: Partial<PermitFormValues>) => {
     onChange({ ...patch, allowSameTimeAsFullDay: false });
@@ -114,9 +124,10 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
         </Stack>
 
         <Stack space="space.050">
-          <Label labelFor="sg-date">Shift Date (UTC)</Label>
+          <Label labelFor="sg-date">Shift Date (UTC — YYYY-MM-DD)</Label>
           <DatePicker
             id="sg-date"
+            dateFormat="YYYY-MM-DD"
             value={values.workDate}
             onChange={(value) => onChange({ workDate: value })}
           />
@@ -181,13 +192,33 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
               : 'End time is earlier than start time — automatically scheduled across UTC midnight (+1 day).'}
           </HelperMessage>
         )}
-        {previewWindow.durationMinutes > 12 * 60 && !previewWindow.sameStartAndEnd && (
-          <SectionMessage appearance="warning" title="Extended Shift Handover Revalidation (> 12h)">
-            <Text size="small">
-              {`Selected window spans ${(previewWindow.durationMinutes / 60).toFixed(
-                1,
-              )} hours. Per UK HSE HSG250 & IOGP Report 577, permits exceeding a 12-hour shift require formal oncoming Shift Supervisor handover revalidation.`}
-            </Text>
+        {requiresWindowConfirmation && (
+          <SectionMessage
+            appearance="warning"
+            title={
+              previewWindow.durationMinutes > 12 * 60
+                ? 'Confirm Extended / Overnight Shift Window (> 12h)'
+                : 'Confirm Overnight Shift Window (Crosses UTC Midnight)'
+            }
+          >
+            <Stack space="space.050">
+              <Text size="small">
+                {previewWindow.durationMinutes > 12 * 60
+                  ? `Selected window spans ${(previewWindow.durationMinutes / 60).toFixed(
+                      1,
+                    )} hours. Per UK HSE HSG250 & IOGP Report 577, permits exceeding 12 hours require formal Shift Supervisor handover revalidation.`
+                  : 'End time is earlier than start time, so this permit crosses UTC midnight into the next day.'}
+              </Text>
+              <Checkbox
+                name="sg-confirm-extended-window"
+                label={`I confirm a ${(previewWindow.durationMinutes / 60).toFixed(
+                  1,
+                )} h window ending ${previewWindow.endTime.slice(0, 16).replace('T', ' ')} UTC`}
+                isChecked={confirmExtendedWindow}
+                isDisabled={isBusy}
+                onChange={() => setConfirmExtendedWindow((prev) => !prev)}
+              />
+            </Stack>
           </SectionMessage>
         )}
 
@@ -210,7 +241,8 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
               !values.zoneId ||
               values.hazards.length === 0 ||
               !values.workDate ||
-              previewWindow.sameStartAndEnd
+              previewWindow.sameStartAndEnd ||
+              (requiresWindowConfirmation && !confirmExtendedWindow)
             }
             onClick={onSave}
           >

@@ -19,6 +19,13 @@ function matchesWholePhrase(text: string, phrase: string): boolean {
   return new RegExp(`\\b${escapeRegExp(trimmed)}\\b`, 'i').test(text);
 }
 
+function normalizeText(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 /**
  * Deterministic keyword-based pre-fill suggestion for unconfigured Jira tickets.
  * Reduces judge zero-config time to <5 seconds without auto-saving or bypassing safety checks.
@@ -30,25 +37,49 @@ export function inferDraftFromIssueTitle(
   now: Date = new Date(),
   bufferMinutes?: number,
 ): PermitDraftSuggestion {
-  const text = summary.toLowerCase();
+  const text = normalizeText(summary);
   const hazards: HazardClass[] = [];
 
-  if (/\b(weld|welding|hot\s*work|torch|grind|cutting|spark|braze)\b/.test(text)) {
+  if (
+    /\b(weld|welding|hot\s*work|torch|grind|cutting|spark|braze|soldadura|soldar|corte|oxicorte|amolado|esmerilado|chispa)\b/.test(
+      text,
+    )
+  ) {
     hazards.push('HOT_WORK');
   }
-  if (/\b(fuel|flammable|hydrocarbon|gas|diesel|purge|manifold|oil|vapor)\b/.test(text)) {
+  if (
+    /\b(fuel|flammable|hydrocarbon|gas|diesel|purge|manifold|oil|vapor|purga|linea\s+de\s+hidrocarburo|combustible|brida)\b/.test(
+      text,
+    )
+  ) {
     hazards.push('FLAMMABLE_LINE');
   }
-  if (/\b(crane|lift|hoist|rigging|chiller|overhead|rig)\b/.test(text)) {
+  if (
+    /\b(crane|lift|hoist|rigging|chiller|overhead|rig|izaje|grua|puente\s+grua|eslinga)\b/.test(
+      text,
+    )
+  ) {
     hazards.push('OVERHEAD_CRANE');
   }
-  if (/\b(confined|tank|vessel|vault|manhole|sump|pit)\b/.test(text)) {
+  if (
+    /\b(confined|tank|vessel|vault|manhole|sump|pit|espacio\s+confinado|tanque|recipiente|ingreso\s+a)\b/.test(
+      text,
+    )
+  ) {
     hazards.push('CONFINED_SPACE');
   }
-  if (/\b(loto|electrical|switchgear|ups|breaker|busway|voltage|panel|pdu)\b/.test(text)) {
+  if (
+    /\b(loto|electrical|switchgear|ups|breaker|busway|voltage|panel|pdu|bloqueo|tablero|subestacion|electrico)\b/.test(
+      text,
+    )
+  ) {
     hazards.push('ELECTRICAL_LOTO');
   }
-  if (/\b(pressure|hydro|ndt|radiograph|x-ray|pneumatic|valve\s*test)\b/.test(text)) {
+  if (
+    /\b(pressure|hydro|ndt|radiograph|x-ray|pneumatic|valve\s*test|prueba\s+hidraulica|radiografia|ensayo\s+no\s+destructivo)\b/.test(
+      text,
+    )
+  ) {
     hazards.push('PRESSURE_NDT');
   }
 
@@ -134,7 +165,7 @@ export function inferDraftFromIssueTitle(
     hazards: safeSuggestedHazards,
     startTime,
     endTime,
-    team: 'Operations Crew',
+    team: '',
     reason: incompatiblePairFound
       ? `Title references mutually PROHIBITED SIMOPS hazards (${incompatiblePairFound}). Split into sequential permits separated by the safety buffer, or configure the single active hazard scope below.`
       : matchedByKeyword

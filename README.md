@@ -1,6 +1,6 @@
 # SafeGate SIMOPS — Pre-Permit SIMOPS Coordination & Safety Gate for Jira
 
-> **Atlassian Codegeist 2026 Submission (`v3.5.0`)** · Primary Track: **Apps for Specialized Industries** · Bonus Track: **Best app with Atlassian MCP** (`rovo:mcp` 100% Read-Only + `SKILL.md`)
+> **Atlassian Codegeist 2026 Submission (`v3.6.1`)** · Primary Track: **Apps for Specialized Industries** · Bonus Track: **Best app with Atlassian MCP** (`rovo:mcp` 100% Read-Only + `SKILL.md`)
 
 ---
 
@@ -20,7 +20,7 @@ Every Jira ticket looks completely valid in isolation. Together, they create a s
 
 ### Why Not Native Jira / JSM Change Calendar or Standalone Enterprise PTW?
 
-| Capability | Native Jira / JSM Change Calendar | Standalone Enterprise PTW | **SafeGate SIMOPS (Forge v3.5.0)** |
+| Capability | Native Jira / JSM Change Calendar | Standalone Enterprise PTW | **SafeGate SIMOPS (Forge v3.6.0)** |
 |---|---|---|---|
 | **3D Spatial Topology (`SAME` / `ADJACENT` / `VERTICAL`)** | None (flat date/service calendar) | Yes (external silo) | **Yes — built-in 3D elevation & adjacency graph (`ROOF → GROUND → ISOLATED`)** |
 | **Deterministic 6×6 Hazard Matrix & Post-Work Buffers** | None | Yes | **Yes — 30-min OSHA 1910.252(a)(2)(iii) baseline / 60-min NFPA 51B + intrinsic zone rules** |
@@ -44,12 +44,12 @@ No LLM ever decides whether a permit is safe. Every safety verdict is computed d
 - **Deterministic Schedule Solver (`findNextSafeWindow`):** Computes earliest conflict-free UTC windows across target, adjacent, and vertical zones in one click.
 
 ### 2. Native Jira Control Surfaces & Governance
-- **`jira:issuePanel` (UI Kit / Native):** Configure zone, hazards, and UTC window (with local timezone preview) on any Jira issue; inspect `PROHIBITED` / `RESTRICTED` / `CLEAR` collisions; click **Apply Safe Window**; complete mandatory hazard checklists; enforce **Four-Eyes Separation of Duties** (requester and last scope editor cannot self-approve unless a Project Admin explicitly enables *Allow single-user admin override* in Control Room, audited as `ADMIN_SELF_APPROVAL_OVERRIDE`). Auto-downgrades `ISSUED → PENDING` (`REVOKED` audit) if controls are removed, applies `simops-invalidated` if invalidated while *In Progress*, and reconciles `safegate.simops` + managed labels on load.
+- **`jira:issuePanel` (UI Kit / Native):** Configure zone, hazards, and ISO `YYYY-MM-DD` UTC window (with local timezone preview on inputs and every safe-window suggestion) on any Jira issue; inspect `PROHIBITED` / `RESTRICTED` / `CLEAR` collisions; click **Apply Safe Window**; complete mandatory hazard checklists; enforce **Four-Eyes Separation of Duties** (requester and any prior scope editor cannot self-approve unless a Project Admin explicitly enables *Allow single-user admin override* with a mandatory justification reason in Control Room, audited as `ADMIN_SELF_APPROVAL_OVERRIDE`). Auto-revokes `ISSUED → PENDING` (`REVOKED` audit comment on every scope or control invalidation), applies `simops-invalidated` if invalidated while *In Progress*, surfaces early-start Governance Alerts, and reconciles `safegate.simops` + managed labels on load.
 - **`jira:projectPage` Control Room (Custom UI React):**
-  - **3D Spatial Elevation & Adjacency SVG Map (`FacilityTopologyMap`):** Interactive elevation bands (`ROOF`, `ELEVATED`, `GROUND`, `ISOLATED`) with live color-coded vertical/adjacent collision connectors and click-to-filter zones.
+  - **3D Spatial Elevation & Adjacency SVG Map (`FacilityTopologyMap`):** Interactive elevation bands (`ROOF`, `ELEVATED`, `GROUND`, `ISOLATED`) with live color-coded vertical/adjacent collision connectors, unified `RED ZONE` status across map and matrix, visible even before permits are created, and click-to-filter zones.
   - **Zone × Time SIMOPS Matrix (`SimopsMatrix`):** 30-min UTC slots, shift panning, quick filters (`Blocked`, `Restricted`, `Hot Work`, `LOTO`, `Flammable`, `Vertical Drop`), hatched trailing buffers, and fail-closed **Zone Topology Mismatch** guard.
-  - **Admin-Gated Config & 1-Click Demo Seeder:** Requires `ADMINISTER_PROJECTS`, logs config audit entries in KVS, protects active non-demo permits server-side, and enforces server-side `confirmReplace=true`.
-- **`jira:workflowValidator` (Live Server-Side KVS Gate):** Reads authoritative permit state directly from Forge KVS (immune to manual Jira Issue Property tampering), re-evaluates SIMOPS collisions, verifies `ISSUED` status, checks live UTC expiration (`now >= endTime`), and enforces named Shift Supervisor sign-off on `RESTRICTED` permits.
+  - **Admin-Gated Config, Start-Window Policy, Audit Log & 1-Click Demo Seeder:** Requires `ADMINISTER_PROJECTS`, exposes a read-only **Configuration & Governance Audit Log** in Control Room, enforces mandatory justification reasons for Four-Eyes overrides, protects active non-demo permits server-side, and enforces server-side `confirmReplace=true`.
+- **`jira:workflowValidator` (Live Server-Side KVS Gate):** Reads authoritative permit state directly from Forge KVS (immune to manual Jira Issue Property tampering), re-evaluates SIMOPS collisions, verifies `ISSUED` status, checks live UTC expiration (`now >= endTime`), enforces named Shift Supervisor sign-off on `RESTRICTED` permits, and optionally blocks early transitions before `startTime` when **Start-Window Policy** is set to `Strict` (`15 min` or `30 min` grace; default `Flexible` allows staging while surfacing an early-start Governance Alert).
 
 ### 3. 100% Read-Only Atlassian MCP (`rovo:mcp` + `SKILL.md`)
 External MCP clients (Claude Desktop, Claude Code, Cursor, Rovo Studio) connect via OAuth 2.1 to `https://mcp.atlassian.com/forge/f958651e-a3e5-4a8a-a5c4-ecc07537f8e9`:

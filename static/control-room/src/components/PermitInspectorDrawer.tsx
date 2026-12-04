@@ -5,6 +5,7 @@ import type {
   PermitRecord,
 } from '../types';
 import {
+  formatLocalWindowPreview,
   formatRelationBadge,
   formatUtcWindow,
   getPermitVisualVariant,
@@ -113,12 +114,17 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
                     · ±{evaluation.bufferMinutesApplied}m buffer
                   </span>
                 )}
+                {formatLocalWindowPreview(permit.startTime, permit.endTime) && (
+                  <div className="sg-meta-sub">
+                    Local: {formatLocalWindowPreview(permit.startTime, permit.endTime)}
+                  </div>
+                )}
               </dd>
             </div>
 
             <div className="sg-meta-item">
               <dt>Crew / Team</dt>
-              <dd>{permit.team || 'Unassigned Crew'}</dd>
+              <dd>{permit.team?.trim() || 'Not specified'}</dd>
             </div>
 
             <div className="sg-meta-item">
@@ -166,6 +172,13 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
               <ul className="sg-conflict-cards">
                 {conflicts.map((conflict, idx) => {
                   const rel = formatRelationBadge(conflict.relation);
+                  const isSelfOrIntrinsic =
+                    conflict.source === 'INTRINSIC_ZONE' ||
+                    conflict.source === 'INTRA_PERMIT' ||
+                    conflict.conflictingIssueKey === permit.issueKey;
+                  const conflictZoneName =
+                    facility.zones.find((z) => z.id === conflict.conflictingZoneId)?.name ??
+                    conflict.conflictingZoneId;
                   return (
                     <li
                       key={`${conflict.conflictingIssueKey}-${idx}`}
@@ -182,19 +195,29 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
                           {conflict.severity}
                         </span>
                         <span className={`sg-pill sg-pill-rel-${rel.tone}`}>{rel.label}</span>
-                        <IssueKeyLink issueKey={conflict.conflictingIssueKey} />
-                        <button
-                          type="button"
-                          className="sg-link-subtle"
-                          onClick={() => onSelectPermit(conflict.conflictingIssueKey)}
-                        >
-                          Inspect
-                        </button>
+                        {isSelfOrIntrinsic ? (
+                          <span className="sg-pill sg-pill-neutral">
+                            {conflict.source === 'INTRINSIC_ZONE'
+                              ? 'Zone Safety Rule'
+                              : 'Intra-Permit Rule'}
+                          </span>
+                        ) : (
+                          <>
+                            <IssueKeyLink issueKey={conflict.conflictingIssueKey} />
+                            <button
+                              type="button"
+                              className="sg-link-subtle"
+                              onClick={() => onSelectPermit(conflict.conflictingIssueKey)}
+                            >
+                              Inspect
+                            </button>
+                          </>
+                        )}
                       </div>
                       <div className="sg-conflict-hazards">
                         <strong>{HAZARD_LABELS[conflict.candidateHazard]}</strong> ×{' '}
-                        <strong>{HAZARD_LABELS[conflict.existingHazard]}</strong> · Zone{' '}
-                        {conflict.conflictingZoneId}
+                        <strong>{HAZARD_LABELS[conflict.existingHazard]}</strong> ·{' '}
+                        {conflictZoneName}
                       </div>
                       <p className="sg-conflict-reason">{conflict.reason}</p>
                       <div className="sg-conflict-window">
