@@ -74,8 +74,14 @@ export function classifyGovernanceWarning(
     }
     if (permit.status === 'PENDING') {
       if (jiraIssue.statusCategoryKey === 'indeterminate' || jiraIssue.statusCategoryKey === 'done') {
+        if (hasInvalidatedLabel) {
+          return {
+            category: 'REVOKED_IN_PROGRESS',
+            message: `Governance alert: the SafeGate permit for this ticket was REVOKED (PTW status: PENDING, window expired at ${permit.endTime} UTC) while Jira status is "${jiraIssue.statusName}" in ${zoneLabel}. Halt work immediately and have a new permit issued with a valid future window.`,
+          };
+        }
         return {
-          category: hasInvalidatedLabel ? 'REVOKED_IN_PROGRESS' : 'NO_ISSUED_PERMIT',
+          category: 'NO_ISSUED_PERMIT',
           message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} before SafeGate Permit-to-Work authorization (PTW status: PENDING, window expired at ${permit.endTime} UTC). Complete pre-work gates with a valid future window and issue the permit.`,
         };
       }
@@ -112,8 +118,14 @@ export function classifyGovernanceWarning(
     };
   }
   if (permit.status !== 'ISSUED') {
+    if (hasInvalidatedLabel) {
+      return {
+        category: 'REVOKED_IN_PROGRESS',
+        message: `Governance alert: the SafeGate permit for this ticket was REVOKED (PTW status: ${permit.status}) while Jira status is "${jiraIssue.statusName}" in ${zoneLabel}. Halt work immediately, re-verify the safety gates, and have a new permit issued before work resumes.`,
+      };
+    }
     return {
-      category: hasInvalidatedLabel ? 'REVOKED_IN_PROGRESS' : 'NO_ISSUED_PERMIT',
+      category: 'NO_ISSUED_PERMIT',
       message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} before SafeGate Permit-to-Work authorization (PTW status: ${permit.status}). Complete pre-work gates and issue the permit.`,
     };
   }

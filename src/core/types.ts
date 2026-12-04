@@ -115,6 +115,9 @@ export interface PermitRecord {
   team?: string;
   /** Set when an ISSUED permit was revoked back to PENDING; cleared when issued again. */
   revokedAt?: string;
+  /** When the scope was last saved from the panel, and the checklist-reset notice that save produced. */
+  lastSavedAt?: string;
+  lastSaveResetNotice?: string;
 }
 
 export interface ConflictDetail {

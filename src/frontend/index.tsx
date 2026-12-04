@@ -179,6 +179,15 @@ const App = () => {
           {permit.status !== 'CANCELLED' && (
             <SafeWindowSuggestions
               slots={state.safeWindows}
+              isBlocked={
+                evaluation?.simopsStatus === 'PROHIBITED' &&
+                evaluation.conflicts.some(
+                  (c) =>
+                    c.severity === 'PROHIBITED' &&
+                    c.source !== 'INTRINSIC_ZONE' &&
+                    c.source !== 'INTRA_PERMIT',
+                )
+              }
               busyAction={busyAction}
               onApply={(startTime, endTime) =>
                 void handleApplySafeWindow(startTime, endTime)

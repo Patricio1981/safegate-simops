@@ -256,3 +256,10 @@
   flex-direction: column;
   gap: 10px;
 }
+
+.sg-input:disabled {
+  background: #f1f2f4;
+  color: #6b778c;
+  border-style: dashed;
+  cursor: not-allowed;
+}

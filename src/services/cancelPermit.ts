@@ -53,7 +53,12 @@ export async function cancelPermit(
     jiraIssue,
   });
 
-  const cancelled: PermitRecord = { ...existing, status: 'CANCELLED' };
+  const cancelled: PermitRecord = {
+    ...existing,
+    status: 'CANCELLED',
+    lastSavedAt: undefined,
+    lastSaveResetNotice: undefined,
+  };
   const allPermits = await upsertProjectPermit(normalizedProjectKey, cancelled, storage);
   const evaluation = evaluatePermit(cancelled, allPermits, facility, {
     bufferMinutes: settings.bufferMinutes,

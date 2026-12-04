@@ -37,7 +37,7 @@ Every production release follows these steps in order. Nothing is skipped becaus
 2. PROHIBITED collision cannot be overridden; Apply Safe Window clears it and posts a comment.
 3. RESTRICTED requires mitigation + supervisor + sign-off.
 4. Four-Eyes: same user blocked; override needs project setting + reason + explicit tick, and is audited.
-5. Crew / Team and every text field save when you type and click Save directly (no blur).
+5. Crew / Team and every text field save when you type and click Save directly (no blur), and a full sentence typed fast in Mitigation, Supervisor and Cancellation reason keeps every letter. UI Kit rule: text fields use `defaultValue` + `onChange`, never a controlled `value`.
 6. Checklist marks survive a full page reload; reset only when scope changes, with a message.
 7. Window > 12 h or crossing midnight needs explicit confirmation.
 8. Cancel/Revoke asks for confirmation and reason; cancelled permit offers Clone as New Permit with today's date and the next full hour.
@@ -46,6 +46,6 @@ Every production release follows these steps in order. Nothing is skipped becaus
 11. Emergency Stop: modal readable, count matches what is revoked, comment on each ticket, banner until Acknowledge.
 12. Seeder: buttons look disabled when disabled and say why; when enabled, Control Room updates without navigating away.
 13. Spanish titles: "Soldadura…" → HOT_WORK, "Izaje…grúa…" → OVERHEAD_CRANE; zone suggested from the zone name in the title.
-14. Side labels and comments update without reloading the page.
+14. Side labels and comments update without reloading the page. After Save, the result message (and any checklist-reset notice) stays visible after the panel refreshes.
 15. Non-admin: configuration controls disabled with an explanation.
 16. MCP tools: read-only, no accountIds, no expired collisions.

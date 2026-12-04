@@ -210,6 +210,16 @@ export async function buildIssueState(params: {
     jiraIssue,
     governanceWarning: classifiedWarning?.message ?? null,
     governanceWarningCategory: classifiedWarning?.category ?? null,
+    ...(permit.status === 'PENDING' &&
+    permit.lastSavedAt &&
+    now.getTime() - Date.parse(permit.lastSavedAt) < 60_000
+      ? {
+          recentSave: {
+            savedAt: permit.lastSavedAt,
+            checklistResetNotice: permit.lastSaveResetNotice,
+          },
+        }
+      : {}),
     fourEyes,
     totalProjectPermits: allPermits.length,
     lastSync,
@@ -333,6 +343,8 @@ export async function getIssuePermitState(
           status: 'PENDING',
           issuedBy: undefined,
           revokedAt: now.toISOString(),
+          lastSavedAt: undefined,
+          lastSaveResetNotice: undefined,
         };
         try {
           allPermits = await upsertProjectPermit(projectKey, downgraded, storage);

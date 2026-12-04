@@ -569,6 +569,8 @@ export async function updateCustomFacility(
           status: 'PENDING',
           issuedBy: undefined,
           revokedAt: now.toISOString(),
+          lastSavedAt: undefined,
+          lastSaveResetNotice: undefined,
         };
         latestPermits = await upsertProjectPermit(normalizedProjectKey, downgraded, storage);
         downgradedKeys.add(permit.issueKey);
@@ -657,6 +659,8 @@ export async function triggerEmergencyStop(
       ...permit,
       status: 'PENDING',
       revokedAt: now.toISOString(),
+      lastSavedAt: undefined,
+      lastSaveResetNotice: undefined,
       completedChecklistIds: [],
       supervisorSignOff: false,
       issuedBy: undefined,

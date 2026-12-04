@@ -114,3 +114,18 @@ describe('v3.6.3 Emergency Stop honesty', () => {
     expect(saved.permit?.revokedAt).toBeUndefined();
   });
 });
+
+describe('v3.6.4 revoked-while-in-progress wording', () => {
+  it('tells the user the permit was revoked and to halt work, not to "issue the permit"', async () => {
+    const deps = await seed();
+    const result = await triggerEmergencyStop(
+      { projectKey: 'ESTOP', reason: 'Gas alarm', actorAccountId: 'u-admin' },
+      deps,
+    );
+    const alert = result.controlRoom.governanceAlerts.find((a) => a.issueKey === 'ESTOP-1');
+    expect(alert?.category).toBe('REVOKED_IN_PROGRESS');
+    expect(alert?.message).toMatch(/revoked/i);
+    expect(alert?.message).toMatch(/halt work/i);
+    expect(alert?.message).not.toMatch(/before SafeGate Permit-to-Work authorization/);
+  });
+});
