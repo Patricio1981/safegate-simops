@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluatePermit, getFacilityPreset, getRequiredChecklist, PermitRecord } from '../core';
 import { cleanBridgeErrorMessage, formatLocalWindowPreview } from '../frontend/timeUtils';
 import {
+  acknowledgeEmergencyStop,
   approveAndIssuePermit,
   classifyGovernanceWarning,
   computeGovernanceWarning,
@@ -16,6 +17,7 @@ import {
   saveChecklistProgress,
   savePermitParameters,
   saveProjectSettings,
+  triggerEmergencyStop,
   updateFacilityConfig,
   upsertProjectPermit,
 } from './index';
@@ -445,5 +447,139 @@ describe('Fase A governance, audit, start-window policy, and UX invariants', () 
     expect(inferDraftFromIssueTitle('Prueba hidráulica y radiografía industrial', dc, [], NOW).hazards).toContain(
       'PRESSURE_NDT',
     );
+  });
+
+  it('A20: Emergency Stop rejects non-admin, revokes all ISSUED permits idempotently, audits, and requires admin acknowledge', async () => {
+    const storage = createMemoryStorageAdapter();
+    const syncCalls: Array<{ issueKey: string; options?: JiraSyncOptions }> = [];
+    const baseJira = createNoopJiraSyncAdapter();
+    let isAdmin = false;
+    const jira: JiraSyncAdapter = {
+      ...baseJira,
+      checkProjectPermission: async (_projectKey, perm) =>
+        perm === 'ADMINISTER_PROJECTS' ? isAdmin : true,
+      fetchCurrentUserDisplayName: async () => 'Safety Officer',
+      syncPermitState: async (issueKey, _permit, _evaluation, options) => {
+        syncCalls.push({ issueKey, options });
+        return { synced: true, labelsApplied: ['simops-invalidated'], propertySynced: true, commentPosted: true };
+      },
+    };
+    const deps = { storage, jira, now: () => NOW };
+
+    const checklistIds = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);
+    await upsertProjectPermit(
+      'ESTOP',
+      {
+        id: 'ESTOP-1',
+        issueKey: 'ESTOP-1',
+        title: 'Issued hot work',
+        zoneId: 'DC_HALL_B',
+        hazards: ['HOT_WORK'],
+        startTime: FUTURE_START,
+        endTime: FUTURE_END,
+        status: 'ISSUED',
+        completedChecklistIds: checklistIds,
+        supervisorSignOff: true,
+        issuedBy: 'Approver B',
+      },
+      storage,
+    );
+    await upsertProjectPermit(
+      'ESTOP',
+      {
+        id: 'ESTOP-2',
+        issueKey: 'ESTOP-2',
+        title: 'Pending permit untouched',
+        zoneId: 'DC_HALL_A',
+        hazards: ['ELECTRICAL_LOTO'],
+        startTime: FUTURE_START,
+        endTime: FUTURE_END,
+        status: 'PENDING',
+        completedChecklistIds: [],
+      },
+      storage,
+    );
+
+    // Non-admin must be rejected
+    await expect(
+      triggerEmergencyStop(
+        { projectKey: 'ESTOP', reason: 'Gas leak alarm', actorAccountId: 'u-nonadmin' },
+        deps,
+      ),
+    ).rejects.toThrow(/ADMINISTER_PROJECTS|permission/i);
+
+    // Admin with empty reason must be rejected
+    isAdmin = true;
+    await expect(
+      triggerEmergencyStop({ projectKey: 'ESTOP', reason: '   ', actorAccountId: 'u-admin' }, deps),
+    ).rejects.toThrow(/reason is required/i);
+
+    // Admin triggers Emergency Stop
+    const first = await triggerEmergencyStop(
+      { projectKey: 'ESTOP', reason: 'Site gas alarm in Hall B', actorAccountId: 'u-admin' },
+      deps,
+    );
+    expect(first.revokedIssueKeys).toEqual(['ESTOP-1']);
+    expect(first.emergencyStop.active).toBe(true);
+    expect(first.controlRoom.emergencyStop?.active).toBe(true);
+    const revokedPermit = first.controlRoom.permits.find((p) => p.issueKey === 'ESTOP-1');
+    expect(revokedPermit?.status).toBe('PENDING');
+    expect(revokedPermit?.completedChecklistIds).toEqual([]);
+    expect(revokedPermit?.issuedBy).toBeUndefined();
+    expect(syncCalls).toHaveLength(1);
+    expect(syncCalls[0].options?.auditEvent).toBe('REVOKED');
+    expect(syncCalls[0].options?.note).toContain('Permit REVOKED — Emergency Stop: Site gas alarm in Hall B');
+    expect(first.controlRoom.configAudit?.[0]?.eventType).toBe('EMERGENCY_STOP');
+    expect(first.controlRoom.configAudit?.[0]?.revokedIssueKeys).toEqual(['ESTOP-1']);
+
+    // Idempotent second call: 0 additional revocations
+    const second = await triggerEmergencyStop(
+      { projectKey: 'ESTOP', reason: 'Repeated alarm check', actorAccountId: 'u-admin' },
+      deps,
+    );
+    expect(second.revokedIssueKeys).toEqual([]);
+
+    // Acknowledge / resume clears banner without re-issuing permits
+    const ack = await acknowledgeEmergencyStop(
+      { projectKey: 'ESTOP', actorAccountId: 'u-admin' },
+      deps,
+    );
+    expect(ack.controlRoom.emergencyStop).toBeNull();
+    expect(ack.controlRoom.permits.find((p) => p.issueKey === 'ESTOP-1')?.status).toBe('PENDING');
+    expect(ack.controlRoom.configAudit?.[0]?.eventType).toBe('EMERGENCY_STOP_ACKNOWLEDGED');
+  });
+
+  it('A21: classifies expired ISSUED permit still In Progress as WINDOW_ENDED_IN_PROGRESS', () => {
+    const dc = getFacilityPreset('DATA_CENTER');
+    const expiredIssued: PermitRecord = {
+      id: 'END-1',
+      issueKey: 'END-1',
+      title: 'Overrun shift permit',
+      zoneId: 'DC_HALL_B',
+      hazards: ['HOT_WORK'],
+      startTime: '2026-12-04T04:00:00.000Z',
+      endTime: '2026-12-04T07:30:00.000Z',
+      status: 'ISSUED',
+      completedChecklistIds: getRequiredChecklist(['HOT_WORK']).map((c) => c.id),
+    };
+    const evalRes = evaluatePermit(expiredIssued, [expiredIssued], dc, { bufferMinutes: 30 });
+    const warning = classifyGovernanceWarning(
+      expiredIssued,
+      evalRes,
+      {
+        issueKey: 'END-1',
+        projectKey: 'END',
+        summary: 'Overrun shift permit',
+        statusName: 'In Progress',
+        statusCategoryKey: 'indeterminate',
+        labels: [],
+        assigneeDisplayName: null,
+      },
+      NOW,
+      { zoneName: 'Server Hall B' },
+    );
+    expect(warning?.category).toBe('WINDOW_ENDED_IN_PROGRESS');
+    expect(warning?.message).toContain('Permit window ended at 07:30 UTC');
+    expect(warning?.message).toContain('revalidate');
   });
 });

@@ -8,6 +8,7 @@ interface GovernanceAlertsBannerProps {
 
 const CATEGORY_ORDER: GovernanceAlertCategory[] = [
   'REVOKED_IN_PROGRESS',
+  'WINDOW_ENDED_IN_PROGRESS',
   'NO_ISSUED_PERMIT',
   'EARLY_START',
 ];
@@ -34,6 +35,12 @@ const CATEGORY_META: Record<
       'An active permit was revoked or cancelled while the Jira ticket remained In Progress. Halt work immediately and re-verify safety gates.',
     icon: '🛑',
   },
+  WINDOW_ENDED_IN_PROGRESS: {
+    heading: 'Still in progress after permit window ended',
+    subtitle:
+      'The authorized permit window has ended while the Jira ticket remains In Progress. Revalidate (new permit or extension) or move the ticket out of In Progress.',
+    icon: '⌛',
+  },
 };
 
 export const GovernanceAlertsBanner: React.FC<GovernanceAlertsBannerProps> = ({ alerts }) => {
@@ -43,6 +50,7 @@ export const GovernanceAlertsBanner: React.FC<GovernanceAlertsBannerProps> = ({ 
 
   const grouped: Record<GovernanceAlertCategory, GovernanceAlert[]> = {
     REVOKED_IN_PROGRESS: [],
+    WINDOW_ENDED_IN_PROGRESS: [],
     NO_ISSUED_PERMIT: [],
     EARLY_START: [],
   };

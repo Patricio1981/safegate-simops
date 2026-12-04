@@ -11,7 +11,7 @@ import type {
 } from '../core';
 import type { GovernanceAlertCategory } from './governance';
 import type { JiraIssueSnapshot, JiraSyncAdapter, JiraSyncResult } from './jiraSync';
-import type { ProjectFacilitySettings, StorageAdapter } from './storage';
+import type { EmergencyStopState, ProjectFacilitySettings, StorageAdapter } from './storage';
 
 export interface ServiceDeps {
   storage?: StorageAdapter;
@@ -100,6 +100,7 @@ export interface ApplySafeWindowInput {
 export interface PublicConfigAuditEntry {
   timestamp: string;
   actorDisplayName: string;
+  eventType?: 'CONFIG_CHANGE' | 'EMERGENCY_STOP' | 'EMERGENCY_STOP_ACKNOWLEDGED';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
@@ -112,6 +113,8 @@ export interface PublicConfigAuditEntry {
   topologyVersion?: number;
   zonesChanged?: string[];
   removedRestrictions?: string[];
+  emergencyStopReason?: string;
+  revokedIssueKeys?: string[];
 }
 
 export interface ControlRoomState {
@@ -119,6 +122,7 @@ export interface ControlRoomState {
   canAdministerProject?: boolean;
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
+  emergencyStop?: EmergencyStopState | null;
   customFacilityVersion?: number;
   customFacilityClonedFrom?: BuiltInFacilityPresetId;
   hasCustomFacility?: boolean;

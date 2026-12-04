@@ -19,13 +19,16 @@ import { assertProjectPermission } from './permissions';
 import type { ControlRoomState, PublicConfigAuditEntry, ServiceDeps } from './serviceTypes';
 import {
   appendConfigAuditEntry,
+  EmergencyStopState,
   forgeKvsAdapter,
   getCustomFacility,
+  getEmergencyStopState,
   getProjectSettings,
   listConfigAuditEntries,
   listProjectPermits,
   normalizeStartWindowPolicy,
   saveCustomFacility,
+  saveEmergencyStopState,
   saveProjectSettings,
   upsertProjectPermit,
 } from './storage';
@@ -46,13 +49,15 @@ export async function getControlRoomState(
   const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
   await assertProjectPermission(jira, normalizedProjectKey, 'BROWSE_PROJECTS');
 
-  const [settings, allPermits, canAdministerProject, customDoc, rawConfigAudit] = await Promise.all([
-    getProjectSettings(normalizedProjectKey, storage),
-    listProjectPermits(normalizedProjectKey, storage),
-    jira.checkProjectPermission(normalizedProjectKey, 'ADMINISTER_PROJECTS'),
-    getCustomFacility(normalizedProjectKey, storage),
-    listConfigAuditEntries(normalizedProjectKey, storage),
-  ]);
+  const [settings, allPermits, canAdministerProject, customDoc, rawConfigAudit, emergencyStop] =
+    await Promise.all([
+      getProjectSettings(normalizedProjectKey, storage),
+      listProjectPermits(normalizedProjectKey, storage),
+      jira.checkProjectPermission(normalizedProjectKey, 'ADMINISTER_PROJECTS'),
+      getCustomFacility(normalizedProjectKey, storage),
+      listConfigAuditEntries(normalizedProjectKey, storage),
+      getEmergencyStopState(normalizedProjectKey, storage),
+    ]);
   const facility = await getEffectiveFacility(settings, storage);
   const zoneNameById = new Map(facility.zones.map((z) => [z.id, z.name]));
 
@@ -204,6 +209,7 @@ export async function getControlRoomState(
   const configAudit: PublicConfigAuditEntry[] = rawConfigAudit.slice(0, 25).map((entry) => ({
     timestamp: entry.timestamp,
     actorDisplayName: entry.actorDisplayName || 'Project Admin',
+    eventType: entry.eventType,
     previousPresetId: entry.previousPresetId,
     nextPresetId: entry.nextPresetId,
     previousBufferMinutes: entry.previousBufferMinutes,
@@ -216,6 +222,8 @@ export async function getControlRoomState(
     topologyVersion: entry.topologyVersion,
     zonesChanged: entry.zonesChanged,
     removedRestrictions: entry.removedRestrictions,
+    emergencyStopReason: entry.emergencyStopReason,
+    revokedIssueKeys: entry.revokedIssueKeys,
   }));
 
   return {
@@ -223,6 +231,7 @@ export async function getControlRoomState(
     canAdministerProject,
     facility,
     settings,
+    emergencyStop: emergencyStop?.active ? emergencyStop : null,
     customFacilityVersion: customDoc?.version,
     customFacilityClonedFrom: customDoc?.clonedFromPresetId,
     hasCustomFacility: Boolean(customDoc),
@@ -597,4 +606,154 @@ export async function updateCustomFacility(
   }
 
   return controlRoom;
+}
+
+export async function triggerEmergencyStop(
+  input: {
+    projectKey: string;
+    reason: string;
+    actorAccountId: string;
+  },
+  deps: ServiceDeps = {},
+): Promise<{
+  revokedIssueKeys: string[];
+  emergencyStop: EmergencyStopState;
+  controlRoom: ControlRoomState;
+}> {
+  const storage = deps.storage ?? forgeKvsAdapter;
+  const jira = deps.jira ?? forgeJiraSyncAdapter;
+  const now = deps.now ? deps.now() : new Date();
+  const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
+  await assertProjectPermission(jira, normalizedProjectKey, 'ADMINISTER_PROJECTS');
+
+  const reason = boundedString(input.reason, 300);
+  if (!reason) {
+    throw new Error('A justification reason is required to trigger an Emergency Stop.');
+  }
+
+  const [settings, allPermits] = await Promise.all([
+    getProjectSettings(normalizedProjectKey, storage),
+    listProjectPermits(normalizedProjectKey, storage),
+  ]);
+  const facility = await getEffectiveFacility(settings, storage);
+  const zoneNameById = new Map(facility.zones.map((z) => [z.id, z.name]));
+  const actorLabel =
+    (await resolveActorDisplayLabel({ actorAccountId: input.actorAccountId, jira })) ||
+    'Project Admin';
+
+  const issuedPermits = allPermits.filter((p) => p.status === 'ISSUED');
+  const revokedIssueKeys: string[] = [];
+  let latestPermits = allPermits;
+
+  for (const permit of issuedPermits) {
+    const revokedPermit: PermitRecord = {
+      ...permit,
+      status: 'PENDING',
+      completedChecklistIds: [],
+      supervisorSignOff: false,
+      issuedBy: undefined,
+    };
+    latestPermits = await upsertProjectPermit(normalizedProjectKey, revokedPermit, storage);
+    revokedIssueKeys.push(permit.issueKey);
+
+    if (/^[A-Z][A-Z0-9_]*-\d+$/.test(permit.issueKey)) {
+      const postEval = evaluatePermit(revokedPermit, latestPermits, facility, {
+        bufferMinutes: settings.bufferMinutes,
+      });
+      await jira
+        .syncPermitState(permit.issueKey, revokedPermit, postEval, {
+          auditEvent: 'REVOKED',
+          actorName: actorLabel,
+          zoneName: zoneNameById.get(permit.zoneId),
+          note: `Permit REVOKED — Emergency Stop: ${reason}`,
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  const emergencyStop: EmergencyStopState = {
+    active: true,
+    reason,
+    triggeredAt: now.toISOString(),
+    triggeredByDisplayName: actorLabel,
+    revokedIssueKeys,
+  };
+  await saveEmergencyStopState(normalizedProjectKey, emergencyStop, storage);
+
+  await appendConfigAuditEntry(
+    normalizedProjectKey,
+    {
+      timestamp: now.toISOString(),
+      actorAccountId: input.actorAccountId || 'unknown',
+      actorDisplayName: actorLabel,
+      eventType: 'EMERGENCY_STOP',
+      previousPresetId: settings.presetId,
+      nextPresetId: settings.presetId,
+      previousBufferMinutes: settings.bufferMinutes,
+      nextBufferMinutes: settings.bufferMinutes,
+      overrideReason: reason,
+      emergencyStopReason: reason,
+      revokedIssueKeys,
+    },
+    storage,
+  );
+
+  const controlRoom = await getControlRoomState({ projectKey: normalizedProjectKey }, deps);
+  return { revokedIssueKeys, emergencyStop, controlRoom };
+}
+
+export async function acknowledgeEmergencyStop(
+  input: {
+    projectKey: string;
+    actorAccountId: string;
+  },
+  deps: ServiceDeps = {},
+): Promise<{
+  emergencyStop: EmergencyStopState | null;
+  controlRoom: ControlRoomState;
+}> {
+  const storage = deps.storage ?? forgeKvsAdapter;
+  const jira = deps.jira ?? forgeJiraSyncAdapter;
+  const now = deps.now ? deps.now() : new Date();
+  const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
+  await assertProjectPermission(jira, normalizedProjectKey, 'ADMINISTER_PROJECTS');
+
+  const [settings, existing] = await Promise.all([
+    getProjectSettings(normalizedProjectKey, storage),
+    getEmergencyStopState(normalizedProjectKey, storage),
+  ]);
+  const actorLabel =
+    (await resolveActorDisplayLabel({ actorAccountId: input.actorAccountId, jira })) ||
+    'Project Admin';
+
+  let updated: EmergencyStopState | null = existing;
+  if (existing && existing.active) {
+    updated = {
+      ...existing,
+      active: false,
+      acknowledgedAt: now.toISOString(),
+      acknowledgedByDisplayName: actorLabel,
+    };
+    await saveEmergencyStopState(normalizedProjectKey, updated, storage);
+    await appendConfigAuditEntry(
+      normalizedProjectKey,
+      {
+        timestamp: now.toISOString(),
+        actorAccountId: input.actorAccountId || 'unknown',
+        actorDisplayName: actorLabel,
+        eventType: 'EMERGENCY_STOP_ACKNOWLEDGED',
+        previousPresetId: settings.presetId,
+        nextPresetId: settings.presetId,
+        previousBufferMinutes: settings.bufferMinutes,
+        nextBufferMinutes: settings.bufferMinutes,
+        overrideReason: `Emergency Stop acknowledged (${existing.revokedIssueKeys.length} permit(s) remain PENDING until re-verified)`,
+        emergencyStopReason: existing.reason,
+        revokedIssueKeys: existing.revokedIssueKeys,
+      },
+      storage,
+    );
+  }
+
+  const controlRoom = await getControlRoomState({ projectKey: normalizedProjectKey }, deps);
+  return { emergencyStop: updated, controlRoom };
 }

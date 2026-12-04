@@ -6,6 +6,14 @@ interface ConfigAuditPanelProps {
 }
 
 function summarizeAuditEntry(entry: PublicConfigAuditEntry): string {
+  if (entry.eventType === 'EMERGENCY_STOP') {
+    const count = entry.revokedIssueKeys?.length ?? 0;
+    const keys = entry.revokedIssueKeys?.length ? ` (${entry.revokedIssueKeys.join(', ')})` : '';
+    return `EMERGENCY STOP — Revoked ${count} ISSUED permit(s)${keys}`;
+  }
+  if (entry.eventType === 'EMERGENCY_STOP_ACKNOWLEDGED') {
+    return 'Emergency Stop acknowledged / resumed';
+  }
   const changes: string[] = [];
   if (entry.topologyVersion !== undefined) {
     const zones = entry.zonesChanged?.length ? ` (${entry.zonesChanged.join(', ')})` : '';

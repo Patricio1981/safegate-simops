@@ -107,7 +107,9 @@ const App = () => {
               ? 'Started before the permit window'
               : state.governanceWarningCategory === 'REVOKED_IN_PROGRESS'
                 ? 'Permit revoked while in progress'
-                : 'In progress without an issued permit'
+                : state.governanceWarningCategory === 'WINDOW_ENDED_IN_PROGRESS'
+                  ? 'Still in progress after permit window ended'
+                  : 'In progress without an issued permit'
           }
         >
           <Text>{state.governanceWarning}</Text>
@@ -243,7 +245,7 @@ const App = () => {
           onMitigationNotesChange={setMitigationNotes}
           onAllowSelfApprovalOverrideChange={setAllowSelfApprovalOverride}
           onApprove={() => void handleApprovePermit()}
-          onCancel={() => void handleCancelPermit()}
+          onCancel={(reason) => void handleCancelPermit(reason)}
         />
       )}
 

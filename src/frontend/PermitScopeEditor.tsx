@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -78,6 +78,11 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
     Boolean(values.workDate) &&
     (previewWindow.crossesMidnight || previewWindow.durationMinutes > 12 * 60);
   const [confirmExtendedWindow, setConfirmExtendedWindow] = useState(false);
+  const teamRef = useRef(values.team);
+
+  useEffect(() => {
+    teamRef.current = values.team;
+  }, [values.team]);
 
   useEffect(() => {
     setConfirmExtendedWindow(false);
@@ -128,6 +133,7 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
           <DatePicker
             id="sg-date"
             dateFormat="YYYY-MM-DD"
+            placeholder="YYYY-MM-DD"
             value={values.workDate}
             onChange={(value) => onChange({ workDate: value })}
           />
@@ -226,8 +232,17 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
           <Label labelFor="sg-team">Crew / Team</Label>
           <Textfield
             id="sg-team"
-            value={values.team}
-            onChange={(event) => onChange({ team: event.target.value })}
+            key={`team-${isConfigured ? 'edit' : 'new'}-${values.zoneId}`}
+            defaultValue={values.team}
+            onChange={(event) => {
+              teamRef.current = event.target.value;
+            }}
+            onBlur={(event) => {
+              teamRef.current = event.target.value;
+              if (event.target.value !== values.team) {
+                onChange({ team: event.target.value });
+              }
+            }}
             placeholder="e.g., Mechanical Maintenance"
           />
         </Stack>
@@ -244,7 +259,12 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
               previewWindow.sameStartAndEnd ||
               (requiresWindowConfirmation && !confirmExtendedWindow)
             }
-            onClick={onSave}
+            onClick={() => {
+              if (teamRef.current !== values.team) {
+                onChange({ team: teamRef.current });
+              }
+              onSave();
+            }}
           >
             Save & Evaluate SIMOPS
           </LoadingButton>

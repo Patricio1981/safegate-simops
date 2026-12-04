@@ -24,6 +24,7 @@ interface CommandBarProps {
   onChangeStartWindowPolicy: (policy: StartWindowPolicy) => void;
   onToggleAdminOverride: (enabled: boolean) => void;
   onSeedDemo: (presetId: FacilityPresetId) => void;
+  onOpenEmergencyStop: () => void;
 }
 
 export const CommandBar: React.FC<CommandBarProps> = ({
@@ -43,6 +44,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   onChangeStartWindowPolicy,
   onToggleAdminOverride,
   onSeedDemo,
+  onOpenEmergencyStop,
 }) => {
   const busy = isLoading || isUpdatingConfig || seedingPreset !== null;
   const adminDisabled = busy || !canAdministerProject;
@@ -217,6 +219,22 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                 : '⚡ Load Energy Plant Demo'}
             </button>
           </div>
+        </div>
+
+        <div className="sg-control-group">
+          <span className="sg-control-label">Site Emergency Control</span>
+          <button
+            type="button"
+            className="sg-btn sg-btn-danger"
+            disabled={adminDisabled}
+            title={
+              adminTooltip ??
+              'Immediately revoke all ISSUED permits in this project to PENDING (requires justification reason)'
+            }
+            onClick={onOpenEmergencyStop}
+          >
+            🛑 Emergency Stop — Revoke All Active Permits
+          </button>
         </div>
       </div>
     </header>

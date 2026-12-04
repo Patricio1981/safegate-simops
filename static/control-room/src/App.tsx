@@ -54,6 +54,9 @@ export const App: React.FC = () => {
   const [customModalError, setCustomModalError] = useState<string | null>(null);
   const [showOverrideModal, setShowOverrideModal] = useState<boolean>(false);
   const [overrideReason, setOverrideReason] = useState<string>('');
+  const [showEmergencyStopModal, setShowEmergencyStopModal] = useState<boolean>(false);
+  const [emergencyStopReason, setEmergencyStopReason] = useState<string>('');
+  const [isTriggeringEmergencyStop, setIsTriggeringEmergencyStop] = useState<boolean>(false);
 
   const loadControlRoom = useCallback(async () => {
     setIsLoading(true);
@@ -149,6 +152,45 @@ export const App: React.FC = () => {
     },
     [state, handleUpdateConfig],
   );
+
+  const handleConfirmEmergencyStop = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const trimmed = emergencyStopReason.trim();
+      if (trimmed.length < 3) return;
+      setIsTriggeringEmergencyStop(true);
+      setError(null);
+      try {
+        const result = await callResolver<{ controlRoom: ControlRoomState }>(
+          'triggerEmergencyStop',
+          { reason: trimmed },
+        );
+        setState(result.controlRoom);
+        setShowEmergencyStopModal(false);
+        setEmergencyStopReason('');
+      } catch (err) {
+        setError(cleanBridgeErrorMessage(err, 'Failed to trigger Emergency Stop.'));
+      } finally {
+        setIsTriggeringEmergencyStop(false);
+      }
+    },
+    [emergencyStopReason],
+  );
+
+  const handleAcknowledgeEmergencyStop = useCallback(async () => {
+    setIsTriggeringEmergencyStop(true);
+    setError(null);
+    try {
+      const result = await callResolver<{ controlRoom: ControlRoomState }>(
+        'acknowledgeEmergencyStop',
+      );
+      setState(result.controlRoom);
+    } catch (err) {
+      setError(cleanBridgeErrorMessage(err, 'Failed to acknowledge Emergency Stop.'));
+    } finally {
+      setIsTriggeringEmergencyStop(false);
+    }
+  }, []);
 
   const handleConfirmEnableOverride = useCallback(
     (e: React.FormEvent) => {
@@ -334,7 +376,39 @@ export const App: React.FC = () => {
         onChangeStartWindowPolicy={handleChangeStartWindowPolicy}
         onToggleAdminOverride={handleToggleAdminOverride}
         onSeedDemo={handleSeedDemo}
+        onOpenEmergencyStop={() => {
+          setEmergencyStopReason('');
+          setShowEmergencyStopModal(true);
+        }}
       />
+
+      {state.emergencyStop?.active && (
+        <div className="sg-banner sg-banner-error" role="alert">
+          <div className="sg-banner-content">
+            <strong>🛑 EMERGENCY STOP ACTIVE</strong> — Triggered by{' '}
+            <strong>{state.emergencyStop.triggeredByDisplayName}</strong> at{' '}
+            <span className="sg-mono">
+              {state.emergencyStop.triggeredAt.slice(0, 19).replace('T', ' ')} UTC
+            </span>
+            . Reason: <em>{state.emergencyStop.reason}</em>.{' '}
+            {state.emergencyStop.revokedIssueKeys.length > 0
+              ? `Revoked ${state.emergencyStop.revokedIssueKeys.length} permit(s) to PENDING (${state.emergencyStop.revokedIssueKeys.join(', ')}) — each requires a fresh checklist and Four-Eyes re-approval before resuming.`
+              : 'No active ISSUED permits were open at the time of the stop.'}
+          </div>
+          {state.canAdministerProject && (
+            <div className="sg-banner-actions">
+              <button
+                type="button"
+                className="sg-btn sg-btn-xs sg-btn-secondary"
+                disabled={isTriggeringEmergencyStop}
+                onClick={() => void handleAcknowledgeEmergencyStop()}
+              >
+                {isTriggeringEmergencyStop ? 'Resuming…' : 'Acknowledge / resume'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="sg-banner sg-banner-error" role="alert">
@@ -448,7 +522,17 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="sg-btn sg-btn-xs sg-btn-primary"
-              disabled={seedingPreset !== null || isUpdatingConfig}
+              disabled={
+                seedingPreset !== null ||
+                isUpdatingConfig ||
+                !state.canAdministerProject ||
+                state.settings.presetId === 'CUSTOM'
+              }
+              title={
+                state.settings.presetId === 'CUSTOM'
+                  ? 'Demo Seeder is disabled in CUSTOM mode. Switch to Data Center or Energy Plant preset first.'
+                  : undefined
+              }
               onClick={() => handleSeedDemo(state.settings.presetId)}
             >
               Load {state.settings.presetId === 'DATA_CENTER' ? 'Data Center' : 'Energy Plant'} Demo
@@ -652,6 +736,71 @@ export const App: React.FC = () => {
                     disabled={isUpdatingConfig || overrideReason.trim().length < 3}
                   >
                     {isUpdatingConfig ? 'Enabling…' : 'Confirm & Enable Override'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showEmergencyStopModal && (
+        <div className="sg-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm Emergency Stop">
+          <div className="sg-modal sg-modal-sm">
+            <div className="sg-modal-header">
+              <div>
+                <h2 className="sg-modal-title">🛑 Emergency Stop — Revoke All Active Permits</h2>
+                <p className="sg-modal-subtitle">
+                  All ISSUED permits in <strong>{state.projectKey}</strong> will be immediately
+                  revoked to PENDING, their checklists cleared, and an audit comment posted to each
+                  ticket. Permits will not auto-reissue.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="sg-btn sg-btn-subtle sg-btn-xs"
+                onClick={() => setShowEmergencyStopModal(false)}
+                disabled={isTriggeringEmergencyStop}
+              >
+                ✕ Close
+              </button>
+            </div>
+            <form onSubmit={handleConfirmEmergencyStop} className="sg-modal-body">
+              <div className="sg-control-group">
+                <label className="sg-control-label" htmlFor="sg-emergency-stop-reason">
+                  Emergency Reason (required, recorded in ticket comments &amp; Audit Log)
+                </label>
+                <input
+                  id="sg-emergency-stop-reason"
+                  type="text"
+                  className="sg-input"
+                  required
+                  minLength={3}
+                  maxLength={300}
+                  value={emergencyStopReason}
+                  onChange={(e) => setEmergencyStopReason(e.target.value)}
+                  placeholder="e.g., Gas detector alarm in Tank Farm / Unplanned site evacuation"
+                />
+              </div>
+              <div className="sg-modal-footer">
+                <span className="sg-modal-hint">
+                  Active ISSUED permits currently open: {state.kpis.issuedPermits}
+                </span>
+                <div className="sg-modal-actions">
+                  <button
+                    type="button"
+                    className="sg-btn sg-btn-secondary"
+                    onClick={() => setShowEmergencyStopModal(false)}
+                    disabled={isTriggeringEmergencyStop}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="sg-btn sg-btn-danger"
+                    disabled={isTriggeringEmergencyStop || emergencyStopReason.trim().length < 3}
+                  >
+                    {isTriggeringEmergencyStop ? 'Revoking…' : 'Confirm Emergency Stop'}
                   </button>
                 </div>
               </div>

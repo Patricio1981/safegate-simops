@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Box,
+  Button,
   Checkbox,
   Heading,
   Inline,
@@ -34,7 +35,7 @@ interface SafetyGateChecklistProps {
   onMitigationNotesChange: (value: string) => void;
   onAllowSelfApprovalOverrideChange: (value: boolean) => void;
   onApprove: () => void;
-  onCancel: () => void;
+  onCancel: (reason?: string) => void;
 }
 
 export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
@@ -56,6 +57,9 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
   onCancel,
 }) => {
   const requiredChecklist = evaluation.requiredChecklist;
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+
   const allChecklistDone =
     requiredChecklist.length > 0 &&
     requiredChecklist.every((item) => completedChecklistIds.includes(item.id));
@@ -182,15 +186,61 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
             {permit.status === 'ISSUED' ? 'Permit Issued' : 'Approve & Issue Permit'}
           </LoadingButton>
 
-          <LoadingButton
-            appearance="danger"
-            isLoading={busyAction === 'cancel'}
-            isDisabled={busyAction !== null}
-            onClick={onCancel}
-          >
-            Revoke / Cancel Permit
-          </LoadingButton>
+          {!showCancelConfirm && (
+            <LoadingButton
+              appearance="danger"
+              isLoading={busyAction === 'cancel'}
+              isDisabled={busyAction !== null}
+              onClick={() => {
+                setCancelReason('');
+                setShowCancelConfirm(true);
+              }}
+            >
+              Revoke / Cancel Permit
+            </LoadingButton>
+          )}
         </Inline>
+
+        {showCancelConfirm && (
+          <SectionMessage appearance="warning" title="Confirm Permit Revocation / Cancellation">
+            <Stack space="space.100">
+              <Text size="small">
+                Cancelling releases the zone and time window for other work. Cancelled permits
+                cannot be reopened (you must clone or create a new permit).
+              </Text>
+              <Stack space="space.050">
+                <Label labelFor="sg-cancel-reason">Cancellation Reason (required)</Label>
+                <Textfield
+                  id="sg-cancel-reason"
+                  defaultValue={cancelReason}
+                  onChange={(event) => setCancelReason(event.target.value)}
+                  placeholder="e.g., Scope postponed to next shift / Weather hold"
+                />
+              </Stack>
+              <Inline space="space.100">
+                <LoadingButton
+                  appearance="danger"
+                  isLoading={busyAction === 'cancel'}
+                  isDisabled={busyAction !== null || cancelReason.trim().length < 3}
+                  onClick={() => {
+                    const trimmed = cancelReason.trim();
+                    setShowCancelConfirm(false);
+                    onCancel(trimmed);
+                  }}
+                >
+                  Confirm Revoke / Cancel
+                </LoadingButton>
+                <Button
+                  appearance="subtle"
+                  isDisabled={busyAction !== null}
+                  onClick={() => setShowCancelConfirm(false)}
+                >
+                  Keep Permit
+                </Button>
+              </Inline>
+            </Stack>
+          </SectionMessage>
+        )}
 
         {!canClickApprove && permit.status !== 'ISSUED' && (
           <Text size="small" color="color.text.subtlest">

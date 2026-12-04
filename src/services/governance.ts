@@ -32,11 +32,19 @@ export function isIssuedPermitExpired(permit: PermitRecord, now: Date): boolean 
 export type GovernanceAlertCategory =
   | 'NO_ISSUED_PERMIT'
   | 'EARLY_START'
-  | 'REVOKED_IN_PROGRESS';
+  | 'REVOKED_IN_PROGRESS'
+  | 'WINDOW_ENDED_IN_PROGRESS';
 
 export interface ClassifiedGovernanceWarning {
   category: GovernanceAlertCategory;
   message: string;
+}
+
+function formatEndHHMM(iso: string): string {
+  if (iso.includes('T') && iso.length >= 16) {
+    return iso.slice(11, 16);
+  }
+  return iso.slice(0, 16);
 }
 
 export function classifyGovernanceWarning(
@@ -53,9 +61,10 @@ export function classifyGovernanceWarning(
   if (isPermitEffectivelyExpired(permit, now.getTime())) {
     if (permit.status === 'ISSUED') {
       if (jiraIssue.statusCategoryKey === 'indeterminate') {
+        const endHHMM = formatEndHHMM(permit.endTime);
         return {
-          category: 'NO_ISSUED_PERMIT',
-          message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} while issued SafeGate PTW has EXPIRED (ended ${permit.endTime} UTC). Halt work immediately and renew or hand back the permit.`,
+          category: 'WINDOW_ENDED_IN_PROGRESS',
+          message: `Permit window ended at ${endHHMM} UTC (${zoneLabel}) — revalidate (new permit or extension) or move the ticket out of In Progress.`,
         };
       }
       return null;
@@ -73,8 +82,15 @@ export function classifyGovernanceWarning(
 
   if (permit.status === 'CANCELLED' || permit.status === 'EXPIRED') {
     if (jiraIssue.statusCategoryKey === 'indeterminate') {
+      if (permit.status === 'EXPIRED') {
+        const endHHMM = formatEndHHMM(permit.endTime);
+        return {
+          category: 'WINDOW_ENDED_IN_PROGRESS',
+          message: `Permit window ended at ${endHHMM} UTC (${zoneLabel}) — revalidate (new permit or extension) or move the ticket out of In Progress.`,
+        };
+      }
       return {
-        category: permit.status === 'CANCELLED' ? 'REVOKED_IN_PROGRESS' : 'NO_ISSUED_PERMIT',
+        category: 'REVOKED_IN_PROGRESS',
         message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} while SafeGate PTW is ${permit.status}. Halt unauthorized work immediately — a ${permit.status.toLowerCase()} permit cannot authorize active execution.`,
       };
     }

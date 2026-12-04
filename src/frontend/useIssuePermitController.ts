@@ -287,29 +287,36 @@ export function useIssuePermitController() {
     tryRefreshJiraView,
   ]);
 
-  const handleCancelPermit = useCallback(async () => {
-    if (!state) return;
-    setBusyAction('cancel');
-    setFeedback(null);
-    setError(null);
-    try {
-      const next = (await invoke('cancelPermit', {
-        reason: 'Cancelled by Permit Coordinator in SafeGate Issue Panel.',
-      })) as IssuePermitState;
-      setState(next);
-      hydrateFormFromState(next);
-      tryRefreshJiraView();
-      setFeedback({
-        appearance: 'warning',
-        title: 'Permit Cancelled / Revoked',
-        body: 'Zone and time window have been released for other simultaneous operations.',
-      });
-    } catch (err) {
-      setError(cleanBridgeErrorMessage(err, 'Failed to cancel permit.'));
-    } finally {
-      setBusyAction(null);
-    }
-  }, [state, hydrateFormFromState, tryRefreshJiraView]);
+  const handleCancelPermit = useCallback(
+    async (customReason?: string) => {
+      if (!state) return;
+      setBusyAction('cancel');
+      setFeedback(null);
+      setError(null);
+      try {
+        const trimmedReason =
+          typeof customReason === 'string' && customReason.trim().length > 0
+            ? customReason.trim()
+            : 'Cancelled by Permit Coordinator in SafeGate Issue Panel.';
+        const next = (await invoke('cancelPermit', {
+          reason: trimmedReason,
+        })) as IssuePermitState;
+        setState(next);
+        hydrateFormFromState(next);
+        tryRefreshJiraView();
+        setFeedback({
+          appearance: 'warning',
+          title: 'Permit Cancelled / Revoked',
+          body: 'Zone and time window have been released for other simultaneous operations.',
+        });
+      } catch (err) {
+        setError(cleanBridgeErrorMessage(err, 'Failed to cancel permit.'));
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [state, hydrateFormFromState, tryRefreshJiraView],
+  );
 
   const toggleChecklistItem = useCallback(
     (id: string) => {
@@ -336,12 +343,19 @@ export function useIssuePermitController() {
 
   const handleCloneCancelledPermit = useCallback(() => {
     if (!state?.permit) return;
+    const nextStart = new Date();
+    nextStart.setUTCMinutes(0, 0, 0);
+    nextStart.setUTCHours(nextStart.getUTCHours() + 1);
+    const nextEnd = new Date(nextStart.getTime() + 2 * 60 * 60 * 1000);
+    const workDate = nextStart.toISOString().slice(0, 10);
+    const startHHMM = nextStart.toISOString().slice(11, 16);
+    const endHHMM = nextEnd.toISOString().slice(11, 16);
     setForm({
       zoneId: state.permit.zoneId,
       hazards: [...state.permit.hazards],
-      workDate: '',
-      startHHMM: '10:00',
-      endHHMM: '12:00',
+      workDate,
+      startHHMM,
+      endHHMM,
       team: state.permit.team ?? '',
       allowSameTimeAsFullDay: false,
     });
@@ -353,7 +367,7 @@ export function useIssuePermitController() {
     setFeedback({
       appearance: 'warning',
       title: 'Cloned from cancelled permit',
-      body: 'Zone, hazards, and crew copied. Select a new future shift window and click Save & Evaluate SIMOPS.',
+      body: 'Zone, hazards, and crew copied. Review the pre-filled next-hour UTC shift window and click Save & Evaluate SIMOPS.',
     });
     setShowEditor(true);
   }, [state]);

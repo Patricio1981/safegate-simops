@@ -126,9 +126,17 @@ export function inferDraftFromIssueTitle(
         .replace(/^DC_/i, '')
         .toLowerCase()
         .replace(/_/g, ' ');
-      const baseName = z.name.split('(')[0].trim().toLowerCase();
-      if (matchesWholePhrase(text, shortIdToken) || matchesWholePhrase(text, baseName)) {
+      const baseName = normalizeText(z.name.split('(')[0].trim());
+      const nameWords = baseName
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4 && !['zone', 'zona', 'area', 'hall', 'room', 'unit'].includes(w));
+      if (
+        matchesWholePhrase(text, shortIdToken) ||
+        matchesWholePhrase(text, baseName) ||
+        nameWords.some((word) => matchesWholePhrase(text, word))
+      ) {
         zoneId = z.id;
+        matchedZone = true;
         break;
       }
     }

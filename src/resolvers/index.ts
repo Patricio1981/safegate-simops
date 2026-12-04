@@ -1,6 +1,7 @@
 import Resolver from '@forge/resolver';
 import { HazardClass } from '../core';
 import {
+  acknowledgeEmergencyStop,
   applySafeWindow,
   approveAndIssuePermit,
   boundedString,
@@ -10,6 +11,7 @@ import {
   saveChecklistProgress,
   savePermitParameters,
   seedDemoFacility,
+  triggerEmergencyStop,
   updateCustomFacility,
   updateFacilityConfig,
 } from '../services';
@@ -332,6 +334,38 @@ resolver.define('seedDemoFacility', async (req) => {
     projectKey,
     presetId: p.presetId,
     confirmReplace: Boolean(p.confirmReplace),
+  });
+});
+
+resolver.define('triggerEmergencyStop', async (req) => {
+  const { projectKey, accountId } = resolveIssueContext(req);
+  if (!projectKey) {
+    throw new Error('Missing Jira projectKey in context.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to trigger an Emergency Stop.');
+  }
+  const p = (req.payload ?? {}) as { reason?: unknown };
+  return triggerEmergencyStop({
+    projectKey,
+    reason: typeof p.reason === 'string' ? boundedString(p.reason, 300) : '',
+    actorAccountId: accountId,
+  });
+});
+
+resolver.define('acknowledgeEmergencyStop', async (req) => {
+  const { projectKey, accountId } = resolveIssueContext(req);
+  if (!projectKey) {
+    throw new Error('Missing Jira projectKey in context.');
+  }
+  if (!accountId) {
+    throw new Error(
+      'Authenticated Jira account context is required to acknowledge an Emergency Stop.',
+    );
+  }
+  return acknowledgeEmergencyStop({
+    projectKey,
+    actorAccountId: accountId,
   });
 });
 

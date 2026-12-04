@@ -512,7 +512,8 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     );
     const expiredAlert = afterExpiryRoom.governanceAlerts.find((a) => a.issueKey === 'PLAT-201');
     expect(expiredAlert?.permitStatus).toBe('EXPIRED');
-    expect(expiredAlert?.message).toContain('EXPIRED');
+    expect(expiredAlert?.category).toBe('WINDOW_ENDED_IN_PROGRESS');
+    expect(expiredAlert?.message).toContain('Permit window ended at 12:00 UTC');
 
     // 3. Switching preset to DATA_CENTER while active permits reference ENERGY_PLANT zones is blocked,
     //    and legacy/external unmapped permits still surface in unmappedPermits defense-in-depth

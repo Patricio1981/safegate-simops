@@ -278,6 +278,40 @@ export async function saveCustomFacility(
   return doc;
 }
 
+function emergencyStopKey(projectKey: string): string {
+  return `project:${normalizeProjectKey(projectKey)}:emergency_stop`;
+}
+
+export interface EmergencyStopState {
+  active: boolean;
+  reason: string;
+  triggeredAt: string;
+  triggeredByDisplayName: string;
+  revokedIssueKeys: string[];
+  acknowledgedAt?: string;
+  acknowledgedByDisplayName?: string;
+}
+
+export async function getEmergencyStopState(
+  projectKey: string,
+  storage: StorageAdapter = forgeKvsAdapter,
+): Promise<EmergencyStopState | null> {
+  const state = await storage.get<EmergencyStopState>(emergencyStopKey(projectKey));
+  if (!state || typeof state.active !== 'boolean') {
+    return null;
+  }
+  return state;
+}
+
+export async function saveEmergencyStopState(
+  projectKey: string,
+  state: EmergencyStopState,
+  storage: StorageAdapter = forgeKvsAdapter,
+): Promise<EmergencyStopState> {
+  await storage.set(emergencyStopKey(projectKey), state);
+  return state;
+}
+
 function configAuditKey(projectKey: string): string {
   return `project:${normalizeProjectKey(projectKey)}:config_audit`;
 }
@@ -286,6 +320,7 @@ export interface FacilityConfigAuditEntry {
   timestamp: string;
   actorAccountId: string;
   actorDisplayName?: string;
+  eventType?: 'CONFIG_CHANGE' | 'EMERGENCY_STOP' | 'EMERGENCY_STOP_ACKNOWLEDGED';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
@@ -298,6 +333,8 @@ export interface FacilityConfigAuditEntry {
   topologyVersion?: number;
   zonesChanged?: string[];
   removedRestrictions?: string[];
+  emergencyStopReason?: string;
+  revokedIssueKeys?: string[];
 }
 
 export async function appendConfigAuditEntry(

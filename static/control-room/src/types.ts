@@ -38,9 +38,20 @@ export type {
   ZoneRelation,
 };
 
+export interface EmergencyStopState {
+  active: boolean;
+  reason: string;
+  triggeredAt: string;
+  triggeredByDisplayName: string;
+  revokedIssueKeys: string[];
+  acknowledgedAt?: string;
+  acknowledgedByDisplayName?: string;
+}
+
 export interface PublicConfigAuditEntry {
   timestamp: string;
   actorDisplayName: string;
+  eventType?: 'CONFIG_CHANGE' | 'EMERGENCY_STOP' | 'EMERGENCY_STOP_ACKNOWLEDGED';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
@@ -53,12 +64,15 @@ export interface PublicConfigAuditEntry {
   topologyVersion?: number;
   zonesChanged?: string[];
   removedRestrictions?: string[];
+  emergencyStopReason?: string;
+  revokedIssueKeys?: string[];
 }
 
 export type GovernanceAlertCategory =
   | 'NO_ISSUED_PERMIT'
   | 'EARLY_START'
-  | 'REVOKED_IN_PROGRESS';
+  | 'REVOKED_IN_PROGRESS'
+  | 'WINDOW_ENDED_IN_PROGRESS';
 
 export interface GovernanceAlert {
   issueKey: string;
@@ -83,6 +97,7 @@ export interface ControlRoomState {
   canAdministerProject?: boolean;
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
+  emergencyStop?: EmergencyStopState | null;
   customFacilityVersion?: number;
   customFacilityClonedFrom?: BuiltInFacilityPresetId;
   hasCustomFacility?: boolean;

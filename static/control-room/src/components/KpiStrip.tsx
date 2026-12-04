@@ -9,12 +9,14 @@ interface KpiStripProps {
 function summarizeGovernanceKpi(alerts: GovernanceAlert[], count: number): string {
   if (count === 0) return 'All Jira statuses compliant';
   const revoked = alerts.filter((a) => a.category === 'REVOKED_IN_PROGRESS').length;
+  const windowEnded = alerts.filter((a) => a.category === 'WINDOW_ENDED_IN_PROGRESS').length;
   const noIssued = alerts.filter(
     (a) => !a.category || a.category === 'NO_ISSUED_PERMIT',
   ).length;
   const early = alerts.filter((a) => a.category === 'EARLY_START').length;
   const parts: string[] = [];
   if (revoked > 0) parts.push(`${revoked} revoked in progress`);
+  if (windowEnded > 0) parts.push(`${windowEnded} window ended`);
   if (noIssued > 0) parts.push(`${noIssued} without issued permit`);
   if (early > 0) parts.push(`${early} started early`);
   return parts.length > 0 ? parts.join(' · ') : 'Review governance alerts';

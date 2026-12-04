@@ -13,7 +13,9 @@ export type {
   ServiceDeps,
 } from './serviceTypes';
 export {
+  acknowledgeEmergencyStop,
   getControlRoomState,
+  triggerEmergencyStop,
   updateCustomFacility,
   updateFacilityConfig,
 } from './controlRoomService';
