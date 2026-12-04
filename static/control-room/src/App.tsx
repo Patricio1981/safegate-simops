@@ -746,7 +746,7 @@ export const App: React.FC = () => {
 
       {showEmergencyStopModal && (
         <div className="sg-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm Emergency Stop">
-          <div className="sg-modal sg-modal-sm">
+          <div className="sg-modal-card sg-modal-card-sm">
             <div className="sg-modal-header">
               <div>
                 <h2 className="sg-modal-title">🛑 Emergency Stop — Revoke All Active Permits</h2>
@@ -784,7 +784,15 @@ export const App: React.FC = () => {
               </div>
               <div className="sg-modal-footer">
                 <span className="sg-modal-hint">
-                  Active ISSUED permits currently open: {state.kpis.issuedPermits}
+                  {(() => {
+                    const preview = state.emergencyStopPreview;
+                    const total = preview?.issuedTotal ?? state.kpis.issuedPermits;
+                    const pastEnd = preview?.issuedPastWindowEnd ?? 0;
+                    const withinWindow = total - pastEnd;
+                    return pastEnd > 0
+                      ? `Permits that will be revoked: ${total} ISSUED (${withinWindow} within or before their window, ${pastEnd} past window end but still ISSUED).`
+                      : `Permits that will be revoked: ${total} ISSUED.`;
+                  })()}
                 </span>
                 <div className="sg-modal-actions">
                   <button

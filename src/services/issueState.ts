@@ -332,6 +332,7 @@ export async function getIssuePermitState(
           ...permit,
           status: 'PENDING',
           issuedBy: undefined,
+          revokedAt: now.toISOString(),
         };
         try {
           allPermits = await upsertProjectPermit(projectKey, downgraded, storage);

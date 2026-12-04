@@ -213,7 +213,7 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
                 {previewWindow.durationMinutes > 12 * 60
                   ? `Selected window spans ${(previewWindow.durationMinutes / 60).toFixed(
                       1,
-                    )} hours. Per UK HSE HSG250 & IOGP Report 577, permits exceeding 12 hours require formal Shift Supervisor handover revalidation.`
+                    )} hours. SafeGate default: windows over 12 hours need Shift Supervisor handover revalidation. UK HSE HSG250 calls for permit handover at shift change but sets no fixed hour limit. Your site standard may be stricter.`
                   : 'End time is earlier than start time, so this permit crosses UTC midnight into the next day.'}
               </Text>
               <Checkbox

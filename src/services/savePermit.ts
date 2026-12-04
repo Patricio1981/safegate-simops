@@ -139,6 +139,7 @@ export async function savePermitParameters(
     scopeEditorAccountIds: nextScopeEditorAccountIds,
     issuedBy: nextStatus === 'ISSUED' ? existing?.issuedBy : undefined,
     isDemo: existing?.isDemo,
+    revokedAt: nextStatus === 'ISSUED' ? undefined : existing?.revokedAt,
     mitigationNotes: invalidatePhysicalVerifications
       ? ''
       : (input.mitigationNotes !== undefined
@@ -174,6 +175,9 @@ export async function savePermitParameters(
     updatedPermit.status = 'PENDING';
     updatedPermit.issuedBy = undefined;
     autoRevoked = true;
+  }
+  if (autoRevoked) {
+    updatedPermit.revokedAt = now.toISOString();
   }
 
   const allPermits = await upsertProjectPermit(normalizedProjectKey, updatedPermit, storage);
