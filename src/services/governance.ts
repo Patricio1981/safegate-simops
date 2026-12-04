@@ -56,7 +56,10 @@ export function classifyGovernanceWarning(
 ): ClassifiedGovernanceWarning | null {
   if (!permit || !jiraIssue) return null;
   const zoneLabel = options.zoneName ? `${options.zoneName} (${permit.zoneId})` : permit.zoneId;
-  const hasInvalidatedLabel = Boolean(jiraIssue.labels?.includes('simops-invalidated'));
+  // A permit that was ISSUED and then revoked carries revokedAt (KVS, deterministic). The Jira label is
+  // kept as a fallback for permits revoked before v3.6.3 (the Control Room has no labels to read).
+  const hasInvalidatedLabel =
+    Boolean(permit.revokedAt) || Boolean(jiraIssue.labels?.includes('simops-invalidated'));
 
   if (isPermitEffectivelyExpired(permit, now.getTime())) {
     if (permit.status === 'ISSUED') {

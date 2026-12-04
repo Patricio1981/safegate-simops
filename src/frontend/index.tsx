@@ -15,7 +15,7 @@ import { PermitScopeEditor } from './PermitScopeEditor';
 import { PermitSummary } from './PermitSummary';
 import { SafetyGateChecklist } from './SafetyGateChecklist';
 import { SafeWindowSuggestions } from './SafeWindowSuggestions';
-import { formatUtcWindow } from './timeUtils';
+import { formatSuggestedScope } from './savePayload';
 import { useIssuePermitController } from './useIssuePermitController';
 
 const App = () => {
@@ -150,12 +150,7 @@ const App = () => {
             {state.suggestedDraft.hazards.length > 0 && (
               <>
                 <Text size="small">
-                  {`Suggested: ${state.suggestedDraft.zoneId} · ${state.suggestedDraft.hazards.join(
-                    ', ',
-                  )} · ${formatUtcWindow(
-                    state.suggestedDraft.startTime,
-                    state.suggestedDraft.endTime,
-                  )}`}
+                  {`Suggested: ${formatSuggestedScope(state.suggestedDraft, state.facility.zones)}`}
                 </Text>
                 <Inline space="space.100">
                   <LoadingButton
@@ -208,7 +203,7 @@ const App = () => {
           isSaving={busyAction === 'save'}
           isBusy={busyAction !== null}
           onChange={updateForm}
-          onSave={() => void handleSaveParameters(false)}
+          onSave={(overrides) => void handleSaveParameters(false, overrides)}
           onCancel={() => setShowEditor(false)}
         />
       )}

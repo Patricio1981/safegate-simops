@@ -113,6 +113,8 @@ export interface PermitRecord {
   mitigationNotes?: string;
   assignee?: string;
   team?: string;
+  /** Set when an ISSUED permit was revoked back to PENDING; cleared when issued again. */
+  revokedAt?: string;
 }
 
 export interface ConflictDetail {

@@ -98,6 +98,8 @@ export interface ControlRoomState {
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
   emergencyStop?: EmergencyStopState | null;
+  /** What an Emergency Stop would revoke right now (all ISSUED permits in the project). */
+  emergencyStopPreview?: { issuedTotal: number; issuedPastWindowEnd: number };
   customFacilityVersion?: number;
   customFacilityClonedFrom?: BuiltInFacilityPresetId;
   hasCustomFacility?: boolean;

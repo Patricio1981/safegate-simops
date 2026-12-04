@@ -55,6 +55,12 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const seedTooltip = isCustomMode
     ? 'Demo Seeder is disabled in CUSTOM mode. Switch to Energy Plant or Data Center preset to seed sample permits.'
     : adminTooltip;
+  // Visible (not tooltip-only) reason when a control is disabled for a reason other than a running action.
+  const seedDisabledReason = isCustomMode
+    ? 'Demo disabled: custom topology is active. Switch to the Data Center or Energy Plant preset.'
+    : !canAdministerProject
+      ? 'Requires the Jira project Administrators role.'
+      : null;
 
   return (
     <header className="sg-command-bar">
@@ -219,6 +225,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                 : '⚡ Load Energy Plant Demo'}
             </button>
           </div>
+          {seedDisabledReason && <span className="sg-control-hint">{seedDisabledReason}</span>}
         </div>
 
         <div className="sg-control-group">
@@ -235,6 +242,9 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           >
             🛑 Emergency Stop — Revoke All Active Permits
           </button>
+          {!canAdministerProject && (
+            <span className="sg-control-hint">Requires the Jira project Administrators role.</span>
+          )}
         </div>
       </div>
     </header>

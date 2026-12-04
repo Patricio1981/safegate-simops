@@ -12,7 +12,7 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
       id: 'hw_fire_watch',
       hazard: 'HOT_WORK',
       label:
-        'Dedicated fire watch assigned for work + post-work watch (min 30 min OSHA 1910.252 / 60 min NFPA 51B)',
+        'Dedicated fire watch assigned for work + post-work watch (min 30 min OSHA 1910.252(a)(2)(iii) / 60 min NFPA 51B, 2019 edition and later)',
       mandatory: true,
     },
     {

@@ -232,6 +232,12 @@ export async function getControlRoomState(
     facility,
     settings,
     emergencyStop: emergencyStop?.active ? emergencyStop : null,
+    emergencyStopPreview: {
+      issuedTotal: allPermits.filter((p) => p.status === 'ISSUED').length,
+      issuedPastWindowEnd: allPermits.filter(
+        (p) => p.status === 'ISSUED' && isPermitEffectivelyExpired(p, nowMs),
+      ).length,
+    },
     customFacilityVersion: customDoc?.version,
     customFacilityClonedFrom: customDoc?.clonedFromPresetId,
     hasCustomFacility: Boolean(customDoc),
@@ -562,6 +568,7 @@ export async function updateCustomFacility(
           ...permit,
           status: 'PENDING',
           issuedBy: undefined,
+          revokedAt: now.toISOString(),
         };
         latestPermits = await upsertProjectPermit(normalizedProjectKey, downgraded, storage);
         downgradedKeys.add(permit.issueKey);
@@ -649,6 +656,7 @@ export async function triggerEmergencyStop(
     const revokedPermit: PermitRecord = {
       ...permit,
       status: 'PENDING',
+      revokedAt: now.toISOString(),
       completedChecklistIds: [],
       supervisorSignOff: false,
       issuedBy: undefined,

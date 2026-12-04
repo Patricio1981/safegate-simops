@@ -107,7 +107,7 @@ export async function buildIssueState(params: {
     ) {
       rawEvaluation.canApprove = false;
       rawEvaluation.blockReasons.push(
-        'Named Shift Supervisor identification is required to authorize RESTRICTED SIMOPS operations (UK HSE HSG250).',
+        'SafeGate rule: a named Shift Supervisor must authorize RESTRICTED SIMOPS operations.',
       );
     }
   }
@@ -332,6 +332,7 @@ export async function getIssuePermitState(
           ...permit,
           status: 'PENDING',
           issuedBy: undefined,
+          revokedAt: now.toISOString(),
         };
         try {
           allPermits = await upsertProjectPermit(projectKey, downgraded, storage);

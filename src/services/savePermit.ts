@@ -49,7 +49,7 @@ export async function savePermitParameters(
   const nextStatus =
     existing?.status === 'ISSUED' && !scopeChanged ? 'ISSUED' : 'PENDING';
 
-  // UK HSE HSG250 / IOGP 577 invariant: changing zone, window, or hazard scope on an existing permit,
+  // SafeGate invariant (aligned with HSG250 guidance on revalidating permits when conditions change): changing zone, window, or hazard scope on an existing permit,
   // or reopening a CANCELLED/EXPIRED permit, invalidates prior physical gas-tests/LOTO checks and supervisor sign-off.
   const isReopeningTerminal =
     existing?.status === 'CANCELLED' || existing?.status === 'EXPIRED';
@@ -139,6 +139,8 @@ export async function savePermitParameters(
     scopeEditorAccountIds: nextScopeEditorAccountIds,
     issuedBy: nextStatus === 'ISSUED' ? existing?.issuedBy : undefined,
     isDemo: existing?.isDemo,
+    // A reopened CANCELLED/EXPIRED permit is a new authorization cycle: it carries no prior revocation.
+    revokedAt: nextStatus === 'ISSUED' || isReopeningTerminal ? undefined : existing?.revokedAt,
     mitigationNotes: invalidatePhysicalVerifications
       ? ''
       : (input.mitigationNotes !== undefined
@@ -174,6 +176,9 @@ export async function savePermitParameters(
     updatedPermit.status = 'PENDING';
     updatedPermit.issuedBy = undefined;
     autoRevoked = true;
+  }
+  if (autoRevoked) {
+    updatedPermit.revokedAt = now.toISOString();
   }
 
   const allPermits = await upsertProjectPermit(normalizedProjectKey, updatedPermit, storage);
