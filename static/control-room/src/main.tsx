@@ -7,6 +7,7 @@ import './styles/topology.css';
 import './styles/matrix.css';
 import './styles/collisions-and-drawer.css';
 import './styles/states.css';
+import './styles/custom-facility-modal.css';
 
 const rootEl = document.getElementById('root');
 if (rootEl) {

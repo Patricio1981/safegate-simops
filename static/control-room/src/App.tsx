@@ -7,6 +7,10 @@ import { FacilityTopologyMap } from './components/FacilityTopologyMap';
 import { SimopsMatrix } from './components/SimopsMatrix';
 import { CollisionsPanel } from './components/CollisionsPanel';
 import { PermitInspectorDrawer } from './components/PermitInspectorDrawer';
+import {
+  CustomFacilityModal,
+  type CustomFacilitySavePayload,
+} from './components/CustomFacilityModal';
 import type { ControlRoomState, FacilityPresetId, SeedDemoResult } from './types';
 import { isSyntheticDemoKey, openJiraIssue } from './utils';
 
@@ -39,6 +43,9 @@ export const App: React.FC = () => {
   const [selectedIssueKey, setSelectedIssueKey] = useState<string | null>(null);
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
   const [timelineOffsetHours, setTimelineOffsetHours] = useState<number>(0);
+  const [showCustomizeModal, setShowCustomizeModal] = useState<boolean>(false);
+  const [isSavingCustom, setIsSavingCustom] = useState<boolean>(false);
+  const [customModalError, setCustomModalError] = useState<string | null>(null);
 
   const loadControlRoom = useCallback(async () => {
     setIsLoading(true);
@@ -112,6 +119,32 @@ export const App: React.FC = () => {
     },
     [state, handleUpdateConfig],
   );
+
+  const handleSaveCustomFacility = useCallback(async (payload: CustomFacilitySavePayload) => {
+    setIsSavingCustom(true);
+    setCustomModalError(null);
+    try {
+      const updated = await callResolver<ControlRoomState>('updateCustomFacility', {
+        facility: payload.facility,
+        clonedFromPresetId: payload.clonedFromPresetId,
+        confirmRemovedRestrictions: payload.confirmRemovedRestrictions,
+      });
+      setState(updated);
+      setSelectedZoneId(null);
+      setShowCustomizeModal(false);
+      if (updated.topologyUpdateWarning) {
+        setError(updated.topologyUpdateWarning);
+      } else {
+        setError(null);
+      }
+    } catch (err) {
+      setCustomModalError(
+        err instanceof Error ? err.message : 'Failed to save custom facility topology.',
+      );
+    } finally {
+      setIsSavingCustom(false);
+    }
+  }, []);
 
   const executeSeedDemo = useCallback(
     async (presetId: FacilityPresetId, confirmReplace: boolean) => {
@@ -235,10 +268,16 @@ export const App: React.FC = () => {
         canAdministerProject={state.canAdministerProject}
         facility={state.facility}
         settings={state.settings}
+        hasCustomFacility={state.hasCustomFacility}
+        customFacilityVersion={state.customFacilityVersion}
         isLoading={isLoading}
         isUpdatingConfig={isUpdatingConfig}
         seedingPreset={seedingPreset}
         onRefresh={loadControlRoom}
+        onOpenCustomizeZones={() => {
+          setCustomModalError(null);
+          setShowCustomizeModal(true);
+        }}
         onChangePreset={handleChangePreset}
         onChangeBuffer={handleChangeBuffer}
         onToggleAdminOverride={handleToggleAdminOverride}
@@ -447,6 +486,21 @@ export const App: React.FC = () => {
         onClose={() => setSelectedIssueKey(null)}
         onSelectPermit={(issueKey) => setSelectedIssueKey(issueKey)}
       />
+
+      {showCustomizeModal && (
+        <CustomFacilityModal
+          currentFacility={state.facility}
+          currentPresetId={state.settings.presetId}
+          clonedFromPresetId={state.customFacilityClonedFrom}
+          presets={state.presets}
+          referencedZoneIds={state.referencedZoneIds ?? []}
+          activeZoneIds={state.activeZoneIds ?? []}
+          isSaving={isSavingCustom}
+          error={customModalError}
+          onClose={() => setShowCustomizeModal(false)}
+          onSave={(payload) => void handleSaveCustomFacility(payload)}
+        />
+      )}
 
       <footer className="sg-footer">
         SafeGate SIMOPS — Deterministic decision-support conflict checker (demonstration rules

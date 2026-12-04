@@ -35,7 +35,7 @@ export async function savePermitParameters(
     listProjectPermits(normalizedProjectKey, storage),
   ]);
 
-  const facility = getEffectiveFacility(settings);
+  const facility = await getEffectiveFacility(settings, storage);
   const existing = existingPermits.find((p) => p.issueKey === normalizedIssueKey);
 
   // Safety invariant: changing spatial/temporal/hazard scope on an ISSUED permit revokes ISSUED -> PENDING

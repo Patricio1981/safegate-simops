@@ -70,7 +70,7 @@ export async function evaluateWorkflowTransition(
       };
     }
 
-    const facility = getEffectiveFacility(settings);
+    const facility = await getEffectiveFacility(settings, storage);
     const evaluation = evaluatePermit(permit, allPermits, facility, {
       bufferMinutes: settings.bufferMinutes,
     });

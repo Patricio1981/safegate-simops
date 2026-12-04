@@ -153,7 +153,7 @@ export async function checkPermitSafetyAction(
         };
       }
 
-      const state = await getIssuePermitState({ issueKey, projectKey }, deps);
+      const state = await getIssuePermitState({ issueKey, projectKey, readOnly: true }, deps);
       if (!state.isConfigured || !state.permit || !state.evaluation) {
         return {
           ok: true,
@@ -243,7 +243,7 @@ export async function checkPermitSafetyAction(
       getProjectSettings(projectKey, deps.storage),
       listProjectPermits(projectKey, deps.storage),
     ]);
-    const facility = getEffectiveFacility(settings);
+    const facility = await getEffectiveFacility(settings, deps.storage);
 
     // Issue visibility guard: if a real issueKey is supplied in pre-flight mode, verify the caller
     // can view that Jira issue before inheriting any stored fields from KVS.
@@ -451,7 +451,7 @@ export async function findSafeWindowAction(
       getProjectSettings(projectKey, deps.storage),
       listProjectPermits(projectKey, deps.storage),
     ]);
-    const facility = getEffectiveFacility(settings);
+    const facility = await getEffectiveFacility(settings, deps.storage);
     const existing = issueKey ? existingPermits.find((p) => p.issueKey === issueKey) : undefined;
 
     const zoneId = boundedString(payload?.zoneId, 64).toUpperCase() || existing?.zoneId || '';

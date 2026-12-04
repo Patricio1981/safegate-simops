@@ -432,7 +432,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
 
     // Configure 180-minute buffer and re-seed DATA_CENTER WITH confirmReplace=true
     await updateFacilityConfig(
-      { projectKey: 'ENE', presetId: 'DATA_CENTER', bufferMinutes: 180, actorAccountId: 'admin' },
+      { projectKey: 'ENE', presetId: 'ENERGY_PLANT', bufferMinutes: 180, actorAccountId: 'admin' },
       deps,
     );
     const dcSeed180 = await seedDemoFacility(

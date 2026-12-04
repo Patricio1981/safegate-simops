@@ -1,8 +1,10 @@
 import {
+  BuiltInFacilityPresetId,
   evaluatePermit,
   FacilityPresetId,
   getRequiredChecklist,
   HazardClass,
+  isBuiltInPresetId,
   PermitRecord,
 } from '../core';
 import { getControlRoomState } from './controlRoomService';
@@ -33,7 +35,7 @@ export interface DemoPermitBlueprint {
   mitigationNotes?: string;
 }
 
-export const DEMO_BLUEPRINTS: Record<FacilityPresetId, DemoPermitBlueprint[]> = {
+export const DEMO_BLUEPRINTS: Record<BuiltInFacilityPresetId, DemoPermitBlueprint[]> = {
   ENERGY_PLANT: [
     {
       summary: '[PTW] Fuel Manifold Line Purge & Isolation',
@@ -199,6 +201,13 @@ export async function seedDemoFacility(
 
   await assertProjectPermission(jira, normalizedProjectKey, 'ADMINISTER_PROJECTS');
 
+  if (!isBuiltInPresetId(input.presetId)) {
+    throw new Error(
+      'Demo Seeder is disabled for CUSTOM facility topologies. Switch to Data Center or Energy Plant preset to seed sample demo permits.',
+    );
+  }
+  const builtInPresetId: BuiltInFacilityPresetId = input.presetId;
+
   // Server-side protection: never wipe real non-demo active permits with the demo seeder
   const existingPermits = await listProjectPermits(normalizedProjectKey, storage);
   const nonDemoActive = existingPermits.filter(
@@ -228,7 +237,7 @@ export async function seedDemoFacility(
   ]);
   const preservedBufferMinutes = currentSettings.bufferMinutes;
   const preservedAdminOverride = Boolean(currentSettings.allowSingleUserAdminOverride);
-  const previousFacility = getEffectiveFacility(currentSettings);
+  const previousFacility = await getEffectiveFacility(currentSettings, storage);
 
   // Sync any replaced real Jira demo permits as CANCELLED so no orphaned issues keep canTransition:true
   const replacedRealPermits = existingPermits.filter(
@@ -250,17 +259,20 @@ export async function seedDemoFacility(
   }
   await saveProjectSettings(
     normalizedProjectKey,
-    input.presetId,
+    builtInPresetId,
     preservedBufferMinutes,
     storage,
     { allowSingleUserAdminOverride: preservedAdminOverride },
   );
-  const facility = getEffectiveFacility({
-    ...currentSettings,
-    presetId: input.presetId,
-    bufferMinutes: preservedBufferMinutes,
-  });
-  const blueprints = DEMO_BLUEPRINTS[input.presetId];
+  const facility = await getEffectiveFacility(
+    {
+      ...currentSettings,
+      presetId: builtInPresetId,
+      bufferMinutes: preservedBufferMinutes,
+    },
+    storage,
+  );
+  const blueprints = DEMO_BLUEPRINTS[builtInPresetId];
   const baseShift = roundToNextHourUtc(now);
 
   // Create demo Jira issues concurrently using the pre-resolved issueTypeId (avoids 12 sequential round-trips)

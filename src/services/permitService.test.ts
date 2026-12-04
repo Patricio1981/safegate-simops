@@ -15,6 +15,7 @@ import {
   isPermitEffectivelyExpired,
   listProjectPermits,
   savePermitParameters,
+  saveProjectSettings,
   seedDemoFacility,
   StorageAdapter,
   updateFacilityConfig,
@@ -510,11 +511,16 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     expect(expiredAlert?.permitStatus).toBe('EXPIRED');
     expect(expiredAlert?.message).toContain('EXPIRED');
 
-    // 3. Switching preset to DATA_CENTER without re-seeding surfaces unmappedPermits (J3-B1)
-    const switchedRoom = await updateFacilityConfig(
-      { projectKey: 'PLAT', presetId: 'DATA_CENTER', bufferMinutes: 30 },
-      deps,
-    );
+    // 3. Switching preset to DATA_CENTER while active permits reference ENERGY_PLANT zones is blocked,
+    //    and legacy/external unmapped permits still surface in unmappedPermits defense-in-depth
+    await expect(
+      updateFacilityConfig(
+        { projectKey: 'PLAT', presetId: 'DATA_CENTER', bufferMinutes: 30 },
+        deps,
+      ),
+    ).rejects.toThrow(/ZONE_B.*PLAT-201/);
+    await saveProjectSettings('PLAT', 'DATA_CENTER', 30, storage);
+    const switchedRoom = await getControlRoomState({ projectKey: 'PLAT' }, deps);
     expect(switchedRoom.unmappedPermits.map((p) => p.issueKey)).toContain('PLAT-201');
 
     // 4. Issue-level EDIT_ISSUES denial blocks mutation even if project-level allows

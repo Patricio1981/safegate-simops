@@ -1,6 +1,6 @@
 # SafeGate SIMOPS — Pre-Permit SIMOPS Coordination & Safety Gate for Jira
 
-> **Atlassian Codegeist 2026 Submission (`v3.4.0`)** · Primary Track: **Apps for Specialized Industries** · Bonus Track: **Best app with Atlassian MCP** (`rovo:mcp` 100% Read-Only + `SKILL.md`)
+> **Atlassian Codegeist 2026 Submission (`v3.5.0`)** · Primary Track: **Apps for Specialized Industries** · Bonus Track: **Best app with Atlassian MCP** (`rovo:mcp` 100% Read-Only + `SKILL.md`)
 
 ---
 
@@ -20,7 +20,7 @@ Every Jira ticket looks completely valid in isolation. Together, they create a s
 
 ### Why Not Native Jira / JSM Change Calendar or Standalone Enterprise PTW?
 
-| Capability | Native Jira / JSM Change Calendar | Standalone Enterprise PTW | **SafeGate SIMOPS (Forge v3.4.0)** |
+| Capability | Native Jira / JSM Change Calendar | Standalone Enterprise PTW | **SafeGate SIMOPS (Forge v3.5.0)** |
 |---|---|---|---|
 | **3D Spatial Topology (`SAME` / `ADJACENT` / `VERTICAL`)** | None (flat date/service calendar) | Yes (external silo) | **Yes — built-in 3D elevation & adjacency graph (`ROOF → GROUND → ISOLATED`)** |
 | **Deterministic 6×6 Hazard Matrix & Post-Work Buffers** | None | Yes | **Yes — 30-min OSHA 1910.252(a)(2)(iii) baseline / 60-min NFPA 51B + intrinsic zone rules** |
@@ -34,9 +34,10 @@ Every Jira ticket looks completely valid in isolation. Together, they create a s
 
 ### 1. 100% Deterministic 3D SIMOPS Engine (`src/core/`)
 No LLM ever decides whether a permit is safe. Every safety verdict is computed deterministically in pure TypeScript:
-- **2 Built-In Facility Presets:**
+- **2 Built-In Facility Presets + Custom Facility Topology (`CUSTOM`):**
   1. **Hyperscale Critical Data Center (`DATA_CENTER` — primary demo):** `DC_ROOF_CHILLER` (ROOF above `DC_HALL_A` & `DC_HALL_B`), `DC_HALL_A`, `DC_HALL_B`, `DC_UPS_ROOM`, `DC_GEN_YARD`.
   2. **Industrial Energy & Process Plant (`ENERGY_PLANT` — secondary preset):** `ZONE_D` (ELEVATED above `ZONE_A` & `ZONE_B`), `ZONE_A`, `ZONE_B`, `ZONE_C`, `ZONE_E`.
+  3. **Custom Facility Topology (`CUSTOM` — Project Admin):** Clone any preset via **Customize Zones** in the Control Room to model your own site (up to 12 zones, custom names, elevation levels, horizontal/vertical adjacencies, and optional intrinsic zone restrictions) while keeping the 6×6 hazard matrix and checklists fixed and deterministic.
 - **6 Industrial Hazard Classes:** `HOT_WORK`, `FLAMMABLE_LINE`, `CONFINED_SPACE`, `ELECTRICAL_LOTO`, `OVERHEAD_CRANE`, `PRESSURE_NDT`.
 - **3D Spatial Topology & Intrinsic Zone Rules:** Evaluates `SAME_ZONE`, horizontal `ADJACENT_ZONE`, vertical `VERTICAL_ABOVE` / `VERTICAL_BELOW` drop/fallout risks, intra-permit mutual hazard checks, and intrinsic zone restrictions (e.g., `HOT_WORK` restricted in `DC_UPS_ROOM` and `DC_GEN_YARD`; `FLAMMABLE_LINE` prohibited in live server halls and substations).
 - **Configurable Post-Work Safety Buffer:** 30-min baseline (**OSHA 29 CFR 1910.252(a)(2)(iii)** fire watch), 60-min (**NFPA 51B** fire watch + monitoring), or extended 90/120/180-min site settings.
@@ -70,7 +71,7 @@ External MCP clients (Claude Desktop, Claude Code, Cursor, Rovo Studio) connect 
 ## Known Limitations
 - **Opt-In Workflow Validator:** By design, `jira:workflowValidator` allows Jira issues without a configured SafeGate permit record to transition freely so non-PTW tickets in shared projects are never blocked. Teams requiring mandatory permit enforcement on hazardous work should attach the validator to a dedicated Permit-to-Work issue type/workflow.
 - **1-Hop Spatial Propagation:** Spatial conflict propagation evaluates same-zone, direct horizontal adjacency, and direct vertical above/below relationships; multi-hop (2+ hop) blast/dispersion modeling is out of scope.
-- **Preset Zone Rules:** Intrinsic zone restrictions are modeled for `DATA_CENTER` (`DC_HALL_A`, `DC_HALL_B`, `DC_UPS_ROOM`, `DC_GEN_YARD`) and `ENERGY_PLANT` (`ZONE_C`); `ZONE_E` (Tank Farm) does not currently enforce intrinsic hot-work restrictions.
+- **Preset Zone Rules & Two-Step Restriction Removal:** Intrinsic zone restrictions are modeled for `DATA_CENTER` (`DC_HALL_A`, `DC_HALL_B`, `DC_UPS_ROOM`, `DC_GEN_YARD`) and `ENERGY_PLANT` (`ZONE_C`); `ZONE_E` (Tank Farm) does not currently enforce intrinsic hot-work restrictions. In `CUSTOM` mode, removing an intrinsic restriction on an existing zone requires explicit confirmation; deleting an unused zone and recreating it with the same ID in a second save bypasses that prompt (Project Admin only, and both `-ID` and `+ID` transitions are recorded in `config_audit`).
 - **Decision-Support Boundary:** SafeGate SIMOPS complements, and never replaces, certified site e-PTW/LOTO systems, physical isolation certificates, or on-site atmospheric gas testing.
 
 ---
@@ -84,7 +85,7 @@ npm --prefix static/control-room install
 
 npm run typecheck                              # TypeScript strict check (0 errors)
 npm run lint                                   # ESLint TypeScript/React check (0 errors)
-RUN_HELDOUT=1 npm test                         # Full 96-test suite (unit + 40 eval scenarios)
+RUN_HELDOUT=1 npm test                         # Full 128-test suite (unit + 40 eval scenarios)
 npm run build:control-room                     # Build Custom UI React Control Room bundle
 forge lint                                     # Forge 16 manifest & code validation
 ```

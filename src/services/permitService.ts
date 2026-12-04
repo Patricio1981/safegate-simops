@@ -12,7 +12,11 @@ export type {
   SeedDemoResult,
   ServiceDeps,
 } from './serviceTypes';
-export { getControlRoomState, updateFacilityConfig } from './controlRoomService';
+export {
+  getControlRoomState,
+  updateCustomFacility,
+  updateFacilityConfig,
+} from './controlRoomService';
 export { DEMO_BLUEPRINTS, seedDemoFacility } from './demoBlueprints';
 export { inferDraftFromIssueTitle, roundToNextHourUtc } from './draftInference';
 export {

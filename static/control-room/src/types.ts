@@ -1,4 +1,5 @@
 import type {
+  BuiltInFacilityPresetId,
   ConflictDetail,
   FacilityConfig,
   FacilityPresetId,
@@ -11,11 +12,13 @@ import type {
   SimopsStatus,
   SiteSafetyBriefing,
   ValidationError,
+  ZoneHazardRestriction,
   ZoneNode,
   ZoneRelation,
 } from '../../../src/core/types';
 
 export type {
+  BuiltInFacilityPresetId,
   ConflictDetail,
   FacilityConfig,
   FacilityPresetId,
@@ -28,6 +31,7 @@ export type {
   SimopsStatus,
   SiteSafetyBriefing,
   ValidationError,
+  ZoneHazardRestriction,
   ZoneNode,
   ZoneRelation,
 };
@@ -54,8 +58,15 @@ export interface ControlRoomState {
   canAdministerProject?: boolean;
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
+  customFacilityVersion?: number;
+  customFacilityClonedFrom?: BuiltInFacilityPresetId;
+  hasCustomFacility?: boolean;
+  referencedZoneIds?: string[];
+  activeZoneIds?: string[];
+  presets?: Record<BuiltInFacilityPresetId, FacilityConfig>;
   permits: PermitRecord[];
   unmappedPermits?: PermitRecord[];
+  topologyUpdateWarning?: string;
   evaluations: Record<string, PermitEvaluationResult>;
   briefing: SiteSafetyBriefing;
   governanceAlerts: GovernanceAlert[];

@@ -54,13 +54,22 @@ export interface ZoneNode {
   intrinsicRestrictions?: ZoneHazardRestriction[];
 }
 
-export type FacilityPresetId = 'ENERGY_PLANT' | 'DATA_CENTER';
+export type BuiltInFacilityPresetId = 'ENERGY_PLANT' | 'DATA_CENTER';
+
+export type FacilityPresetId = BuiltInFacilityPresetId | 'CUSTOM';
 
 export interface FacilityConfig {
   id: string;
   name: string;
   defaultBufferMinutes: number;
   zones: ZoneNode[];
+}
+
+export interface CustomFacilityDocument {
+  version: number;
+  updatedAt: string;
+  clonedFromPresetId: BuiltInFacilityPresetId;
+  facility: FacilityConfig;
 }
 
 export interface ProjectFacilitySettings {

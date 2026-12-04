@@ -7,10 +7,13 @@ interface CommandBarProps {
   canAdministerProject?: boolean;
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
+  hasCustomFacility?: boolean;
+  customFacilityVersion?: number;
   isLoading: boolean;
   isUpdatingConfig: boolean;
   seedingPreset: FacilityPresetId | null;
   onRefresh: () => void;
+  onOpenCustomizeZones: () => void;
   onChangePreset: (presetId: FacilityPresetId) => void;
   onChangeBuffer: (bufferMinutes: number) => void;
   onToggleAdminOverride: (enabled: boolean) => void;
@@ -22,10 +25,13 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   canAdministerProject = false,
   facility,
   settings,
+  hasCustomFacility = false,
+  customFacilityVersion,
   isLoading,
   isUpdatingConfig,
   seedingPreset,
   onRefresh,
+  onOpenCustomizeZones,
   onChangePreset,
   onChangeBuffer,
   onToggleAdminOverride,
@@ -33,9 +39,13 @@ export const CommandBar: React.FC<CommandBarProps> = ({
 }) => {
   const busy = isLoading || isUpdatingConfig || seedingPreset !== null;
   const adminDisabled = busy || !canAdministerProject;
+  const isCustomMode = settings.presetId === 'CUSTOM';
   const adminTooltip = canAdministerProject
     ? undefined
     : 'Requires Jira Project Administrator permission (ADMINISTER_PROJECTS)';
+  const seedTooltip = isCustomMode
+    ? 'Demo Seeder is disabled in CUSTOM mode. Switch to Energy Plant or Data Center preset to seed sample permits.'
+    : adminTooltip;
 
   return (
     <header className="sg-command-bar">
@@ -58,6 +68,15 @@ export const CommandBar: React.FC<CommandBarProps> = ({
         </div>
 
         <div className="sg-command-actions">
+          <button
+            type="button"
+            className="sg-btn sg-btn-secondary"
+            onClick={onOpenCustomizeZones}
+            disabled={adminDisabled}
+            title={adminTooltip ?? 'Define or edit custom site zones (Project Admin only)'}
+          >
+            ⚙ Customize Zones
+          </button>
           <button
             type="button"
             className="sg-btn sg-btn-secondary"
@@ -89,6 +108,12 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             <option value="DATA_CENTER">
               Hyperscale Critical Data Center (DATA_CENTER)
             </option>
+            {(hasCustomFacility || isCustomMode) && (
+              <option value="CUSTOM">
+                Custom Facility Topology
+                {customFacilityVersion ? ` (v${customFacilityVersion})` : ' (CUSTOM)'}
+              </option>
+            )}
           </select>
         </div>
 
@@ -140,8 +165,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             <button
               type="button"
               className="sg-btn sg-btn-primary"
-              disabled={adminDisabled}
-              title={adminTooltip}
+              disabled={adminDisabled || isCustomMode}
+              title={seedTooltip}
               onClick={() => onSeedDemo('ENERGY_PLANT')}
             >
               {seedingPreset === 'ENERGY_PLANT'
@@ -151,8 +176,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             <button
               type="button"
               className="sg-btn sg-btn-subtle"
-              disabled={adminDisabled}
-              title={adminTooltip}
+              disabled={adminDisabled || isCustomMode}
+              title={seedTooltip}
               onClick={() => onSeedDemo('DATA_CENTER')}
             >
               {seedingPreset === 'DATA_CENTER'

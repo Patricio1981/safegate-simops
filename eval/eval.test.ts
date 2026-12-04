@@ -3,8 +3,8 @@ import devSuite from './dev-scenarios.json';
 import datacenterSuite from './datacenter-scenarios.json';
 import heldoutSuite from './heldout-scenarios.json';
 import {
+  BuiltInFacilityPresetId,
   evaluatePermit,
-  FacilityPresetId,
   findNextSafeWindow,
   getFacilityPreset,
   PermitDecision,
@@ -42,7 +42,7 @@ interface EvalScenario {
 interface EvalSuiteFile {
   suite: string;
   version: string;
-  facilityPreset: FacilityPresetId;
+  facilityPreset: BuiltInFacilityPresetId;
   scenarios: EvalScenario[];
 }
 

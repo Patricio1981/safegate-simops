@@ -1,6 +1,11 @@
 import { kvs, WhereConditions } from '@forge/kvs';
 import { DEFAULT_BUFFER_MINUTES } from '../core';
-import type { FacilityPresetId, PermitRecord, ProjectFacilitySettings } from '../core';
+import type {
+  CustomFacilityDocument,
+  FacilityPresetId,
+  PermitRecord,
+  ProjectFacilitySettings,
+} from '../core';
 
 export type { ProjectFacilitySettings } from '../core';
 
@@ -107,7 +112,12 @@ export async function getProjectSettings(
 ): Promise<ProjectFacilitySettings> {
   const normalized = normalizeProjectKey(projectKey);
   const existing = await storage.get<ProjectFacilitySettings>(settingsKey(normalized));
-  if (existing && (existing.presetId === 'ENERGY_PLANT' || existing.presetId === 'DATA_CENTER')) {
+  if (
+    existing &&
+    (existing.presetId === 'ENERGY_PLANT' ||
+      existing.presetId === 'DATA_CENTER' ||
+      existing.presetId === 'CUSTOM')
+  ) {
     const rawBuffer = Number(existing.bufferMinutes);
     return {
       ...existing,
@@ -223,6 +233,37 @@ export async function upsertProjectPermit(
   return Array.from(byIssueKey.values()).sort((a, b) => a.startTime.localeCompare(b.startTime));
 }
 
+function customFacilityKey(projectKey: string): string {
+  return `project:${normalizeProjectKey(projectKey)}:custom_facility`;
+}
+
+export async function getCustomFacility(
+  projectKey: string,
+  storage: StorageAdapter = forgeKvsAdapter,
+): Promise<CustomFacilityDocument | null> {
+  const normalized = normalizeProjectKey(projectKey);
+  const doc = await storage.get<CustomFacilityDocument>(customFacilityKey(normalized));
+  if (!doc || !doc.facility || !Array.isArray(doc.facility.zones)) {
+    return null;
+  }
+  return doc;
+}
+
+export async function saveCustomFacility(
+  projectKey: string,
+  doc: CustomFacilityDocument,
+  storage: StorageAdapter = forgeKvsAdapter,
+): Promise<CustomFacilityDocument> {
+  const normalized = normalizeProjectKey(projectKey);
+  if (measureJsonUtf8Bytes(doc) > MAX_KVS_VALUE_BYTES) {
+    throw new Error(
+      `Custom facility topology for project ${normalized} exceeds safe Forge KVS byte budget (${MAX_KVS_VALUE_BYTES} bytes).`,
+    );
+  }
+  await storage.set(customFacilityKey(normalized), doc);
+  return doc;
+}
+
 function configAuditKey(projectKey: string): string {
   return `project:${normalizeProjectKey(projectKey)}:config_audit`;
 }
@@ -236,6 +277,9 @@ export interface FacilityConfigAuditEntry {
   nextBufferMinutes: number;
   previousAllowSingleUserAdminOverride?: boolean;
   nextAllowSingleUserAdminOverride?: boolean;
+  topologyVersion?: number;
+  zonesChanged?: string[];
+  removedRestrictions?: string[];
 }
 
 export async function appendConfigAuditEntry(

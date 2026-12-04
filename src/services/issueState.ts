@@ -29,6 +29,7 @@ import {
   getProjectSettings,
   listProjectPermits,
   ProjectFacilitySettings,
+  upsertProjectPermit,
 } from './storage';
 import {
   isRealJiraIssueKey,
@@ -249,7 +250,7 @@ export async function resyncAffectedNeighbors(
 }
 
 export async function getIssuePermitState(
-  input: { issueKey: string; projectKey?: string; actorAccountId?: string },
+  input: { issueKey: string; projectKey?: string; actorAccountId?: string; readOnly?: boolean },
   deps: ServiceDeps = {},
 ): Promise<IssuePermitState> {
   const storage = deps.storage ?? forgeKvsAdapter;
@@ -286,26 +287,69 @@ export async function getIssuePermitState(
 
   await assertProjectPermission(jira, projectKey, 'BROWSE_PROJECTS');
 
-  const [settings, allPermits] = await Promise.all([
+  const [settings, initialPermits] = await Promise.all([
     getProjectSettings(projectKey, storage),
     listProjectPermits(projectKey, storage),
   ]);
-  const facility = getEffectiveFacility(settings);
-  const permit = allPermits.find((p) => p.issueKey === normalizedIssueKey) ?? null;
+  let allPermits = initialPermits;
+  const facility = await getEffectiveFacility(settings, storage);
+  let permit = allPermits.find((p) => p.issueKey === normalizedIssueKey) ?? null;
 
-  // Re-sync safegate.simops issue property & managed labels (including simops-invalidated)
-  // on panel load so any manual property tampering or status drift is reconciled from KVS.
+  // Reconcile stale ISSUED permits that lost clearance (e.g., after a partial topology update)
+  // and re-sync safegate.simops issue property & managed labels on panel load.
+  // Skipped when readOnly=true (e.g. read-only MCP tool invocations).
   let lastSync: JiraSyncResult | undefined;
-  if (permit && !isSyntheticDemoKey(normalizedIssueKey)) {
-    const rawEval = evaluatePermit(permit, allPermits, facility, {
+  if (permit && !input.readOnly) {
+    let rawEval = evaluatePermit(permit, allPermits, facility, {
       bufferMinutes: settings.bufferMinutes,
     });
-    try {
-      lastSync = await jira.syncPermitState(normalizedIssueKey, permit, rawEval, {
-        isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
-      });
-    } catch {
-      // Best-effort reconciliation; read-only viewers still see the authoritative KVS state.
+    let wasAutoRevoked = false;
+    let autoRevokeReasons: string[] = [];
+
+    if (permit.status === 'ISSUED' && !isPermitEffectivelyExpired(permit, now.getTime())) {
+      const missingRestrictedSupervisor =
+        rawEval.simopsStatus === 'RESTRICTED' &&
+        !(permit.supervisorName && permit.supervisorName.trim().length > 0);
+      if (!rawEval.canApprove || missingRestrictedSupervisor) {
+        autoRevokeReasons = [
+          ...rawEval.blockReasons,
+          ...(missingRestrictedSupervisor
+            ? ['Named Shift Supervisor identification is required for RESTRICTED operations.']
+            : []),
+        ];
+        const downgraded: PermitRecord = {
+          ...permit,
+          status: 'PENDING',
+          issuedBy: undefined,
+        };
+        try {
+          allPermits = await upsertProjectPermit(projectKey, downgraded, storage);
+          permit = allPermits.find((p) => p.issueKey === normalizedIssueKey) ?? downgraded;
+          rawEval = evaluatePermit(permit, allPermits, facility, {
+            bufferMinutes: settings.bufferMinutes,
+          });
+          wasAutoRevoked = true;
+        } catch {
+          // Best-effort KVS reconciliation; live workflow gate still blocks transitions.
+        }
+      }
+    }
+
+    if (!isSyntheticDemoKey(normalizedIssueKey)) {
+      try {
+        lastSync = await jira.syncPermitState(normalizedIssueKey, permit, rawEval, {
+          isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
+          ...(wasAutoRevoked
+            ? {
+                auditEvent: 'REVOKED' as const,
+                actorName: 'SafeGate System Reconciliation',
+                note: `Auto-downgraded from ISSUED to PENDING on panel reconciliation: ${autoRevokeReasons.join(' | ')}`,
+              }
+            : {}),
+        });
+      } catch {
+        // Best-effort reconciliation; read-only viewers still see the authoritative KVS state.
+      }
     }
   }
 

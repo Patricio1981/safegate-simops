@@ -9,6 +9,7 @@ import {
   getIssuePermitState,
   savePermitParameters,
   seedDemoFacility,
+  updateCustomFacility,
   updateFacilityConfig,
 } from '../services';
 
@@ -213,9 +214,9 @@ resolver.define('updateFacilityConfig', async (req) => {
     bufferMinutes?: unknown;
     allowSingleUserAdminOverride?: unknown;
   };
-  if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER') {
+  if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER' && p.presetId !== 'CUSTOM') {
     throw new Error(
-      `Invalid facility presetId "${String(p.presetId ?? '')}". Expected ENERGY_PLANT or DATA_CENTER.`,
+      `Invalid facility presetId "${String(p.presetId ?? '')}". Expected ENERGY_PLANT, DATA_CENTER, or CUSTOM.`,
     );
   }
 
@@ -227,6 +228,54 @@ resolver.define('updateFacilityConfig', async (req) => {
       typeof p.allowSingleUserAdminOverride === 'boolean'
         ? p.allowSingleUserAdminOverride
         : undefined,
+    actorAccountId: accountId,
+  });
+});
+
+resolver.define('updateCustomFacility', async (req) => {
+  const { projectKey, accountId } = resolveIssueContext(req);
+  if (!projectKey) {
+    throw new Error('Missing Jira projectKey in context.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to customize facility zones.');
+  }
+
+  const p = (req.payload ?? {}) as {
+    facility?: {
+      name?: string;
+      zones?: Array<{
+        id?: string;
+        name?: string;
+        level?: string;
+        adjacentZones?: string[];
+        zonesBelow?: string[];
+        zonesAbove?: string[];
+        intrinsicRestrictions?: Array<{
+          hazard?: string;
+          severity?: string;
+          reason?: string;
+        }>;
+      }>;
+    };
+    clonedFromPresetId?: unknown;
+    confirmRemovedRestrictions?: unknown;
+  };
+
+  if (!p.facility || typeof p.facility !== 'object') {
+    throw new Error('Custom facility payload is required.');
+  }
+
+  const clonedFromPresetId =
+    p.clonedFromPresetId === 'ENERGY_PLANT' || p.clonedFromPresetId === 'DATA_CENTER'
+      ? p.clonedFromPresetId
+      : undefined;
+
+  return updateCustomFacility({
+    projectKey,
+    facility: p.facility,
+    clonedFromPresetId,
+    confirmRemovedRestrictions: Boolean(p.confirmRemovedRestrictions),
     actorAccountId: accountId,
   });
 });

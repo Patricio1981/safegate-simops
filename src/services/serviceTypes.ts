@@ -1,4 +1,5 @@
 import type {
+  BuiltInFacilityPresetId,
   FacilityConfig,
   FacilityPresetId,
   HazardClass,
@@ -97,8 +98,15 @@ export interface ControlRoomState {
   canAdministerProject?: boolean;
   facility: FacilityConfig;
   settings: ProjectFacilitySettings;
+  customFacilityVersion?: number;
+  customFacilityClonedFrom?: BuiltInFacilityPresetId;
+  hasCustomFacility?: boolean;
+  referencedZoneIds?: string[];
+  activeZoneIds?: string[];
+  presets?: Record<BuiltInFacilityPresetId, FacilityConfig>;
   permits: PermitRecord[];
   unmappedPermits: PermitRecord[];
+  topologyUpdateWarning?: string;
   evaluations: Record<string, PermitEvaluationResult>;
   briefing: SiteSafetyBriefing;
   governanceAlerts: Array<{

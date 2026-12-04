@@ -1,4 +1,9 @@
-import { FacilityConfig, FacilityPresetId, ZoneNode, ZoneRelation } from './types';
+import {
+  BuiltInFacilityPresetId,
+  FacilityConfig,
+  ZoneNode,
+  ZoneRelation,
+} from './types';
 
 export const DEFAULT_BUFFER_MINUTES = 30;
 
@@ -144,12 +149,18 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
   ],
 };
 
-export const FACILITY_PRESETS: Record<FacilityPresetId, FacilityConfig> = {
+export const FACILITY_PRESETS: Record<BuiltInFacilityPresetId, FacilityConfig> = {
   ENERGY_PLANT: ENERGY_PLANT_FACILITY,
   DATA_CENTER: DATA_CENTER_FACILITY,
 };
 
-export function getFacilityPreset(presetId: FacilityPresetId = 'ENERGY_PLANT'): FacilityConfig {
+export function isBuiltInPresetId(id: string): id is BuiltInFacilityPresetId {
+  return id === 'ENERGY_PLANT' || id === 'DATA_CENTER';
+}
+
+export function getFacilityPreset(
+  presetId: BuiltInFacilityPresetId = 'ENERGY_PLANT',
+): FacilityConfig {
   return FACILITY_PRESETS[presetId];
 }
 

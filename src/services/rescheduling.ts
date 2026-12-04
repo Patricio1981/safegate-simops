@@ -35,7 +35,7 @@ export async function applySafeWindow(
     listProjectPermits(normalizedProjectKey, storage),
   ]);
 
-  const facility = getEffectiveFacility(settings);
+  const facility = await getEffectiveFacility(settings, storage);
   const existing = existingPermits.find((p) => p.issueKey === normalizedIssueKey);
   if (!existing) {
     throw new Error(`Permit ${normalizedIssueKey} is not configured yet.`);

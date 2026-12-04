@@ -1,0 +1,553 @@
+import React, { useMemo, useState } from 'react';
+import type {
+  BuiltInFacilityPresetId,
+  FacilityConfig,
+  HazardClass,
+  ZoneHazardRestriction,
+  ZoneNode,
+} from '../types';
+
+const ALL_HAZARDS: HazardClass[] = [
+  'HOT_WORK',
+  'FLAMMABLE_LINE',
+  'CONFINED_SPACE',
+  'ELECTRICAL_LOTO',
+  'OVERHEAD_CRANE',
+  'PRESSURE_NDT',
+];
+
+const LEVELS: Array<ZoneNode['level']> = ['ROOF', 'ELEVATED', 'GROUND', 'ISOLATED'];
+const MAX_ZONES = 12;
+
+function slugifyZoneId(rawName: string): string {
+  const cleaned = rawName
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32);
+  if (!cleaned) return '';
+  return /^[A-Z]/.test(cleaned) ? cleaned : `Z_${cleaned}`.slice(0, 32);
+}
+
+function cloneFacility(f: FacilityConfig): { name: string; zones: ZoneNode[] } {
+  return {
+    name: f.name,
+    zones: f.zones.map((z) => ({
+      ...z,
+      adjacentZones: [...z.adjacentZones],
+      zonesBelow: [...z.zonesBelow],
+      zonesAbove: [...z.zonesAbove],
+      intrinsicRestrictions: (z.intrinsicRestrictions ?? []).map((r) => ({ ...r })),
+    })),
+  };
+}
+
+export interface CustomFacilitySavePayload {
+  facility: {
+    name: string;
+    zones: ZoneNode[];
+  };
+  clonedFromPresetId: BuiltInFacilityPresetId;
+  confirmRemovedRestrictions: boolean;
+}
+
+interface CustomFacilityModalProps {
+  currentFacility: FacilityConfig;
+  currentPresetId: string;
+  clonedFromPresetId?: BuiltInFacilityPresetId;
+  presets?: Record<BuiltInFacilityPresetId, FacilityConfig>;
+  referencedZoneIds: string[];
+  activeZoneIds: string[];
+  isSaving: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSave: (payload: CustomFacilitySavePayload) => void;
+}
+
+export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
+  currentFacility,
+  currentPresetId,
+  clonedFromPresetId,
+  presets,
+  referencedZoneIds,
+  activeZoneIds,
+  isSaving,
+  error,
+  onClose,
+  onSave,
+}) => {
+  const initialSourcePreset: BuiltInFacilityPresetId =
+    clonedFromPresetId ??
+    (currentPresetId === 'ENERGY_PLANT' ? 'ENERGY_PLANT' : 'DATA_CENTER');
+
+  const [sourcePreset, setSourcePreset] = useState<BuiltInFacilityPresetId>(initialSourcePreset);
+  const initialClone = useMemo(() => cloneFacility(currentFacility), [currentFacility]);
+  const [siteName, setSiteName] = useState<string>(initialClone.name);
+  const [zones, setZones] = useState<ZoneNode[]>(initialClone.zones);
+  const [confirmRemoved, setConfirmRemoved] = useState<boolean>(false);
+
+  const referencedSet = useMemo(() => new Set(referencedZoneIds), [referencedZoneIds]);
+  const activeSet = useMemo(() => new Set(activeZoneIds), [activeZoneIds]);
+
+  const removedRestrictions = useMemo(() => {
+    const nextById = new Map(zones.map((z) => [z.id.trim().toUpperCase(), z]));
+    const removed: Array<{ zoneId: string; hazard: HazardClass; severity: string }> = [];
+    for (const prevZ of currentFacility.zones) {
+      const nextZ = nextById.get(prevZ.id);
+      if (!nextZ) continue;
+      for (const prevRule of prevZ.intrinsicRestrictions ?? []) {
+        const match = (nextZ.intrinsicRestrictions ?? []).find(
+          (r) => r.hazard === prevRule.hazard,
+        );
+        if (!match || (prevRule.severity === 'PROHIBITED' && match.severity === 'RESTRICTED')) {
+          removed.push({
+            zoneId: prevZ.id,
+            hazard: prevRule.hazard,
+            severity: prevRule.severity,
+          });
+        }
+      }
+    }
+    return removed;
+  }, [currentFacility, zones]);
+
+  const handleCloneFromPreset = (presetId: BuiltInFacilityPresetId) => {
+    setSourcePreset(presetId);
+    const tpl = presets?.[presetId];
+    if (tpl) {
+      const cloned = cloneFacility(tpl);
+      setSiteName(cloned.name);
+      setZones(cloned.zones);
+      setConfirmRemoved(false);
+    }
+  };
+
+  const updateZone = (index: number, patch: Partial<ZoneNode>) => {
+    setZones((prev) => prev.map((z, i) => (i === index ? { ...z, ...patch } : z)));
+  };
+
+  const toggleRelation = (index: number, field: 'adjacentZones' | 'zonesBelow', targetId: string) => {
+    setZones((prev) =>
+      prev.map((z, i) => {
+        if (i !== index) return z;
+        const exists = z[field].includes(targetId);
+        return {
+          ...z,
+          [field]: exists ? z[field].filter((id) => id !== targetId) : [...z[field], targetId],
+        };
+      }),
+    );
+  };
+
+  const handleAddZone = () => {
+    if (zones.length >= MAX_ZONES) return;
+    const nextNum = zones.length + 1;
+    let candidateId = `ZONE_${nextNum}`;
+    const existingIds = new Set(zones.map((z) => z.id));
+    let suffix = nextNum;
+    while (existingIds.has(candidateId)) {
+      suffix += 1;
+      candidateId = `ZONE_${suffix}`;
+    }
+    setZones((prev) => [
+      ...prev,
+      {
+        id: candidateId,
+        name: `New Zone ${suffix}`,
+        level: 'GROUND',
+        adjacentZones: [],
+        zonesBelow: [],
+        zonesAbove: [],
+        intrinsicRestrictions: [],
+      },
+    ]);
+  };
+
+  const handleDeleteZone = (index: number) => {
+    const targetId = zones[index]?.id;
+    if (!targetId || activeSet.has(targetId)) return;
+    setZones((prev) =>
+      prev
+        .filter((_, i) => i !== index)
+        .map((z) => ({
+          ...z,
+          adjacentZones: z.adjacentZones.filter((id) => id !== targetId),
+          zonesBelow: z.zonesBelow.filter((id) => id !== targetId),
+          zonesAbove: z.zonesAbove.filter((id) => id !== targetId),
+        })),
+    );
+  };
+
+  const handleAddRestriction = (zoneIndex: number) => {
+    const zone = zones[zoneIndex];
+    const used = new Set((zone.intrinsicRestrictions ?? []).map((r) => r.hazard));
+    const nextHazard = ALL_HAZARDS.find((h) => !used.has(h));
+    if (!nextHazard) return;
+    const nextRule: ZoneHazardRestriction = {
+      hazard: nextHazard,
+      severity: 'RESTRICTED',
+      reason: 'Site-specific safety restriction enforced by Project Admin.',
+    };
+    updateZone(zoneIndex, {
+      intrinsicRestrictions: [...(zone.intrinsicRestrictions ?? []), nextRule],
+    });
+  };
+
+  const handleUpdateRestriction = (
+    zoneIndex: number,
+    ruleIndex: number,
+    patch: Partial<ZoneHazardRestriction>,
+  ) => {
+    const list = zones[zoneIndex].intrinsicRestrictions ?? [];
+    updateZone(zoneIndex, {
+      intrinsicRestrictions: list.map((r, i) => (i === ruleIndex ? { ...r, ...patch } : r)),
+    });
+  };
+
+  const handleRemoveRestriction = (zoneIndex: number, ruleIndex: number) => {
+    const list = zones[zoneIndex].intrinsicRestrictions ?? [];
+    updateZone(zoneIndex, {
+      intrinsicRestrictions: list.filter((_, i) => i !== ruleIndex),
+    });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSave({
+      facility: {
+        name: siteName.trim(),
+        zones: zones.map((z) => ({
+          ...z,
+          id: z.id.trim().toUpperCase(),
+          name: z.name.trim(),
+          zonesAbove: [], // Server auto-symmetrizes zonesAbove from zonesBelow
+        })),
+      },
+      clonedFromPresetId: sourcePreset,
+      confirmRemovedRestrictions: confirmRemoved,
+    });
+  };
+
+  return (
+    <div className="sg-modal-backdrop" role="dialog" aria-modal="true" aria-label="Customize Facility Zones">
+      <div className="sg-modal-card">
+        <div className="sg-modal-header">
+          <div>
+            <h2 className="sg-modal-title">Customize Facility Topology (CUSTOM)</h2>
+            <p className="sg-modal-subtitle">
+              Edit site zones, elevations, and adjacencies (max {MAX_ZONES} zones). The 6×6 SIMOPS
+              hazard matrix and safety checklists remain fixed and deterministic.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="sg-btn sg-btn-secondary"
+            onClick={onClose}
+            disabled={isSaving}
+          >
+            ✕ Close
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="sg-modal-body">
+          <div className="sg-custom-toolbar">
+            <div className="sg-control-group">
+              <label className="sg-control-label" htmlFor="sg-custom-site-name">
+                Facility Name (max 80 chars)
+              </label>
+              <input
+                id="sg-custom-site-name"
+                type="text"
+                className="sg-input"
+                maxLength={80}
+                required
+                value={siteName}
+                onChange={(e) => setSiteName(e.target.value)}
+                placeholder="e.g., Hospital Wing Renovation"
+              />
+            </div>
+
+            {presets && (
+              <div className="sg-control-group">
+                <label className="sg-control-label" htmlFor="sg-clone-preset-select">
+                  Start from Preset
+                </label>
+                <div className="sg-inline-row">
+                  <select
+                    id="sg-clone-preset-select"
+                    className="sg-select"
+                    value={sourcePreset}
+                    onChange={(e) =>
+                      handleCloneFromPreset(e.target.value as BuiltInFacilityPresetId)
+                    }
+                  >
+                    <option value="DATA_CENTER">Hyperscale Critical Data Center</option>
+                    <option value="ENERGY_PLANT">Industrial Energy &amp; Process Plant</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            <div className="sg-control-group">
+              <span className="sg-control-label">Zones ({zones.length}/{MAX_ZONES})</span>
+              <button
+                type="button"
+                className="sg-btn sg-btn-secondary"
+                onClick={handleAddZone}
+                disabled={zones.length >= MAX_ZONES || isSaving}
+              >
+                + Add Zone
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="sg-banner sg-banner-error" role="alert">
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="sg-custom-table-wrap">
+            <table className="sg-custom-table">
+              <thead>
+                <tr>
+                  <th>Zone ID &amp; Name</th>
+                  <th>Level</th>
+                  <th>Adjacent Zones</th>
+                  <th>Directly Above (Zones Below)</th>
+                  <th>Intrinsic Zone Restrictions</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {zones.map((zone, idx) => {
+                  const idLocked = referencedSet.has(zone.id);
+                  const deleteLocked = activeSet.has(zone.id);
+                  const otherZones = zones.filter((o) => o.id && o.id !== zone.id);
+                  return (
+                    <tr key={`${zone.id}-${idx}`}>
+                      <td>
+                        <div className="sg-zone-id-cell">
+                          <input
+                            type="text"
+                            className="sg-input sg-input-sm"
+                            value={zone.id}
+                            disabled={idLocked}
+                            maxLength={32}
+                            title={
+                              idLocked
+                                ? 'Zone ID is immutable while referenced by existing permits'
+                                : 'Uppercase ID (A-Z, 0-9, _)'
+                            }
+                            onChange={(e) =>
+                              updateZone(idx, { id: e.target.value.toUpperCase() })
+                            }
+                            placeholder="ZONE_ID"
+                          />
+                          <input
+                            type="text"
+                            className="sg-input sg-input-sm"
+                            value={zone.name}
+                            maxLength={60}
+                            required
+                            onChange={(e) => {
+                              const nextName = e.target.value;
+                              if (!idLocked && zone.id.startsWith('ZONE_')) {
+                                const slug = slugifyZoneId(nextName);
+                                if (slug && !zones.some((o, oi) => oi !== idx && o.id === slug)) {
+                                  updateZone(idx, { name: nextName, id: slug });
+                                  return;
+                                }
+                              }
+                              updateZone(idx, { name: nextName });
+                            }}
+                            placeholder="Zone display name"
+                          />
+                        </div>
+                      </td>
+
+                      <td>
+                        <select
+                          className="sg-select sg-select-sm"
+                          value={zone.level}
+                          onChange={(e) =>
+                            updateZone(idx, { level: e.target.value as ZoneNode['level'] })
+                          }
+                        >
+                          {LEVELS.map((lvl) => (
+                            <option key={lvl} value={lvl}>
+                              {lvl}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      <td>
+                        <div className="sg-chip-list">
+                          {otherZones.map((other) => {
+                            const checked = zone.adjacentZones.includes(other.id);
+                            return (
+                              <label key={other.id} className="sg-chip-toggle">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleRelation(idx, 'adjacentZones', other.id)}
+                                />
+                                <span>{other.id}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </td>
+
+                      <td>
+                        <div className="sg-chip-list">
+                          {otherZones.map((other) => {
+                            const checked = zone.zonesBelow.includes(other.id);
+                            return (
+                              <label key={other.id} className="sg-chip-toggle">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleRelation(idx, 'zonesBelow', other.id)}
+                                />
+                                <span>{other.id}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </td>
+
+                      <td>
+                        <div className="sg-restrictions-cell">
+                          {(zone.intrinsicRestrictions ?? []).map((rule, rIdx) => (
+                            <div key={`${rule.hazard}-${rIdx}`} className="sg-restriction-row">
+                              <select
+                                className="sg-select sg-select-xs"
+                                value={rule.hazard}
+                                onChange={(e) =>
+                                  handleUpdateRestriction(idx, rIdx, {
+                                    hazard: e.target.value as HazardClass,
+                                  })
+                                }
+                              >
+                                {ALL_HAZARDS.map((h) => (
+                                  <option key={h} value={h}>
+                                    {h}
+                                  </option>
+                                ))}
+                              </select>
+                              <select
+                                className="sg-select sg-select-xs"
+                                value={rule.severity}
+                                onChange={(e) =>
+                                  handleUpdateRestriction(idx, rIdx, {
+                                    severity: e.target.value as 'RESTRICTED' | 'PROHIBITED',
+                                  })
+                                }
+                              >
+                                <option value="RESTRICTED">RESTRICTED</option>
+                                <option value="PROHIBITED">PROHIBITED</option>
+                              </select>
+                              <input
+                                type="text"
+                                className="sg-input sg-input-xs"
+                                maxLength={300}
+                                value={rule.reason}
+                                onChange={(e) =>
+                                  handleUpdateRestriction(idx, rIdx, { reason: e.target.value })
+                                }
+                                placeholder="Safety reason (max 300 chars)"
+                              />
+                              <button
+                                type="button"
+                                className="sg-btn sg-btn-subtle sg-btn-xs"
+                                onClick={() => handleRemoveRestriction(idx, rIdx)}
+                                title="Remove intrinsic restriction"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            className="sg-btn sg-btn-subtle sg-btn-xs"
+                            onClick={() => handleAddRestriction(idx)}
+                            disabled={(zone.intrinsicRestrictions ?? []).length >= ALL_HAZARDS.length}
+                          >
+                            + Add Restriction
+                          </button>
+                        </div>
+                      </td>
+
+                      <td>
+                        <button
+                          type="button"
+                          className="sg-btn sg-btn-subtle sg-btn-xs"
+                          disabled={deleteLocked || zones.length <= 1}
+                          title={
+                            deleteLocked
+                              ? 'Cannot delete zone while ISSUED or PENDING permits reference it'
+                              : 'Delete zone'
+                          }
+                          onClick={() => handleDeleteZone(idx)}
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {removedRestrictions.length > 0 && (
+            <div className="sg-banner sg-banner-warn" role="alert">
+              <label className="sg-toggle-label">
+                <input
+                  type="checkbox"
+                  checked={confirmRemoved}
+                  onChange={(e) => setConfirmRemoved(e.target.checked)}
+                />
+                <span>
+                  <strong>
+                    This removes or weakens {removedRestrictions.length} safety restriction(s)
+                    inherited from the preset
+                  </strong>{' '}
+                  ({removedRestrictions.map((r) => `${r.zoneId}:${r.hazard}`).join(', ')}). Confirm
+                  removal (recorded in config_audit).
+                </span>
+              </label>
+            </div>
+          )}
+
+          <div className="sg-modal-footer">
+            <span className="sg-modal-hint">
+              Adjacencies and vertical links are auto-symmetrized. Active ISSUED permits affected by
+              new conflicts are automatically downgraded to PENDING (REVOKED).
+            </span>
+            <div className="sg-modal-actions">
+              <button
+                type="button"
+                className="sg-btn sg-btn-secondary"
+                onClick={onClose}
+                disabled={isSaving}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="sg-btn sg-btn-primary"
+                disabled={isSaving || (removedRestrictions.length > 0 && !confirmRemoved)}
+              >
+                {isSaving ? 'Saving Topology…' : 'Save Custom Topology'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
