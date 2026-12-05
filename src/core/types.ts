@@ -78,6 +78,8 @@ export interface ProjectFacilitySettings {
   projectKey: string;
   presetId: FacilityPresetId;
   bufferMinutes: number;
+  /** Project overrides of the US reference parameter profile (stricter only, see parameterProfile.ts). */
+  parameterOverrides?: Partial<Record<string, number>>;
   allowSingleUserAdminOverride?: boolean;
   startWindowPolicy?: StartWindowPolicy;
   updatedAt: string;
@@ -118,6 +120,28 @@ export interface PermitRecord {
   /** When the scope was last saved from the panel, and the checklist-reset notice that save produced. */
   lastSavedAt?: string;
   lastSaveResetNotice?: string;
+  /** Atmospheric tests recorded for this permit (most recent last). Cleared when the scope changes. */
+  gasReadings?: GasReadingRecord[];
+  /** Isolation / LOTO reference: lockbox ID, isolation certificate or tag numbers. */
+  isolationReference?: string;
+  /** Why a CANCELLED permit was closed: normal hand-back after work, or revoked/cancelled. */
+  closeReason?: 'COMPLETED' | 'REVOKED';
+  closedAt?: string;
+  closedByDisplayName?: string;
+  closeNote?: string;
+}
+
+export interface GasReadingRecord {
+  id: string;
+  takenAt: string;
+  o2Pct: number;
+  lelPct: number;
+  h2sPpm: number;
+  coPpm: number;
+  detectorId: string;
+  testerName: string;
+  recordedAt: string;
+  recordedByDisplayName?: string;
 }
 
 export interface ConflictDetail {

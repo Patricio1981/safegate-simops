@@ -431,6 +431,9 @@ interface TimeInterval {
  * Deterministic O(N log N) interval-sweep solver that finds the earliest
  * conflict-free time slots of `durationMinutes` within the search horizon.
  */
+/** How far ahead the safe-window solver looks when the caller does not say (3 days). */
+export const SAFE_WINDOW_SEARCH_HORIZON_HOURS = 72;
+
 export function findNextSafeWindow(
   request: SafeWindowRequest,
   existingPermits: PermitRecord[],
@@ -495,7 +498,7 @@ export function findNextSafeWindow(
     request.bufferMinutes ?? facility.defaultBufferMinutes ?? DEFAULT_BUFFER_MINUTES;
   const bufferMs = Math.max(0, bufferMinutes) * 60 * 1000;
   const durationMs = request.durationMinutes * 60 * 1000;
-  const horizonHours = request.searchHorizonHours ?? 24;
+  const horizonHours = request.searchHorizonHours ?? SAFE_WINDOW_SEARCH_HORIZON_HOURS;
   const horizonEndMs = earliestMs + horizonHours * 60 * 60 * 1000;
   const maxSuggestions = request.maxSuggestions ?? 3;
 

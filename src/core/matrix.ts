@@ -223,7 +223,7 @@ export function evaluateHazardPair(
       };
     }
 
-    // Welding fumes, heat transfer & spark ingress to adjacent confined space (NFPA 51B / OSHA 1910.146)
+    // Welding fumes, heat transfer & spark ingress to adjacent confined space (SafeGate rule)
     if (
       (candidateHazard === 'HOT_WORK' && existingHazard === 'CONFINED_SPACE') ||
       (candidateHazard === 'CONFINED_SPACE' && existingHazard === 'HOT_WORK')
@@ -235,7 +235,7 @@ export function evaluateHazardPair(
       };
     }
 
-    // Crane boom/load swing across adjacent bays (OSHA 1910.333 / 1926.1408 / ASME B30)
+    // Crane boom/load swing across adjacent bays (SafeGate rule)
     if (candidateHazard === 'OVERHEAD_CRANE' || existingHazard === 'OVERHEAD_CRANE') {
       const other = candidateHazard === 'OVERHEAD_CRANE' ? existingHazard : candidateHazard;
       if (other === 'ELECTRICAL_LOTO') {
@@ -249,12 +249,12 @@ export function evaluateHazardPair(
         return {
           compatibility: 'RESTRICTED',
           reason:
-            'Adjacent OVERHEAD_CRANE operations require coordinated lift plans, anti-collision slew limiters, and dedicated signalpersons across shared swing arcs (ASME B30).',
+            'Adjacent OVERHEAD_CRANE operations require coordinated lift plans, anti-collision slew limiters, and dedicated signalpersons across shared swing arcs (SafeGate rule).',
         };
       }
       return {
         compatibility: 'RESTRICTED',
-        reason: `Adjacent OVERHEAD_CRANE near ${other} requires swing-radius barricades, load-path exclusion, and a dedicated signalperson to prevent boom/load encroachment (ASME B30).`,
+        reason: `Adjacent OVERHEAD_CRANE near ${other} requires swing-radius barricades, load-path exclusion, and a dedicated signalperson to prevent boom/load encroachment (SafeGate rule).`,
       };
     }
 
@@ -269,7 +269,8 @@ export function evaluateHazardPair(
   if (upperHazard === 'OVERHEAD_CRANE') {
     return {
       compatibility: 'PROHIBITED',
-      reason: 'OVERHEAD_CRANE directly above prohibits all personnel operations in the drop zone below.',
+      reason:
+        'OVERHEAD_CRANE directly above prohibits all personnel operations in the drop zone below (OSHA 29 CFR 1910.179(n)(3)(vi): avoid carrying loads over people).',
     };
   }
 
@@ -323,7 +324,7 @@ export function evaluateHazardPair(
     };
   }
 
-  // Rising welding fumes, CO, and heat from lower hot work into an upper confined space (NFPA 51B / OSHA 1910.146)
+  // Rising welding fumes, CO, and heat from lower hot work into an upper confined space (SafeGate rule)
   if (upperHazard === 'CONFINED_SPACE' && lowerHazard === 'HOT_WORK') {
     return {
       compatibility: 'RESTRICTED',
@@ -340,11 +341,11 @@ export function evaluateHazardPair(
     };
   }
 
-  // Crane hoisting from a lower level beneath an occupied upper deck/gallery (ASME B30)
+  // Crane hoisting from a lower level beneath an occupied upper deck/gallery (SafeGate rule)
   if (lowerHazard === 'OVERHEAD_CRANE') {
     return {
       compatibility: 'RESTRICTED',
-      reason: `Lower OVERHEAD_CRANE hoisting beneath ${upperHazard} requires verified vertical headroom clearance, hoist limiters, and upper-deck edge barricades (ASME B30).`,
+      reason: `Lower OVERHEAD_CRANE hoisting beneath ${upperHazard} requires verified vertical headroom clearance, hoist limiters, and upper-deck edge barricades (SafeGate rule).`,
     };
   }
 

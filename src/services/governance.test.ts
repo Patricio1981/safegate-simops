@@ -1,3 +1,4 @@
+import { evidenceReadyStorage } from './testSupport/evidenceReady';
 import { describe, expect, it } from 'vitest';
 import {
   DATA_CENTER_FACILITY,
@@ -25,7 +26,7 @@ const FUTURE_END = '2026-12-03T12:00:00.000Z';
 
 describe('PTW governance, auto-revocation, admin permissions, and input resilience', () => {
   it('live KVS workflow validator blocks pending, blocked, and expired ISSUED permits while passing unconfigured and valid ISSUED issues', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     await saveProjectSettings('OPS', 'ENERGY_PLANT', 30, storage);
     const hotChecklist = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);
 
@@ -91,7 +92,7 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
   });
 
   it('unchecking mandatory checklist items on an ISSUED permit auto-downgrades it to PENDING and logs REVOKED audit', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const baseJira = createNoopJiraSyncAdapter();
     const auditEvents: Array<JiraSyncOptions['auditEvent']> = [];
     const jira = {
@@ -114,7 +115,7 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
       {
         issueKey: 'OPS-10',
         projectKey: 'OPS',
-        zoneId: 'ZONE_E',
+        zoneId: 'ZONE_A',
         hazards: ['HOT_WORK'],
         startTime: FUTURE_START,
         endTime: FUTURE_END,
@@ -142,7 +143,7 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
       {
         issueKey: 'OPS-10',
         projectKey: 'OPS',
-        zoneId: 'ZONE_E',
+        zoneId: 'ZONE_A',
         hazards: ['HOT_WORK'],
         startTime: FUTURE_START,
         endTime: FUTURE_END,
@@ -157,7 +158,7 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
   });
 
   it('config updates and demo seeding require ADMINISTER_PROJECTS, log config audit, and protect non-demo permits', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const baseJira = createNoopJiraSyncAdapter();
     const editorOnlyJira = {
       ...baseJira,
@@ -221,7 +222,7 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
   });
 
   it('enforces Four-Eyes separation of duties with optional Project Admin single-user override', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const baseJira = createNoopJiraSyncAdapter();
     const deps = { storage, jira: baseJira, now: () => NOW };
     await saveProjectSettings('OPS', 'ENERGY_PLANT', 30, storage);
@@ -271,7 +272,7 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
   });
 
   it('PENDING drafts never downgrade an active ISSUED permit, and demo seeder never emits ISSUED + PROHIBITED', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const jira = createNoopJiraSyncAdapter();
     const seeded = await seedDemoFacility(
       { projectKey: 'PLAT', presetId: 'DATA_CENTER' },

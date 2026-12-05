@@ -1,57 +1,24 @@
 import React, { useState } from 'react';
 import type { PublicConfigAuditEntry } from '../types';
+import { summarizeAuditEntry } from '../auditSummary';
 
 interface ConfigAuditPanelProps {
   entries: PublicConfigAuditEntry[];
+  retentionLimit?: number;
+  onExportAudit: () => void;
+  onExportPermits: () => void;
+  isExporting: boolean;
+  exportError?: string | null;
 }
 
-function summarizeAuditEntry(entry: PublicConfigAuditEntry): string {
-  if (entry.eventType === 'EMERGENCY_STOP') {
-    const count = entry.revokedIssueKeys?.length ?? 0;
-    const keys = entry.revokedIssueKeys?.length ? ` (${entry.revokedIssueKeys.join(', ')})` : '';
-    return `EMERGENCY STOP — Revoked ${count} ISSUED permit(s)${keys}`;
-  }
-  if (entry.eventType === 'EMERGENCY_STOP_ACKNOWLEDGED') {
-    return 'Emergency Stop acknowledged / resumed';
-  }
-  if (entry.eventType === 'SELF_APPROVAL_OVERRIDE_USED') {
-    return entry.overrideReason ?? 'Single-user admin override used to issue a permit';
-  }
-  const changes: string[] = [];
-  if (entry.topologyVersion !== undefined) {
-    const zones = entry.zonesChanged?.length ? ` (${entry.zonesChanged.join(', ')})` : '';
-    changes.push(`Saved Custom Topology v${entry.topologyVersion}${zones}`);
-  } else if (entry.previousPresetId !== entry.nextPresetId) {
-    changes.push(`Preset ${entry.previousPresetId} → ${entry.nextPresetId}`);
-  }
-  if (entry.previousBufferMinutes !== entry.nextBufferMinutes) {
-    changes.push(`Safety Buffer ${entry.previousBufferMinutes}m → ${entry.nextBufferMinutes}m`);
-  }
-  if (
-    entry.previousStartWindowPolicy !== undefined &&
-    entry.nextStartWindowPolicy !== undefined &&
-    entry.previousStartWindowPolicy !== entry.nextStartWindowPolicy
-  ) {
-    changes.push(
-      `Start-Window Policy ${entry.previousStartWindowPolicy} → ${entry.nextStartWindowPolicy}`,
-    );
-  }
-  if (
-    entry.previousAllowSingleUserAdminOverride !== undefined &&
-    entry.nextAllowSingleUserAdminOverride !== undefined &&
-    entry.previousAllowSingleUserAdminOverride !== entry.nextAllowSingleUserAdminOverride
-  ) {
-    changes.push(
-      `Single-User Admin Override ${entry.nextAllowSingleUserAdminOverride ? 'ENABLED' : 'DISABLED'}`,
-    );
-  }
-  if (entry.removedRestrictions && entry.removedRestrictions.length > 0) {
-    changes.push(`Removed/weakened restrictions: ${entry.removedRestrictions.join(', ')}`);
-  }
-  return changes.length > 0 ? changes.join(' · ') : 'Configuration saved';
-}
-
-export const ConfigAuditPanel: React.FC<ConfigAuditPanelProps> = ({ entries }) => {
+export const ConfigAuditPanel: React.FC<ConfigAuditPanelProps> = ({
+  entries,
+  retentionLimit,
+  onExportAudit,
+  onExportPermits,
+  isExporting,
+  exportError,
+}) => {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -61,17 +28,38 @@ export const ConfigAuditPanel: React.FC<ConfigAuditPanelProps> = ({ entries }) =
           <h2 className="sg-panel-title">Configuration &amp; Governance Audit Log</h2>
           <p className="sg-panel-subtitle">
             Read-only Forge KVS history of preset changes, safety buffer updates, start-window
-            policies, Four-Eyes overrides, and custom topology edits ({entries.length} recorded)
+            policies, parameter profile, Four-Eyes overrides, Emergency Stops and custom topology
+            edits (latest {entries.length} shown; SafeGate keeps the most recent{' '}
+            {retentionLimit ?? 500} per project).
           </p>
         </div>
-        <button
-          type="button"
-          className="sg-btn sg-btn-secondary sg-btn-sm"
-          onClick={() => setExpanded((prev) => !prev)}
-        >
-          {expanded ? 'Hide Audit Log' : `View Audit Log (${entries.length})`}
-        </button>
+        <div className="sg-audit-actions">
+          <button
+            type="button"
+            className="sg-btn sg-btn-secondary sg-btn-sm"
+            onClick={onExportPermits}
+            disabled={isExporting}
+          >
+            Export Permit Register (CSV)
+          </button>
+          <button
+            type="button"
+            className="sg-btn sg-btn-secondary sg-btn-sm"
+            onClick={onExportAudit}
+            disabled={isExporting}
+          >
+            {isExporting ? 'Exporting…' : 'Export Audit Log (CSV)'}
+          </button>
+          <button
+            type="button"
+            className="sg-btn sg-btn-secondary sg-btn-sm"
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? 'Hide Audit Log' : `View Audit Log (${entries.length})`}
+          </button>
+        </div>
       </div>
+      {exportError && <p className="sg-error-inline">{exportError}</p>}
 
       {expanded && (
         <div className="sg-audit-body">
@@ -93,7 +81,7 @@ export const ConfigAuditPanel: React.FC<ConfigAuditPanelProps> = ({ entries }) =
                     <td className="sg-mono">{entry.timestamp.slice(0, 19).replace('T', ' ')} UTC</td>
                     <td>{entry.actorDisplayName}</td>
                     <td>{summarizeAuditEntry(entry)}</td>
-                    <td>{entry.overrideReason ? entry.overrideReason : '—'}</td>
+                    <td>{entry.overrideReason || entry.emergencyStopReason || '—'}</td>
                   </tr>
                 ))}
               </tbody>

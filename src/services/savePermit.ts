@@ -151,6 +151,14 @@ export async function savePermitParameters(
       : (input.mitigationNotes !== undefined
           ? boundedString(input.mitigationNotes, 2000)
           : (existing?.mitigationNotes ?? '')),
+    // Atmospheric tests and the isolation reference belong to the physical scope: a scope
+    // change or a reopened permit starts without them.
+    gasReadings: invalidatePhysicalVerifications ? [] : (existing?.gasReadings ?? []),
+    isolationReference: invalidatePhysicalVerifications
+      ? undefined
+      : input.isolationReference !== undefined
+        ? boundedString(input.isolationReference, 300) || undefined
+        : existing?.isolationReference,
     assignee: jiraIssue.assigneeDisplayName ?? existing?.assignee,
     team:
       input.team !== undefined

@@ -5,21 +5,21 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
     {
       id: 'hw_gas_test',
       hazard: 'HOT_WORK',
-      label: 'Continuous gas test verified gas-free (0% LEL) with calibrated detector',
+      label: 'Continuous gas test with calibrated detector: gas-free at 0% LEL (SafeGate rule, stricter than public guidance), recorded in the Atmospheric Test Record',
       mandatory: true,
     },
     {
       id: 'hw_fire_watch',
       hazard: 'HOT_WORK',
       label:
-        'Dedicated fire watch assigned for work + post-work watch (min 30 min OSHA 1910.252(a)(2)(iii) / 60 min NFPA 51B, 2019 edition and later)',
+        'Dedicated fire watch assigned for work + post-work watch of at least 30 min (OSHA 29 CFR 1910.252(a)(2)(iii)(B)); 60 min if your site follows NFPA 51B (reference, text not verified by SafeGate)',
       mandatory: true,
     },
     {
       id: 'hw_combustibles_cleared',
       hazard: 'HOT_WORK',
       label:
-        'Combustibles cleared/shielded within 11m (35ft), floor/wall openings & drains sealed, and fire extinguisher staged',
+        'Combustibles relocated or shielded within 35 ft (10.7 m), floor/wall openings & drains sealed, and fire extinguisher staged (OSHA 29 CFR 1910.252(a)(2))',
       mandatory: true,
     },
   ],
@@ -34,7 +34,7 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
       id: 'fl_purge_inert',
       hazard: 'FLAMMABLE_LINE',
       label:
-        'Line depressurized (zero energy at bleed), drained, and purged gas-free (0% LEL; IR/O2 verified if N2-inerted)',
+        'Line depressurized (zero energy at bleed), drained, and purged gas-free (0% LEL, SafeGate rule; IR/O2 verified if N2-inerted)',
       mandatory: true,
     },
     {
@@ -55,7 +55,8 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
     {
       id: 'cs_atmosphere_test',
       hazard: 'CONFINED_SPACE',
-      label: 'Atmosphere logged: O2 (19.5–23.5%), LEL (<10% cold entry), H2S/CO safe',
+      label:
+        'Atmosphere tested in order O2, flammables, toxics and recorded below (O2, LEL, H2S, CO limits from the project parameter profile)',
       mandatory: true,
     },
     {
@@ -117,7 +118,7 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
     {
       id: 'pn_exclusion_zone',
       hazard: 'PRESSURE_NDT',
-      label: 'Controlled blast / ionizing radiation exclusion perimeter (<2 mrem/hr) barricaded',
+      label: 'Controlled blast / ionizing radiation exclusion perimeter barricaded (below 2 mrem in any one hour at the boundary, NRC 10 CFR 20.1301(a)(2))',
       mandatory: true,
     },
     {

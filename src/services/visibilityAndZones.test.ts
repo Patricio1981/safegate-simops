@@ -1,3 +1,4 @@
+import { evidenceReadyStorage } from './testSupport/evidenceReady';
 import { describe, expect, it } from 'vitest';
 import {
   evaluatePermit,
@@ -24,7 +25,7 @@ const FIXED_NOW = () => new Date('2026-12-10T09:00:00Z');
 
 describe('Issue Security Level visibility, intrinsic zone restrictions, and buffer persistence', () => {
   it('enforces Jira Issue Security Level visibility in Control Room, Issue Panel, and MCP without weakening SIMOPS safety', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const visibleSet = new Set(['SEC-101']);
     const jira: JiraSyncAdapter = {
       ...createNoopJiraSyncAdapter(),
@@ -188,7 +189,7 @@ describe('Issue Security Level visibility, intrinsic zone restrictions, and buff
   });
 
   it('resolves human-readable display names without raw accountIds in audit trail and exposes fourEyes UI state', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const auditActors: string[] = [];
     const jira: JiraSyncAdapter = {
       ...createNoopJiraSyncAdapter(),
@@ -214,7 +215,7 @@ describe('Issue Security Level visibility, intrinsic zone restrictions, and buff
       {
         issueKey: 'PLAT-501',
         projectKey: 'PLAT',
-        zoneId: 'ZONE_E',
+        zoneId: 'ZONE_A',
         hazards: ['HOT_WORK'],
         startTime: '2026-12-10T10:00:00Z',
         endTime: '2026-12-10T12:00:00Z',
@@ -264,7 +265,7 @@ describe('Issue Security Level visibility, intrinsic zone restrictions, and buff
   });
 
   it('persists 180-minute maximum safety buffer via updateFacilityConfig', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 
     const updated = await updateFacilityConfig(

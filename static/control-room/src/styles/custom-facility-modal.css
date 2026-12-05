@@ -107,6 +107,9 @@
   border-radius: 8px;
   overflow: auto;
   max-height: 46vh;
+  /* F4: inside the scrolling modal body the table must never shrink to zero rows on short screens */
+  flex-shrink: 0;
+  min-height: 220px;
 }
 
 .sg-custom-table {

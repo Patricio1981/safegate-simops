@@ -40,7 +40,7 @@ export const ENERGY_PLANT_FACILITY: FacilityConfig = {
           hazard: 'FLAMMABLE_LINE',
           severity: 'PROHIBITED',
           reason:
-            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside an energized Main Substation & Switchgear room (NFPA 70E / NFPA 51B).',
+            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside an energized Main Substation & Switchgear room (SafeGate rule).',
         },
       ],
     },
@@ -59,6 +59,14 @@ export const ENERGY_PLANT_FACILITY: FacilityConfig = {
       adjacentZones: [],
       zonesBelow: [],
       zonesAbove: [],
+      intrinsicRestrictions: [
+        {
+          hazard: 'HOT_WORK',
+          severity: 'RESTRICTED',
+          reason:
+            'Intrinsic zone hazard: hot work in or around storage tanks requires gas monitoring before and during the work, documented mitigation, and Shift Supervisor sign-off (SafeGate rule, informed by US CSB Safety Bulletin 2009-01 on hot work around tanks).',
+        },
+      ],
     },
   ],
 };
@@ -80,7 +88,7 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
           hazard: 'FLAMMABLE_LINE',
           severity: 'PROHIBITED',
           reason:
-            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside a live critical Server Hall (Uptime Institute / NFPA 75).',
+            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside a live critical Server Hall (SafeGate data center rule).',
         },
       ],
     },
@@ -96,7 +104,7 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
           hazard: 'FLAMMABLE_LINE',
           severity: 'PROHIBITED',
           reason:
-            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside a live critical Server Hall (Uptime Institute / NFPA 75).',
+            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside a live critical Server Hall (SafeGate data center rule).',
         },
       ],
     },
@@ -112,13 +120,13 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
           hazard: 'FLAMMABLE_LINE',
           severity: 'PROHIBITED',
           reason:
-            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside the UPS, Battery & Medium-Voltage Switchgear Room (NFPA 855 / NFPA 70E).',
+            'Intrinsic zone hazard: flammable/hydrocarbon line opening is prohibited inside the UPS, Battery & Medium-Voltage Switchgear Room (SafeGate data center rule).',
         },
         {
           hazard: 'HOT_WORK',
           severity: 'RESTRICTED',
           reason:
-            'Intrinsic zone hazard: hot work inside the UPS & Battery Room requires battery off-gas/hydrogen monitoring, fire barriers, and Shift Supervisor sign-off (NFPA 855 / NFPA 51B).',
+            'Intrinsic zone hazard: hot work inside the UPS & Battery Room requires battery off-gas/hydrogen monitoring, fire barriers, and Shift Supervisor sign-off (SafeGate data center rule; battery-room ventilation: OSHA 29 CFR 1926.441(a)(2)).',
         },
       ],
     },
@@ -142,7 +150,7 @@ export const DATA_CENTER_FACILITY: FacilityConfig = {
           hazard: 'HOT_WORK',
           severity: 'RESTRICTED',
           reason:
-            'Intrinsic zone hazard: hot work in the Standby Diesel Generator & Fuel Yard requires continuous LEL gas testing, fuel isolation verification, and Shift Supervisor sign-off (NFPA 51B / NFPA 110).',
+            'Intrinsic zone hazard: hot work in the Standby Diesel Generator & Fuel Yard requires continuous LEL gas testing, fuel isolation verification, and Shift Supervisor sign-off (SafeGate data center rule).',
         },
       ],
     },

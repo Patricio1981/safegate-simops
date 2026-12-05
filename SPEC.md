@@ -25,7 +25,7 @@ Pure TypeScript module with zero Atlassian runtime coupling and 100% unit-test c
   - `PROHIBITED` — Hard block; permit cannot be approved/issued.
   - `RESTRICTED` — Allowed only when explicit mitigation controls + supervisor sign-off are checked.
   - `ALLOWED` — Compatible operations.
-- **Mandatory Pre-Work Gate:** Dynamic checklist per hazard class (e.g., legal OSHA 1910.147 / NFPA 70E LOTO lock → stored-energy/PPE → Live-Dead-Live sequence, `0% LEL` gas-free test for `HOT_WORK`/`FLAMMABLE_LINE` per API RP 2009 / NFPA 51B, `<10% LEL` for cold `CONFINED_SPACE` entry per OSHA 1910.146, fire watch, rescue plan).
+- **Mandatory Pre-Work Gate:** Dynamic checklist per hazard class (e.g., OSHA 1910.147 LOTO lock → stored-energy/PPE → Live-Dead-Live sequence, `0% LEL` gas-free test for `HOT_WORK`/`FLAMMABLE_LINE` as a SafeGate rule stricter than public guidance, `<10% LEL` for `CONFINED_SPACE` entry per the OSHA 1910.146(b) hazardous-atmosphere definition, fire watch, rescue plan), plus recorded atmospheric test readings checked against the site parameter profile and an isolation/LOTO reference (v3.7.0).
 - **Deterministic Schedule Solver (`findNextSafeWindow`):** Scans active permits in target/adjacent zones and returns the earliest conflict-free time windows of duration `D`.
 
 ## 4. Forge Surface (`manifest.yml`)

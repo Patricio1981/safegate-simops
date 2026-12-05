@@ -1,6 +1,9 @@
 import {
+  evaluateGasReadings,
   evaluatePermit,
   FacilityConfig,
+  isolationReferenceRequired,
+  resolveProfile,
   isPermitEffectivelyExpired,
   isSyntheticDemoKey,
   PermitRecord,
@@ -38,6 +41,35 @@ import {
   redactEvaluationConflicts,
   resolveIssueVisibility,
 } from './visibility';
+
+type GasEvaluation = ReturnType<typeof evaluateGasReadings>;
+type PermitEvaluation = ReturnType<typeof evaluatePermit>;
+
+export const ISOLATION_REFERENCE_BLOCK_REASON =
+  'Record the isolation / LOTO reference (lockbox ID, isolation certificate or tag numbers) before issuing a LOTO, line-break or confined-space permit.';
+
+/**
+ * Evidence gates (v3.7.0) applied identically by the issue panel / MCP state and by the server
+ * issue path (P-06: every surface shows the same verdict): a recent in-limit atmospheric test for
+ * hot work / confined space, and an isolation / LOTO reference where the work depends on isolation.
+ */
+export function applyEvidenceGates(
+  evaluation: PermitEvaluation,
+  permit: PermitRecord,
+  gasEvaluation: GasEvaluation,
+): void {
+  if (!gasEvaluation.ok) {
+    evaluation.canApprove = false;
+    evaluation.blockReasons.push(...gasEvaluation.blockReasons);
+  }
+  if (
+    isolationReferenceRequired(permit.hazards) &&
+    (permit.isolationReference ?? '').trim().length < 3
+  ) {
+    evaluation.canApprove = false;
+    evaluation.blockReasons.push(ISOLATION_REFERENCE_BLOCK_REASON);
+  }
+}
 
 export async function buildIssueState(params: {
   issueKey: string;
@@ -95,6 +127,7 @@ export async function buildIssueState(params: {
       governanceWarning: null,
       emergencyStop,
       totalProjectPermits: allPermits.length,
+      parameterProfile: resolveProfile(settings.parameterOverrides),
       lastSync,
     };
   }
@@ -102,8 +135,14 @@ export async function buildIssueState(params: {
   const rawEvaluation = evaluatePermit(permit, allPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
+  const gasEvaluation = evaluateGasReadings(
+    permit,
+    resolveProfile(settings.parameterOverrides),
+    now.getTime(),
+  );
 
   if (permit.status !== 'ISSUED' && permit.status !== 'CANCELLED') {
+    applyEvidenceGates(rawEvaluation, permit, gasEvaluation);
     if (isPermitEffectivelyExpired(permit, now.getTime())) {
       rawEvaluation.canApprove = false;
       rawEvaluation.blockReasons.push(
@@ -238,6 +277,9 @@ export async function buildIssueState(params: {
     fourEyes,
     emergencyStop,
     totalProjectPermits: allPermits.length,
+    parameterProfile: resolveProfile(settings.parameterOverrides),
+    gasEvaluation,
+    isolationRequired: isolationReferenceRequired(permit.hazards),
     lastSync,
   };
 }

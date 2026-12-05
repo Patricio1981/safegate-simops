@@ -1,3 +1,4 @@
+import { evidenceReadyStorage } from './testSupport/evidenceReady';
 import { describe, expect, it } from 'vitest';
 import { getRequiredChecklist } from '../core';
 import {
@@ -16,7 +17,7 @@ const T0 = new Date('2026-12-04T08:00:00.000Z');
 const hot = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);
 
 function makeDeps(now: () => Date) {
-  const storage = createMemoryStorageAdapter();
+  const storage = evidenceReadyStorage(createMemoryStorageAdapter());
   const jira: JiraSyncAdapter = {
     ...createNoopJiraSyncAdapter(),
     checkProjectPermission: async () => true,

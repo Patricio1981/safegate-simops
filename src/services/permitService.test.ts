@@ -1,3 +1,4 @@
+import { evidenceReadyStorage } from './testSupport/evidenceReady';
 import { describe, expect, it } from 'vitest';
 import { evaluatePermit, getFacilityPreset, getRequiredChecklist } from '../core';
 import {
@@ -26,7 +27,7 @@ const FIXED_NOW = () => new Date('2026-12-10T09:15:00Z');
 
 describe('permitService — storage, deterministic gate & demo seeders', () => {
   it('enforces PROHIBITED block, computes Safe Window, and issues only after checklist', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const jira = createNoopJiraSyncAdapter();
     const deps = { storage, jira, now: FIXED_NOW };
     await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
@@ -153,7 +154,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('flags governance drift in both Issue Panel and Control Room KPI when Jira issue is In Progress without ISSUED permit', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const baseJira = createNoopJiraSyncAdapter();
     const activeJira = {
       ...baseJira,
@@ -195,7 +196,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('seeds both ENERGY_PLANT and DATA_CENTER demo facilities with verified same-zone + vertical collisions', async () => {
-    const storageA = createMemoryStorageAdapter();
+    const storageA = evidenceReadyStorage(createMemoryStorageAdapter());
     const jiraA = createNoopJiraSyncAdapter();
     const energy = await seedDemoFacility(
       { projectKey: 'ENG', presetId: 'ENERGY_PLANT' },
@@ -208,7 +209,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
       energy.controlRoom.briefing.activeConflicts.some((c) => c.relation === 'VERTICAL_ABOVE' || c.relation === 'VERTICAL_BELOW'),
     ).toBe(true);
 
-    const storageB = createMemoryStorageAdapter();
+    const storageB = evidenceReadyStorage(createMemoryStorageAdapter());
     const jiraB = createNoopJiraSyncAdapter();
     const dc = await seedDemoFacility(
       { projectKey: 'DCX', presetId: 'DATA_CENTER' },
@@ -235,7 +236,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('enforces HSG250 PTW governance: checklist reset on scope change, expired block, named supervisor, cancelled alert & 30m buffer floor', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
     const baseJira = createNoopJiraSyncAdapter();
     let liveStatusCategory = 'new';
@@ -367,7 +368,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('fails closed on missing Jira project permissions and rejects expired reschedule windows', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const denyingJira = {
       ...createNoopJiraSyncAdapter(),
       async checkProjectPermission() {
@@ -425,7 +426,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('re-syncs colliding neighbors, detects live EXPIRED alerts, flags unmapped permits on preset switch, and enforces issue-level EDIT_ISSUES', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const syncedEvents: Array<{ issueKey: string; simopsStatus: string }> = [];
     let allowIssueEdit = true;
     const trackingJira = {
@@ -535,7 +536,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('blocks direct re-issuance of CANCELLED permits, invalidates checklists on reopen, and prevents KVS concurrent lost updates', async () => {
-    const base = createMemoryStorageAdapter();
+    const base = evidenceReadyStorage(createMemoryStorageAdapter());
     const yielding: StorageAdapter = {
       async get<T>(key: string) {
         await new Promise((r) => setTimeout(r, 5));
@@ -630,7 +631,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('preserves unmigrated legacy KVS permits when a single permit is updated to per-permit storage', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     // Simulate v2.6.0 legacy single-key blob with 2 permits
     await storage.set('project:PLAT:permits', {
       'PLAT-1': {
@@ -681,7 +682,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('clamps live reschedule suggestions to future windows', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 
@@ -726,7 +727,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('refuses to resurrect CANCELLED permits through applySafeWindow', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 
     await savePermitParameters(
@@ -760,7 +761,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('overlays read-your-own-writes when KVS prefix indexes lag', async () => {
-    const base = createMemoryStorageAdapter();
+    const base = evidenceReadyStorage(createMemoryStorageAdapter());
     let hiddenKey: string | null = null;
     const eventuallyConsistent: StorageAdapter = {
       get: base.get,
@@ -799,7 +800,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('preserves configured safety buffer across config updates and reseeding', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 
     await updateFacilityConfig(
@@ -847,7 +848,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
   });
 
   it('rejects a Jira issue whose real project differs from the requested project', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const mismatchedJira = {
       ...createNoopJiraSyncAdapter(),
       async fetchIssue(issueKey: string) {

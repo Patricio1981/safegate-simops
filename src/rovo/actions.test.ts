@@ -6,6 +6,7 @@ import {
   seedDemoFacility,
   upsertProjectPermit,
 } from '../services';
+import { ISOLATION_REFERENCE_BLOCK_REASON } from '../services/issueState';
 import {
   checkPermitSafetyAction,
   findSafeWindowAction,
@@ -129,6 +130,46 @@ describe('Rovo & MCP shared actions (deterministic & read-only MCP invariants)',
         : [];
     expect(validationErrors.some((error) => error.code === 'INVALID_ZONE')).toBe(false);
     expect(validationErrors.some((error) => error.code === 'MISSING_HAZARDS')).toBe(false);
+  });
+
+  it('MCP check-permit-safety applies the v3.7.0 evidence gates like the issue path (AUD-14)', async () => {
+    const storage = createMemoryStorageAdapter();
+    const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
+    await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
+    const base = {
+      startTime: '2026-12-10T20:00:00.000Z',
+      endTime: '2026-12-10T22:00:00.000Z',
+      status: 'PENDING' as const,
+      completedChecklistIds: [],
+    };
+    await upsertProjectPermit(
+      'PLAT',
+      { ...base, id: 'PLAT-80', issueKey: 'PLAT-80', title: 'Hot work, no gas test', zoneId: 'ZONE_A', hazards: ['HOT_WORK'] },
+      storage,
+    );
+    await upsertProjectPermit(
+      'PLAT',
+      { ...base, id: 'PLAT-81', issueKey: 'PLAT-81', title: 'LOTO, no isolation ref', zoneId: 'ZONE_E', hazards: ['ELECTRICAL_LOTO'] },
+      storage,
+    );
+
+    const gas = await checkPermitSafetyAction({ issueKey: 'PLAT-80' }, deps);
+    expect(gas.ok).toBe(true);
+    expect(gas.canApprove).toBe(false);
+    expect(gas.blockReasons?.some((r) => r.includes('atmospheric test'))).toBe(true);
+
+    const loto = await checkPermitSafetyAction({ issueKey: 'PLAT-81' }, deps);
+    expect(loto.ok).toBe(true);
+    expect(loto.canApprove).toBe(false);
+    expect(loto.blockReasons).toContain(ISOLATION_REFERENCE_BLOCK_REASON);
+
+    await upsertProjectPermit(
+      'PLAT',
+      { ...base, id: 'PLAT-81', issueKey: 'PLAT-81', title: 'LOTO, no isolation ref', zoneId: 'ZONE_E', hazards: ['ELECTRICAL_LOTO'], isolationReference: 'Lockbox LB-14' },
+      storage,
+    );
+    const lotoRef = await checkPermitSafetyAction({ issueKey: 'PLAT-81' }, deps);
+    expect(lotoRef.blockReasons ?? []).not.toContain(ISOLATION_REFERENCE_BLOCK_REASON);
   });
 
   it('clamps Rovo safe-window searches away from expired permit windows', async () => {

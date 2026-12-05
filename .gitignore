@@ -16,3 +16,6 @@ GEMINI.md
 instrucciones-orquestador-*.md
 pruebas-en-vivo-*.md
 audit_bundle/
+
+# Claude/AG handoff working files (T57)
+docs/handoff/

@@ -36,6 +36,8 @@ export function useIssuePermitController() {
   const [supervisorSignOff, setSupervisorSignOff] = useState(false);
   const [supervisorName, setSupervisorName] = useState('');
   const [mitigationNotes, setMitigationNotes] = useState('');
+  const [isolationReference, setIsolationReference] = useState('');
+  const [labelSyncFailed, setLabelSyncFailed] = useState(false);
   const [allowSelfApprovalOverride, setAllowSelfApprovalOverride] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [showJiraReloadHint, setShowJiraReloadHint] = useState(false);
@@ -79,6 +81,7 @@ export function useIssuePermitController() {
       setSupervisorSignOff(Boolean(next.permit.supervisorSignOff));
       setSupervisorName(next.permit.supervisorName ?? '');
       setMitigationNotes(next.permit.mitigationNotes ?? '');
+      setIsolationReference(next.permit.isolationReference ?? '');
       setAllowSelfApprovalOverride(false);
       setShowEditor(false);
     } else {
@@ -86,9 +89,12 @@ export function useIssuePermitController() {
       setSupervisorSignOff(false);
       setSupervisorName('');
       setMitigationNotes('');
+      setIsolationReference('');
       setAllowSelfApprovalOverride(false);
       setShowEditor(true);
     }
+    // F1: Jira labels are written as the current user; tell them when that failed.
+    setLabelSyncFailed(next.lastSync ? next.lastSync.labelsSynced === false : false);
   }, []);
 
   const loadState = useCallback(async () => {
@@ -135,6 +141,7 @@ export function useIssuePermitController() {
           supervisorSignOff,
           supervisorName,
           mitigationNotes,
+          isolationReference,
         })) as IssuePermitState;
 
         setState(next);
@@ -154,6 +161,7 @@ export function useIssuePermitController() {
       supervisorSignOff,
       supervisorName,
       mitigationNotes,
+      isolationReference,
       hydrateFormFromState,
       tryRefreshJiraView,
     ],
@@ -210,6 +218,7 @@ export function useIssuePermitController() {
         supervisorSignOff,
         supervisorName,
         mitigationNotes,
+        isolationReference,
         allowSelfApprovalOverride,
       })) as IssuePermitState & { approved: boolean };
 
@@ -248,6 +257,7 @@ export function useIssuePermitController() {
     supervisorSignOff,
     supervisorName,
     mitigationNotes,
+    isolationReference,
     allowSelfApprovalOverride,
     hydrateFormFromState,
     tryRefreshJiraView,
@@ -277,6 +287,66 @@ export function useIssuePermitController() {
         });
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to cancel permit.'));
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [state, hydrateFormFromState, tryRefreshJiraView],
+  );
+
+  const handleRecordGasReading = useCallback(
+    async (reading: Record<string, unknown>): Promise<boolean> => {
+      if (!state) return false;
+      setBusyAction('gas');
+      setFeedback(null);
+      setError(null);
+      try {
+        const next = (await invoke('recordGasReading', { reading })) as IssuePermitState;
+        setState(next);
+        setFeedback(
+          next.gasEvaluation?.ok
+            ? {
+                appearance: 'success',
+                title: 'Atmospheric test recorded',
+                body: 'The latest reading is within the project profile limits.',
+              }
+            : {
+                appearance: 'warning',
+                title: 'Atmospheric test recorded: outside limits',
+                body:
+                  next.gasEvaluation?.blockReasons.join(' ') ||
+                  'The latest reading does not allow issuing this permit.',
+              },
+        );
+        return true;
+      } catch (err) {
+        setError(cleanBridgeErrorMessage(err, 'Failed to record the atmospheric test.'));
+        return false;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [state],
+  );
+
+  const handleClosePermit = useCallback(
+    async (note: string) => {
+      if (!state) return;
+      setBusyAction('close');
+      setFeedback(null);
+      setError(null);
+      try {
+        const next = (await invoke('closePermit', { note })) as IssuePermitState;
+        setState(next);
+        hydrateFormFromState(next);
+        tryRefreshJiraView();
+        setFeedback({
+          appearance: 'success',
+          title: 'Permit closed: work completed',
+          body: 'The hand-back is recorded in a Jira audit comment. The zone and time window are released.',
+        });
+      } catch (err) {
+        setError(cleanBridgeErrorMessage(err, 'Failed to close the permit.'));
       } finally {
         setBusyAction(null);
       }
@@ -329,6 +399,7 @@ export function useIssuePermitController() {
     setSupervisorSignOff(false);
     setSupervisorName('');
     setMitigationNotes('');
+    setIsolationReference('');
     setAllowSelfApprovalOverride(false);
     setFeedback({
       appearance: 'warning',
@@ -349,6 +420,8 @@ export function useIssuePermitController() {
     supervisorSignOff,
     supervisorName,
     mitigationNotes,
+    isolationReference,
+    labelSyncFailed,
     allowSelfApprovalOverride,
     showEditor,
     showJiraReloadHint,
@@ -357,12 +430,15 @@ export function useIssuePermitController() {
     setSupervisorSignOff,
     setSupervisorName,
     setMitigationNotes,
+    setIsolationReference,
     setAllowSelfApprovalOverride,
     loadState,
     handleSaveParameters,
     handleApplySafeWindow,
     handleApprovePermit,
     handleCancelPermit,
+    handleClosePermit,
+    handleRecordGasReading,
     handleCloneCancelledPermit,
     toggleChecklistItem,
   };

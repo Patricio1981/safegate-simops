@@ -6,14 +6,18 @@ import {
   approveAndIssuePermit,
   boundedString,
   cancelPermit,
+  closePermit,
+  getConfigAuditExport,
   getControlRoomState,
   getIssuePermitState,
+  recordGasReading,
   saveChecklistProgress,
   savePermitParameters,
   seedDemoFacility,
   triggerEmergencyStop,
   updateCustomFacility,
   updateFacilityConfig,
+  updateParameterProfile,
 } from '../services';
 
 const resolver = new Resolver();
@@ -85,6 +89,7 @@ export function buildSavePermitInput(req: {
     supervisorSignOff?: unknown;
     supervisorName?: unknown;
     mitigationNotes?: unknown;
+    isolationReference?: unknown;
   };
 
   // Security invariant (CWE-290): requester identity is derived strictly from Forge
@@ -106,6 +111,10 @@ export function buildSavePermitInput(req: {
       typeof p.supervisorName === 'string' ? boundedString(p.supervisorName, 120) : undefined,
     mitigationNotes:
       typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
+    isolationReference:
+      typeof p.isolationReference === 'string'
+        ? boundedString(p.isolationReference, 300)
+        : undefined,
     actorAccountId: accountId,
   };
 }
@@ -148,6 +157,7 @@ resolver.define('approveAndIssuePermit', async (req) => {
     supervisorSignOff?: unknown;
     supervisorName?: unknown;
     mitigationNotes?: unknown;
+    isolationReference?: unknown;
     allowSelfApprovalOverride?: unknown;
   };
 
@@ -163,6 +173,10 @@ resolver.define('approveAndIssuePermit', async (req) => {
       typeof p.supervisorName === 'string' ? boundedString(p.supervisorName, 120) : undefined,
     mitigationNotes:
       typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
+    isolationReference:
+      typeof p.isolationReference === 'string'
+        ? boundedString(p.isolationReference, 300)
+        : undefined,
     actorAccountId: accountId,
     allowSelfApprovalOverride: Boolean(p.allowSelfApprovalOverride),
   });
@@ -213,6 +227,80 @@ resolver.define('cancelPermit', async (req) => {
     reason: typeof p.reason === 'string' ? boundedString(p.reason, 500) : undefined,
     actorAccountId: accountId,
   });
+});
+
+resolver.define('recordGasReading', async (req) => {
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
+  if (!issueKey || !projectKey) {
+    throw new Error('Missing Jira issueKey or projectKey.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to record a gas reading.');
+  }
+  const p = (req.payload ?? {}) as { reading?: Record<string, unknown> };
+  const r = p.reading ?? {};
+  return recordGasReading({
+    issueKey,
+    projectKey,
+    actorAccountId: accountId,
+    reading: {
+      takenAt: typeof r.takenAt === 'string' ? boundedString(r.takenAt, 64) : undefined,
+      o2Pct: r.o2Pct,
+      lelPct: r.lelPct,
+      h2sPpm: r.h2sPpm,
+      coPpm: r.coPpm,
+      detectorId: typeof r.detectorId === 'string' ? boundedString(r.detectorId, 60) : '',
+      testerName: typeof r.testerName === 'string' ? boundedString(r.testerName, 80) : '',
+    },
+  });
+});
+
+resolver.define('closePermit', async (req) => {
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
+  if (!issueKey || !projectKey) {
+    throw new Error('Missing Jira issueKey or projectKey.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to close a permit.');
+  }
+  const p = (req.payload ?? {}) as { note?: unknown };
+  return closePermit({
+    issueKey,
+    projectKey,
+    actorAccountId: accountId,
+    note: typeof p.note === 'string' ? boundedString(p.note, 500) : undefined,
+  });
+});
+
+resolver.define('updateParameterProfile', async (req) => {
+  const { projectKey, accountId } = resolveIssueContext(req);
+  if (!projectKey) {
+    throw new Error('Missing Jira projectKey in context.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to change the parameter profile.');
+  }
+  const p = (req.payload ?? {}) as { parameterId?: unknown; value?: unknown };
+  if (typeof p.parameterId !== 'string') {
+    throw new Error('parameterId is required.');
+  }
+  if (p.value !== null && typeof p.value !== 'number') {
+    throw new Error('value must be a number, or null to reset to the default.');
+  }
+  return updateParameterProfile({
+    projectKey,
+    parameterId: boundedString(p.parameterId, 40),
+    value: p.value as number | null,
+    actorAccountId: accountId,
+  });
+});
+
+resolver.define('getConfigAuditExport', async (req) => {
+  const { projectKey } = resolveIssueContext(req);
+  if (!projectKey) {
+    throw new Error('Missing Jira projectKey in context.');
+  }
+  return getConfigAuditExport({ projectKey });
 });
 
 resolver.define('getControlRoomState', async (req) => {

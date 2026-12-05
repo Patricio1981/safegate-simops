@@ -6,6 +6,7 @@ import type {
   StartWindowPolicy,
 } from '../types';
 import { getLocalTimezoneBadge } from '../utils';
+import { SELF_APPROVAL_DEVIATES_DISCLOSURE } from '../../../../src/core/display';
 
 interface CommandBarProps {
   projectKey: string;
@@ -145,7 +146,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             onChange={(e) => onChangeBuffer(Number(e.target.value))}
           >
             <option value="30">30 min (OSHA 1910.252 baseline)</option>
-            <option value="60">60 min (NFPA 51B 2019/2024)</option>
+            <option value="60">60 min (NFPA 51B reference, text not verified by SafeGate)</option>
             <option value="90">90 min (Extended post-work watch)</option>
             <option value="120">120 min (2h Gas-freeing / purge)</option>
             <option value="180">180 min (3h Maximum safety buffer)</option>
@@ -184,7 +185,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             htmlFor="sg-admin-override-toggle"
             title={
               canAdministerProject
-                ? 'Allow Jira Project Admins to self-approve permits under an audited ADMIN_SELF_APPROVAL_OVERRIDE entry (requires explicit reason)'
+                ? `Allow Jira Project Admins to self-approve permits under an audited ADMIN_SELF_APPROVAL_OVERRIDE entry (requires explicit reason). ${SELF_APPROVAL_DEVIATES_DISCLOSURE}`
                 : 'Requires Jira Project Administrator permission (ADMINISTER_PROJECTS)'
             }
           >
@@ -197,6 +198,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             />
             <span>Allow single-user admin override</span>
           </label>
+          <span className="sg-control-hint">{SELF_APPROVAL_DEVIATES_DISCLOSURE}</span>
         </div>
 
         <div className="sg-control-group sg-control-seed">
