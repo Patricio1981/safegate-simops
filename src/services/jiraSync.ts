@@ -44,6 +44,8 @@ export interface JiraSyncOptions {
 
 export interface JiraSyncResult {
   synced: boolean;
+  /** False when the label update was refused (for example the user cannot edit the issue). */
+  labelsSynced?: boolean;
   labelsApplied: string[];
   propertySynced: boolean;
   commentPosted: boolean;
@@ -648,6 +650,7 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
 
     return {
       synced: labelsSynced || propertySynced,
+      labelsSynced,
       labelsApplied: labelsSynced ? desiredLabels : [],
       propertySynced,
       commentPosted,

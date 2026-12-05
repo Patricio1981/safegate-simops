@@ -14,6 +14,7 @@ import { ConflictAlerts } from './ConflictAlerts';
 import { IssuePanelHeader } from './IssuePanelHeader';
 import { PermitScopeEditor } from './PermitScopeEditor';
 import { PermitSummary } from './PermitSummary';
+import { GasReadingsCard } from './GasReadingsCard';
 import { SafetyGateChecklist } from './SafetyGateChecklist';
 import { SafeWindowSuggestions } from './SafeWindowSuggestions';
 import { formatSuggestedScope } from './savePayload';
@@ -32,6 +33,8 @@ const App = () => {
     supervisorSignOff,
     supervisorName,
     mitigationNotes,
+    isolationReference,
+    labelSyncFailed,
     allowSelfApprovalOverride,
     showEditor,
     showJiraReloadHint,
@@ -40,12 +43,15 @@ const App = () => {
     setSupervisorSignOff,
     setSupervisorName,
     setMitigationNotes,
+    setIsolationReference,
     setAllowSelfApprovalOverride,
     loadState,
     handleSaveParameters,
     handleApplySafeWindow,
     handleApprovePermit,
     handleCancelPermit,
+    handleClosePermit,
+    handleRecordGasReading,
     handleCloneCancelledPermit,
     toggleChecklistItem,
   } = controller;
@@ -135,6 +141,17 @@ const App = () => {
               Issuing is blocked and workflow transitions are held until a Project Admin acknowledges the stop in the SafeGate Control Room.
             </Text>
           </Stack>
+        </SectionMessage>
+      )}
+
+      {labelSyncFailed && (
+        <SectionMessage appearance="warning" title="Jira labels not updated">
+          <Text size="small">
+            SafeGate saved the permit, but Jira refused to update this issue&apos;s labels for your
+            user (usually because you cannot edit the issue&apos;s fields). The SafeGate panel,
+            Control Room and workflow validator use the saved permit state; the sidebar labels stay
+            out of date until a user who can edit the issue saves the permit again.
+          </Text>
         </SectionMessage>
       )}
 
@@ -232,10 +249,26 @@ const App = () => {
       )}
 
       {state.isConfigured && permit && permit.status === 'CANCELLED' && (
-        <SectionMessage appearance="warning" title="Permit Cancelled">
+        <SectionMessage
+          appearance={permit.closeReason === 'COMPLETED' ? 'success' : 'warning'}
+          title={
+            permit.closeReason === 'COMPLETED'
+              ? 'Permit Closed — Work Completed'
+              : 'Permit Cancelled'
+          }
+        >
           <Stack space="space.100">
+            {permit.closedAt && (
+              <Text size="small">
+                {`${permit.closeReason === 'COMPLETED' ? 'Closed' : 'Cancelled'} ${permit.closedAt
+                  .slice(0, 16)
+                  .replace('T', ' ')} UTC${permit.closedByDisplayName ? ` by ${permit.closedByDisplayName}` : ''}${permit.closeNote ? `. Note: ${permit.closeNote}` : ''}.`}
+              </Text>
+            )}
             <Text size="small">
-              Create a new permit; cancelled permits cannot be reopened.
+              {permit.closeReason === 'COMPLETED'
+                ? 'For more work in this zone, raise a new permit.'
+                : 'Create a new permit; cancelled permits cannot be reopened.'}
             </Text>
             <Inline space="space.100">
               <Button appearance="primary" onClick={handleCloneCancelledPermit}>
@@ -245,6 +278,20 @@ const App = () => {
           </Stack>
         </SectionMessage>
       )}
+
+      {state.isConfigured &&
+        permit &&
+        state.parameterProfile &&
+        (permit.status === 'PENDING' || permit.status === 'ISSUED') &&
+        (state.gasEvaluation?.required || (permit.gasReadings?.length ?? 0) > 0) && (
+          <GasReadingsCard
+            permit={permit}
+            profile={state.parameterProfile}
+            gasEvaluation={state.gasEvaluation}
+            busyAction={busyAction}
+            onRecord={handleRecordGasReading}
+          />
+        )}
 
       {state.isConfigured && permit && evaluation && permit.status !== 'CANCELLED' && (
         <SafetyGateChecklist
@@ -256,6 +303,11 @@ const App = () => {
           supervisorName={supervisorName}
           mitigationNotes={mitigationNotes}
           allowSelfApprovalOverride={allowSelfApprovalOverride}
+          isolationReference={isolationReference}
+          isolationRequired={Boolean(state.isolationRequired)}
+          gasTestOk={state.gasEvaluation?.ok ?? true}
+          onIsolationReferenceChange={setIsolationReference}
+          onClose={(note) => void handleClosePermit(note)}
           isEmergencyStopActive={Boolean(state.emergencyStop?.active)}
           busyAction={busyAction}
           onToggleChecklistItem={toggleChecklistItem}

@@ -35,7 +35,7 @@ export function buildCsv(headers: string[], rows: unknown[][]): string {
   for (const row of rows) {
     lines.push(headers.map((_, i) => quote(sanitizeCsvCell(row[i]))).join(','));
   }
-  return `﻿${lines.join('\r\n')}\r\n`;
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 
 /** File-name safe timestamp, e.g. 2026-12-05T1830Z. */

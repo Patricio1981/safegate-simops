@@ -29,6 +29,10 @@ interface SafetyGateChecklistProps {
   supervisorName: string;
   mitigationNotes: string;
   allowSelfApprovalOverride: boolean;
+  isolationReference: string;
+  isolationRequired: boolean;
+  /** False while the permit needs a recent in-limit atmospheric test it does not have yet. */
+  gasTestOk: boolean;
   /** True while a project-wide Emergency Stop is active; issuing is blocked server-side too. */
   isEmergencyStopActive?: boolean;
   busyAction: string | null;
@@ -37,8 +41,10 @@ interface SafetyGateChecklistProps {
   onSupervisorNameChange: (value: string) => void;
   onMitigationNotesChange: (value: string) => void;
   onAllowSelfApprovalOverrideChange: (value: boolean) => void;
+  onIsolationReferenceChange: (value: string) => void;
   onApprove: () => void;
   onCancel: (reason?: string) => void;
+  onClose: (note: string) => void;
 }
 
 export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
@@ -50,6 +56,9 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
   supervisorName,
   mitigationNotes,
   allowSelfApprovalOverride,
+  isolationReference,
+  isolationRequired,
+  gasTestOk,
   isEmergencyStopActive = false,
   busyAction,
   onToggleChecklistItem,
@@ -57,12 +66,18 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
   onSupervisorNameChange,
   onMitigationNotesChange,
   onAllowSelfApprovalOverrideChange,
+  onIsolationReferenceChange,
   onApprove,
   onCancel,
+  onClose,
 }) => {
   const requiredChecklist = evaluation.requiredChecklist;
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  const [showCloseConfirm, setShowCloseConfirm] = useState(false);
+  const [closeNote, setCloseNote] = useState('');
+  const [handBackConfirmed, setHandBackConfirmed] = useState(false);
+  const isolationReady = !isolationRequired || isolationReference.trim().length >= 3;
 
   const allChecklistDone =
     requiredChecklist.length > 0 &&
@@ -93,6 +108,8 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
     evaluation.simopsStatus !== 'PROHIBITED' &&
     evaluation.simopsStatus !== 'INVALID' &&
     allChecklistDone &&
+    gasTestOk &&
+    isolationReady &&
     restrictedReady &&
     fourEyesReady;
 
@@ -118,6 +135,26 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
             />
           ))}
         </Stack>
+
+        {isolationRequired && (
+          <Stack space="space.050">
+            <Label labelFor="sg-isolation-ref">
+              Isolation / LOTO reference (lockbox ID, isolation certificate or tag numbers)
+            </Label>
+            <Textfield
+              id="sg-isolation-ref"
+              key={savedTextFieldKey('iso', permit)}
+              defaultValue={isolationReference}
+              isDisabled={permit.status === 'ISSUED' || busyAction !== null}
+              placeholder="e.g., Lockbox LB-14 · Isolation cert IC-2231 · Tags T-301 to T-306"
+              onChange={(event) => onIsolationReferenceChange(event.target.value)}
+            />
+            <Text size="small" color="color.text.subtlest">
+              SafeGate rule: the permit points to the physical isolation. OSHA 29 CFR
+              1910.147(d)(4)(i) requires lockout or tagout devices on each energy-isolating device.
+            </Text>
+          </Stack>
+        )}
 
         {evaluation.simopsStatus === 'RESTRICTED' && (
           <Stack space="space.100">
@@ -193,7 +230,22 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
             {permit.status === 'ISSUED' ? 'Permit Issued' : 'Approve & Issue Permit'}
           </LoadingButton>
 
-          {!showCancelConfirm && (
+          {permit.status === 'ISSUED' && !showCloseConfirm && !showCancelConfirm && (
+            <LoadingButton
+              appearance="default"
+              isLoading={busyAction === 'close'}
+              isDisabled={busyAction !== null}
+              onClick={() => {
+                setCloseNote('');
+                setHandBackConfirmed(false);
+                setShowCloseConfirm(true);
+              }}
+            >
+              Close Permit — Work Complete
+            </LoadingButton>
+          )}
+
+          {!showCancelConfirm && !showCloseConfirm && (
             <LoadingButton
               appearance="danger"
               isLoading={busyAction === 'cancel'}
@@ -207,6 +259,53 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
             </LoadingButton>
           )}
         </Inline>
+
+        {showCloseConfirm && (
+          <SectionMessage appearance="information" title="Close permit and hand the area back">
+            <Stack space="space.100">
+              <Text size="small">
+                Closing records that the work is finished and the area is returned to operations
+                (UK HSE HSG250: cancellation certifies the work is done and the plant is safe to
+                return to service). The zone and time window are released.
+              </Text>
+              <Stack space="space.050">
+                <Label labelFor="sg-close-note">Hand-back note (optional)</Label>
+                <Textfield
+                  id="sg-close-note"
+                  defaultValue={closeNote}
+                  onChange={(event) => setCloseNote(event.target.value)}
+                  placeholder="e.g., Area inspected, isolations removed, handed to control room"
+                />
+              </Stack>
+              <Checkbox
+                name="sg-handback-confirm"
+                label="Work finished, area inspected and handed back to operations"
+                isChecked={handBackConfirmed}
+                onChange={() => setHandBackConfirmed(!handBackConfirmed)}
+              />
+              <Inline space="space.100">
+                <LoadingButton
+                  appearance="primary"
+                  isLoading={busyAction === 'close'}
+                  isDisabled={busyAction !== null || !handBackConfirmed}
+                  onClick={() => {
+                    setShowCloseConfirm(false);
+                    onClose(closeNote.trim());
+                  }}
+                >
+                  Confirm Close
+                </LoadingButton>
+                <Button
+                  appearance="subtle"
+                  isDisabled={busyAction !== null}
+                  onClick={() => setShowCloseConfirm(false)}
+                >
+                  Keep Permit Open
+                </Button>
+              </Inline>
+            </Stack>
+          </SectionMessage>
+        )}
 
         {showCancelConfirm && (
           <SectionMessage appearance="warning" title="Confirm Permit Revocation / Cancellation">
@@ -264,7 +363,11 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
                     : 'Hard safety block: intrinsic zone or intra-permit prohibition cannot be resolved by rescheduling. Change the facility zone or hazard scope.'
                   : !allChecklistDone
                     ? 'Complete every mandatory pre-work checklist item to enable permit issuance.'
-                    : !restrictedReady
+                    : !gasTestOk
+                      ? 'Record an atmospheric test within the profile limits (Atmospheric Test Record above) to enable issuance.'
+                      : !isolationReady
+                        ? 'Enter the isolation / LOTO reference to enable issuance.'
+                        : !restrictedReady
                       ? 'Document mitigation controls, enter the authorizing Shift Supervisor name, and confirm sign-off to enable issuance.'
                       : canAdminOverrideSelf
                         ? 'Confirm the Project Admin Single-User Override above (or have a second Jira user approve) to enable permit issuance.'
