@@ -23,7 +23,7 @@ import type {
   SeedDemoResult,
   StartWindowPolicy,
 } from './types';
-import { PRODUCT_DISCLAIMER } from '../../../src/core/display';
+import { PRODUCT_DISCLAIMER, SELF_APPROVAL_DEVIATES_DISCLOSURE } from '../../../src/core/display';
 import { cleanBridgeErrorMessage, isSyntheticDemoKey, openJiraIssue } from './utils';
 
 interface SeedConfirmation {
@@ -795,6 +795,9 @@ export const App: React.FC = () => {
                   Four-Eyes Separation of Duties normally requires a second Jira user to issue a
                   permit. Enabling this waiver allows Project Admins to self-approve with an audited
                   ADMIN_SELF_APPROVAL_OVERRIDE entry.
+                </p>
+                <p className="sg-modal-subtitle">
+                  <strong>Deviation:</strong> {SELF_APPROVAL_DEVIATES_DISCLOSURE}
                 </p>
               </div>
               <button

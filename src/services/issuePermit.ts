@@ -1,15 +1,15 @@
 import {
   evaluateGasReadings,
   evaluatePermit,
-  isolationReferenceRequired,
   isPermitEffectivelyExpired,
   PermitRecord,
   resolveProfile,
 } from '../core';
+import { SELF_APPROVAL_DEVIATES_DISCLOSURE } from '../core/display';
 import { getEffectiveFacility } from './facilityService';
 import { getFourEyesActors, sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
-import { buildIssueState, resyncAffectedNeighbors } from './issueState';
+import { applyEvidenceGates, buildIssueState, resyncAffectedNeighbors } from './issueState';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { assertIssueEditAccess } from './permissions';
 import { ApprovePermitInput, IssuePermitState, ServiceDeps } from './serviceTypes';
@@ -100,19 +100,7 @@ export async function approveAndIssuePermit(
     resolveProfile(settings.parameterOverrides),
     now.getTime(),
   );
-  if (!gasEvaluation.ok) {
-    evaluation.canApprove = false;
-    evaluation.blockReasons.push(...gasEvaluation.blockReasons);
-  }
-  if (
-    isolationReferenceRequired(candidate.hazards) &&
-    (candidate.isolationReference ?? '').trim().length < 3
-  ) {
-    evaluation.canApprove = false;
-    evaluation.blockReasons.push(
-      'Record the isolation / LOTO reference (lockbox ID, isolation certificate or tag numbers) before issuing a LOTO, line-break or confined-space permit.',
-    );
-  }
+  applyEvidenceGates(evaluation, candidate, gasEvaluation);
 
   const missingSupervisorName =
     evaluation.simopsStatus === 'RESTRICTED' &&
@@ -267,7 +255,7 @@ export async function approveAndIssuePermit(
         nextPresetId: settings.presetId,
         previousBufferMinutes: settings.bufferMinutes,
         nextBufferMinutes: settings.bufferMinutes,
-        overrideReason: `Single-user admin override used to issue ${normalizedIssueKey} (issuer is also the requester or a scope editor)`,
+        overrideReason: `Single-user admin override used to issue ${normalizedIssueKey} (issuer is also the requester or a scope editor). ${SELF_APPROVAL_DEVIATES_DISCLOSURE}`,
       },
       storage,
     );
@@ -278,7 +266,7 @@ export async function approveAndIssuePermit(
       actorName: resolvedActor,
       zoneName,
       note: usedAdminSelfApprovalOverride
-        ? 'ADMIN_SELF_APPROVAL_OVERRIDE: Issued by requester under explicit Project Admin single-user override.'
+        ? `ADMIN_SELF_APPROVAL_OVERRIDE: Issued by requester under explicit Project Admin single-user override. ${SELF_APPROVAL_DEVIATES_DISCLOSURE}`
         : undefined,
     }),
     resyncAffectedNeighbors(

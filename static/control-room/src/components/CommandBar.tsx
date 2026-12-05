@@ -6,6 +6,7 @@ import type {
   StartWindowPolicy,
 } from '../types';
 import { getLocalTimezoneBadge } from '../utils';
+import { SELF_APPROVAL_DEVIATES_DISCLOSURE } from '../../../../src/core/display';
 
 interface CommandBarProps {
   projectKey: string;
@@ -184,7 +185,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             htmlFor="sg-admin-override-toggle"
             title={
               canAdministerProject
-                ? 'Allow Jira Project Admins to self-approve permits under an audited ADMIN_SELF_APPROVAL_OVERRIDE entry (requires explicit reason)'
+                ? `Allow Jira Project Admins to self-approve permits under an audited ADMIN_SELF_APPROVAL_OVERRIDE entry (requires explicit reason). ${SELF_APPROVAL_DEVIATES_DISCLOSURE}`
                 : 'Requires Jira Project Administrator permission (ADMINISTER_PROJECTS)'
             }
           >
@@ -197,6 +198,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             />
             <span>Allow single-user admin override</span>
           </label>
+          <span className="sg-control-hint">{SELF_APPROVAL_DEVIATES_DISCLOSURE}</span>
         </div>
 
         <div className="sg-control-group sg-control-seed">
