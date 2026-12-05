@@ -1,6 +1,6 @@
 {
   "name": "safegate-control-room",
-  "version": "3.6.5",
+  "version": "3.7.0",
   "private": true,
   "type": "module",
   "scripts": {
