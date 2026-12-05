@@ -1,4 +1,4 @@
-# SafeGate SIMOPS (`v3.6.1`) — Judge Installation & Verification Guide
+# SafeGate SIMOPS (`v3.7.0`) — Judge Installation & Verification Guide
 
 **SafeGate SIMOPS** is a zero-config Atlassian Forge app for **Pre-Permit SIMOPS Coordination & Safety Gates** in Jira Cloud, designed for **data center construction/commissioning, critical facilities, and contractor operations** (with an additional **Industrial Energy & Process Plant** preset). It complements, and never replaces, certified site e-PTW/LOTO systems.
 
@@ -28,7 +28,7 @@
 3. On a fresh project (default preset: **Hyperscale Critical Data Center**), SafeGate displays the live 3D facility map and the onboarding options: **Model Your Site (Customize Zones)** or **Load Data Center Demo**.
 4. Click **Load Data Center Demo** (primary demo preset) — requires Jira `ADMINISTER_PROJECTS`.
    - SafeGate creates 6 real Jira tickets with realistic same-zone, adjacent-zone, and vertical crane drop-zone collisions (`DC_ROOF_CHILLER` above `DC_HALL_A` & `DC_HALL_B`), plus `DC_UPS_ROOM` and `DC_GEN_YARD`.
-   - You can also switch presets to **Industrial Energy & Process Plant (`ENERGY_PLANT`)** or configure the post-work safety buffer (`30 min` OSHA 29 CFR 1910.252(a)(2)(iii) baseline, `60 min` NFPA 51B, up to `180 min`).
+   - You can also switch presets to **Industrial Energy & Process Plant (`ENERGY_PLANT`)** or configure the post-work safety buffer (`30 min` floor per OSHA 29 CFR 1910.252(a)(2)(iii)(B); `60 min` is offered as an NFPA 51B reference option whose text SafeGate has not verified; up to `180 min`).
 
 ---
 
@@ -95,3 +95,22 @@ All MCP calls are **100% read-only** (`readOnlyHint: true`, `destructiveHint: fa
 1. In the **SafeGate Control Room** (as a Jira Project Administrator), click **⚙ Customize Zones**.
 2. Choose **Start from Preset** (`DATA_CENTER` or `ENERGY_PLANT`), rename the facility (e.g., `Hospital Wing Renovation`), and edit zone names, elevation levels (`ROOF`, `ELEVATED`, `GROUND`, `ISOLATED`), horizontal adjacencies, vertical `Zones Directly Below` links, or intrinsic zone restrictions (up to 12 zones).
 3. Click **Save Custom Topology**. SafeGate deterministically symmetrizes links, rejects cycles/self-references, blocks deleting zones with active `ISSUED`/`PENDING` permits, auto-revokes any `ISSUED` permit invalidated by new conflicts, and propagates the custom topology immediately to the Issue Panel, Workflow Validator, and all 3 MCP tools.
+
+---
+
+## 7. Evidence on the Permit (v3.7.0)
+
+All labels below are the literal button and field names rendered by SafeGate.
+
+1. **Atmospheric test (HOT_WORK, CONFINED_SPACE):** in the issue panel, the **Atmospheric Test Record** card lists the active limits from the site parameter profile. Enter O₂ %, LEL %, H₂S ppm, CO ppm, detector ID, tester and the test time (UTC), then record it. Issuance stays blocked until the latest reading is inside the limits and younger than the profile's validity window.
+2. **Isolation reference (ELECTRICAL_LOTO, FLAMMABLE_LINE, CONFINED_SPACE):** fill **Isolation / LOTO reference** (lock or isolation certificate number from the site's own LOTO system) before approving.
+3. **Close-out:** on an `ISSUED` permit, tick the hand-back confirmation and click **Close Permit — Work Complete**. The permit becomes `CANCELLED` with close reason `COMPLETED`, and an audit comment is posted.
+4. **Parameter profile:** in the Control Room, **View Profile** shows each parameter with its source (or "SafeGate default"). Project administrators can only make values stricter (**Make stricter**) or **Reset**; every change is written to the configuration audit log.
+5. **CSV exports:** in the Control Room audit panel, **Export Permit Register (CSV)** and **Export Audit Log (CSV)** download spreadsheet-safe files (formula-injection guarded).
+6. **Printable field copy:** open a permit in the Control Room drawer and click **Print Field Copy**. Non-live permits print with a VOID banner.
+
+## 8. Known Limitations Relevant to Judges
+
+- **Jira Service Management projects:** the SafeGate issue panel is shown to users with an agent role on the project. Customer-only users do not see it.
+- **Jira labels:** SafeGate mirrors the verdict into issue labels as the acting user. If that user cannot edit the issue's fields, the labels are not updated and the panel shows a **Jira labels not updated** notice; the permit record and the audit comment remain correct.
+- Existing `PENDING` hot work or confined space permits created before v3.7.0 need an atmospheric test reading before they can be issued.

@@ -5,7 +5,7 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
     {
       id: 'hw_gas_test',
       hazard: 'HOT_WORK',
-      label: 'Continuous gas test with calibrated detector: gas-free at 0% LEL (SafeGate rule, stricter than public guidance); reading recorded below',
+      label: 'Continuous gas test with calibrated detector: gas-free at 0% LEL (SafeGate rule, stricter than public guidance), recorded in the Atmospheric Test Record',
       mandatory: true,
     },
     {

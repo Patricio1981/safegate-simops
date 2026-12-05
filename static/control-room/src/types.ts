@@ -17,6 +17,7 @@ import type {
   ZoneNode,
   ZoneRelation,
 } from '../../../src/core/types';
+import type { ResolvedProfile } from '../../../src/core/parameterProfile';
 
 export type {
   BuiltInFacilityPresetId,
@@ -55,7 +56,8 @@ export interface PublicConfigAuditEntry {
     | 'CONFIG_CHANGE'
     | 'EMERGENCY_STOP'
     | 'EMERGENCY_STOP_ACKNOWLEDGED'
-    | 'SELF_APPROVAL_OVERRIDE_USED';
+    | 'SELF_APPROVAL_OVERRIDE_USED'
+    | 'PARAMETER_CHANGE';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
@@ -70,6 +72,9 @@ export interface PublicConfigAuditEntry {
   removedRestrictions?: string[];
   emergencyStopReason?: string;
   revokedIssueKeys?: string[];
+  parameterId?: string;
+  previousValue?: number;
+  nextValue?: number;
 }
 
 export type GovernanceAlertCategory =
@@ -111,6 +116,8 @@ export interface ControlRoomState {
   activeZoneIds?: string[];
   presets?: Record<BuiltInFacilityPresetId, FacilityConfig>;
   configAudit?: PublicConfigAuditEntry[];
+  auditRetentionLimit?: number;
+  parameterProfile?: ResolvedProfile;
   permits: PermitRecord[];
   unmappedPermits?: PermitRecord[];
   topologyUpdateWarning?: string;

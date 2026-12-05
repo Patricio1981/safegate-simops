@@ -15,6 +15,8 @@ import {
   openJiraIssue,
 } from '../utils';
 import { IssueKeyLink } from './IssueKeyLink';
+import { permitJiraActionLabel } from '../permitVisuals';
+import { latestGasReading } from '../../../../src/core/parameterProfile';
 
 interface PermitInspectorDrawerProps {
   permit: PermitRecord | null;
@@ -22,6 +24,7 @@ interface PermitInspectorDrawerProps {
   facility: FacilityConfig;
   onClose: () => void;
   onSelectPermit: (issueKey: string) => void;
+  onPrint: (issueKey: string) => void;
 }
 
 export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
@@ -30,6 +33,7 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
   facility,
   onClose,
   onSelectPermit,
+  onPrint,
 }) => {
   useEffect(() => {
     if (!permit) return undefined;
@@ -53,11 +57,8 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
   const completedSet = new Set(permit.completedChecklistIds);
   const completedCount = requiredChecklist.filter((c) => completedSet.has(c.id)).length;
   const conflicts = evaluation?.conflicts ?? [];
-  const needsAction =
-    liveExpired ||
-    evaluation?.simopsStatus === 'PROHIBITED' ||
-    evaluation?.simopsStatus === 'RESTRICTED' ||
-    permit.status === 'PENDING';
+  const openLabel = permitJiraActionLabel(permit, liveExpired);
+  const latestReading = latestGasReading(permit);
 
   return (
     <aside
@@ -295,6 +296,36 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
             </div>
           )}
 
+          {(permit.isolationReference ||
+            (permit.gasReadings?.length ?? 0) > 0 ||
+            permit.closeReason) && (
+            <div className="sg-drawer-section">
+              <h3 className="sg-drawer-section-title">Evidence &amp; Close-out</h3>
+              {permit.isolationReference && (
+                <div className="sg-mitigation-note">
+                  <strong>Isolation / LOTO reference:</strong> {permit.isolationReference}
+                </div>
+              )}
+              {latestReading && (
+                <div className="sg-mitigation-note">
+                  <strong>Latest atmospheric test:</strong>{' '}
+                  {latestReading.takenAt.slice(0, 16).replace('T', ' ')} UTC · O2{' '}
+                  {latestReading.o2Pct} % · LEL {latestReading.lelPct} % · H2S{' '}
+                  {latestReading.h2sPpm} ppm · CO {latestReading.coPpm} ppm · tester{' '}
+                  {latestReading.testerName} · detector {latestReading.detectorId}
+                </div>
+              )}
+              {permit.closeReason && (
+                <div className="sg-mitigation-note">
+                  <strong>{permit.closeReason === 'COMPLETED' ? 'Closed (work completed)' : 'Cancelled / revoked'}:</strong>{' '}
+                  {permit.closedAt ? `${permit.closedAt.slice(0, 16).replace('T', ' ')} UTC` : ''}
+                  {permit.closedByDisplayName ? ` by ${permit.closedByDisplayName}` : ''}
+                  {permit.closeNote ? ` — ${permit.closeNote}` : ''}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Block Reasons */}
           {evaluation && evaluation.blockReasons.length > 0 && (
             <div className="sg-drawer-section">
@@ -319,11 +350,17 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
               className="sg-btn sg-btn-primary sg-btn-full"
               onClick={() => openJiraIssue(permit.issueKey)}
             >
-              {needsAction
-                ? `Open ${permit.issueKey} in Jira to Reschedule / Approve ↗`
-                : `Open ${permit.issueKey} in Jira ↗`}
+              {openLabel}
             </button>
           )}
+          <button
+            type="button"
+            className="sg-btn sg-btn-secondary sg-btn-full"
+            onClick={() => onPrint(permit.issueKey)}
+            title="Print a field copy to display at the work site"
+          >
+            Print Field Copy
+          </button>
         </div>
       </div>
     </aside>

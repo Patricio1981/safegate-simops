@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@forge/bridge';
 import { CommandBar } from './components/CommandBar';
 import { KpiStrip } from './components/KpiStrip';
@@ -8,6 +8,10 @@ import { SimopsMatrix } from './components/SimopsMatrix';
 import { CollisionsPanel } from './components/CollisionsPanel';
 import { ConfigAuditPanel } from './components/ConfigAuditPanel';
 import { PermitInspectorDrawer } from './components/PermitInspectorDrawer';
+import { ParameterProfilePanel } from './components/ParameterProfilePanel';
+import { PrintablePermit } from './components/PrintablePermit';
+import { buildAuditCsv, buildPermitRegisterCsv, csvFileName, downloadCsv } from './exportCsv';
+import { useModalKeyboard } from './useModalKeyboard';
 import {
   CustomFacilityModal,
   type CustomFacilitySavePayload,
@@ -15,6 +19,7 @@ import {
 import type {
   ControlRoomState,
   FacilityPresetId,
+  PublicConfigAuditEntry,
   SeedDemoResult,
   StartWindowPolicy,
 } from './types';
@@ -58,6 +63,31 @@ export const App: React.FC = () => {
   const [showEmergencyStopModal, setShowEmergencyStopModal] = useState<boolean>(false);
   const [emergencyStopReason, setEmergencyStopReason] = useState<string>('');
   const [isTriggeringEmergencyStop, setIsTriggeringEmergencyStop] = useState<boolean>(false);
+  const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [printIssueKey, setPrintIssueKey] = useState<string | null>(null);
+  const overrideDialogRef = useRef<HTMLDivElement>(null);
+  const emergencyDialogRef = useRef<HTMLDivElement>(null);
+  useModalKeyboard(overrideDialogRef, showOverrideModal, () => {
+    if (!isUpdatingConfig) setShowOverrideModal(false);
+  });
+  useModalKeyboard(emergencyDialogRef, showEmergencyStopModal, () => {
+    if (!isTriggeringEmergencyStop) setShowEmergencyStopModal(false);
+  });
+
+  // Field copy: render the print-only permit, open the browser print dialog, then clear it.
+  // Forge Custom UI iframes allow modals (checked live 5 Dec 2026), which window.print() needs.
+  useEffect(() => {
+    if (!printIssueKey) return undefined;
+    const clear = () => setPrintIssueKey(null);
+    window.addEventListener('afterprint', clear);
+    const timer = window.setTimeout(() => window.print(), 50);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('afterprint', clear);
+    };
+  }, [printIssueKey]);
 
   const loadControlRoom = useCallback(async () => {
     setIsLoading(true);
@@ -112,6 +142,62 @@ export const App: React.FC = () => {
     },
     [],
   );
+
+  const handleSaveParameter = useCallback(
+    async (parameterId: string, value: number | null): Promise<boolean> => {
+      setIsSavingProfile(true);
+      setError(null);
+      try {
+        const updated = await callResolver<ControlRoomState>('updateParameterProfile', {
+          parameterId,
+          value,
+        });
+        setState(updated);
+        return true;
+      } catch (err) {
+        setError(cleanBridgeErrorMessage(err, 'Failed to update the parameter profile.'));
+        return false;
+      } finally {
+        setIsSavingProfile(false);
+      }
+    },
+    [],
+  );
+
+  const handleExportPermits = useCallback(() => {
+    if (!state) return;
+    const now = new Date();
+    setExportError(null);
+    try {
+      downloadCsv(
+        csvFileName('permit-register', state.projectKey, now),
+        buildPermitRegisterCsv(state, now),
+      );
+    } catch (err) {
+      setExportError(cleanBridgeErrorMessage(err, 'The browser blocked the CSV download.'));
+    }
+  }, [state]);
+
+  const handleExportAudit = useCallback(async () => {
+    if (!state) return;
+    setIsExporting(true);
+    setExportError(null);
+    try {
+      const data = await callResolver<{
+        entries: PublicConfigAuditEntry[];
+        retentionLimit: number;
+      }>('getConfigAuditExport');
+      const now = new Date();
+      downloadCsv(
+        csvFileName('audit-log', state.projectKey, now),
+        buildAuditCsv(state.projectKey, data.entries, data.retentionLimit, now),
+      );
+    } catch (err) {
+      setExportError(cleanBridgeErrorMessage(err, 'Failed to export the audit log.'));
+    } finally {
+      setIsExporting(false);
+    }
+  }, [state]);
 
   const handleChangePreset = useCallback(
     (presetId: FacilityPresetId) => {
@@ -665,18 +751,37 @@ export const App: React.FC = () => {
         </>
       )}
 
-      <ConfigAuditPanel entries={state.configAudit ?? []} />
+      {state.parameterProfile && (
+        <ParameterProfilePanel
+          profile={state.parameterProfile}
+          bufferMinutes={state.settings.bufferMinutes}
+          canEdit={Boolean(state.canAdministerProject)}
+          isSaving={isSavingProfile}
+          onSave={handleSaveParameter}
+        />
+      )}
+
+      <ConfigAuditPanel
+        entries={state.configAudit ?? []}
+        retentionLimit={state.auditRetentionLimit}
+        onExportAudit={() => void handleExportAudit()}
+        onExportPermits={handleExportPermits}
+        isExporting={isExporting}
+        exportError={exportError}
+      />
 
       <PermitInspectorDrawer
         permit={selectedPermit}
         evaluation={selectedEvaluation}
         facility={state.facility}
         onClose={() => setSelectedIssueKey(null)}
+        onPrint={(issueKey) => setPrintIssueKey(issueKey)}
         onSelectPermit={(issueKey) => setSelectedIssueKey(issueKey)}
       />
 
       {showOverrideModal && (
         <div
+          ref={overrideDialogRef}
           className="sg-modal-backdrop"
           role="dialog"
           aria-modal="true"
@@ -746,7 +851,13 @@ export const App: React.FC = () => {
       )}
 
       {showEmergencyStopModal && (
-        <div className="sg-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm Emergency Stop">
+        <div
+          ref={emergencyDialogRef}
+          className="sg-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Emergency Stop"
+        >
           <div className="sg-modal-card sg-modal-card-sm">
             <div className="sg-modal-header">
               <div>
@@ -834,6 +945,23 @@ export const App: React.FC = () => {
       )}
 
       <footer className="sg-footer">{PRODUCT_DISCLAIMER}</footer>
+
+      {printIssueKey &&
+        (() => {
+          const printPermit = state.permits.find((p) => p.issueKey === printIssueKey);
+          return printPermit ? (
+            <div className="sg-print-root">
+              <PrintablePermit
+                projectKey={state.projectKey}
+                permit={printPermit}
+                evaluation={state.evaluations[printPermit.issueKey]}
+                facility={state.facility}
+                profile={state.parameterProfile}
+                printedAt={new Date()}
+              />
+            </div>
+          ) : null;
+        })()}
     </div>
   );
 };

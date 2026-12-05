@@ -26,7 +26,7 @@ Connect any MCP-compatible client (Claude Desktop, Claude Code, Cursor, Rovo Stu
 ## Canonical 3-Step Pre-Flight Workflow
 1. **Discover site topology & live status:** Call `get-site-safety-briefing(projectKey)` first. It returns the active facility's `zones` (with `id`, `level`, `adjacentZones`, `zonesBelow`, `zonesAbove`, `intrinsicRestrictions`), `validHazardClasses`, active conflicts, red zones, and governance alerts.
 2. **Evaluate target or proposed permit:** Call `check-permit-safety(issueKey)` for an existing Jira issue, OR `check-permit-safety(projectKey, zoneId, hazards, startTime, endTime)` for a pre-flight check using a valid `zoneId` and comma-separated `hazards` from Step 1. Inspect `verdict`, `conflicts`, `requiredChecklist`, `signOffPolicy` (Four-Eyes), `intrinsicRestrictions`, and `suggestedSafeWindows`.
-3. **Compute conflict-free reschedule windows:** If the verdict is `PROHIBITED` or `RESTRICTED`, call `find-safe-window` to obtain the earliest conflict-free UTC slots accounting for the site's mandatory safety buffer (30-min OSHA 29 CFR 1910.252(a)(2)(iii) baseline or 60-min NFPA 51B fire watch + monitoring).
+3. **Compute conflict-free reschedule windows:** If the verdict is `PROHIBITED` or `RESTRICTED`, call `find-safe-window` to obtain the earliest conflict-free UTC slots accounting for the site's mandatory safety buffer (30-min floor per OSHA 29 CFR 1910.252(a)(2)(iii)(B), or a longer site-configured buffer such as 60 min).
 
 ### Valid Hazard Classes (`hazards` CSV)
 `HOT_WORK`, `FLAMMABLE_LINE`, `CONFINED_SPACE`, `ELECTRICAL_LOTO`, `OVERHEAD_CRANE`, `PRESSURE_NDT` *(unknown tokens are rejected fail-closed)*.
@@ -51,4 +51,4 @@ Connect any MCP-compatible client (Claude Desktop, Claude Code, Cursor, Rovo Stu
 - *"Give me the shift-handover safety briefing for project PLAT, including any red zones and governance alerts."*
 
 ## Disclaimer
-Demonstration ruleset informed by public safety standards (**OSHA 29 CFR 1910.252(a)(2)(iii)**, **1910.146**, **1910.147**, **NFPA 51B**, **NFPA 70E/855/110**, **ASME B30**, and **10 CFR Part 34**). SafeGate SIMOPS is a pre-permit SIMOPS coordination and decision-support tool that complements, and never replaces, certified site e-PTW/LOTO systems, isolation certificates, or on-site gas testing.
+Demonstration ruleset informed by verified public US federal rules (**OSHA 29 CFR 1910.252(a)(2)(iii)(B)**, **1910.146**, **1910.147**, **1910.179**, **1926.441**, **10 CFR 20.1301**) UK HSE **HSG250** and **IOGP Report 577**; rules without a verified source are labelled "SafeGate rule". SafeGate SIMOPS is a pre-permit SIMOPS coordination and decision-support tool that complements, and never replaces, certified site e-PTW/LOTO systems, isolation certificates, or on-site gas testing.

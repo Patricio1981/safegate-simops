@@ -52,3 +52,16 @@ export function getPermitVisualVariant(
   }
   return { variant: 'pending', badge: 'PENDING' };
 }
+/** Drawer button text that matches what the user can do with the permit in Jira (T21). */
+export function permitJiraActionLabel(
+  permit: Pick<PermitRecord, 'issueKey' | 'status'>,
+  liveExpired: boolean,
+): string {
+  if (permit.status === 'PENDING' && !liveExpired) {
+    return `Open ${permit.issueKey} in Jira to Reschedule / Approve ↗`;
+  }
+  if (permit.status === 'ISSUED' && !liveExpired) {
+    return `Open ${permit.issueKey} in Jira to Monitor / Close ↗`;
+  }
+  return `Open ${permit.issueKey} in Jira ↗`;
+}

@@ -6,6 +6,7 @@ import type {
   ZoneHazardRestriction,
   ZoneNode,
 } from '../types';
+import { useModalKeyboard } from '../useModalKeyboard';
 
 const ALL_HAZARDS: HazardClass[] = [
   'HOT_WORK',
@@ -107,6 +108,7 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
   const uidCounter = useRef(0);
   const nextUid = () => {
     uidCounter.current += 1;
@@ -181,6 +183,8 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
     }
     onClose();
   };
+
+  useModalKeyboard(dialogRef, true, handleRequestClose);
 
   const handleCloneFromPreset = (presetId: BuiltInFacilityPresetId) => {
     if (isDirty) {
@@ -351,6 +355,7 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
       className="sg-modal-backdrop"
       role="dialog"
       aria-modal="true"
