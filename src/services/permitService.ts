@@ -37,6 +37,12 @@ export { saveChecklistProgress, savePermitParameters } from './savePermit';
 export { approveAndIssuePermit } from './issuePermit';
 export { applySafeWindow } from './rescheduling';
 export { cancelPermit } from './cancelPermit';
+export {
+  closePermit,
+  getConfigAuditExport,
+  recordGasReading,
+  updateParameterProfile,
+} from './evidence';
 
 // Keep these imports/types visible to callers that import the service module directly.
 export type ServiceStorageAdapter = StorageAdapter;
@@ -45,3 +51,4 @@ export type ServiceFacility = FacilityConfig;
 export type ServiceHazard = HazardClass;
 export type ServiceJiraIssue = JiraIssueSnapshot;
 export type ServiceJiraSync = JiraSyncResult;
+export { toPublicAuditEntry } from './auditEntries';

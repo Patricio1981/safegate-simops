@@ -1,4 +1,11 @@
-import { evaluatePermit, isPermitEffectivelyExpired, PermitRecord } from '../core';
+import {
+  evaluateGasReadings,
+  evaluatePermit,
+  isolationReferenceRequired,
+  isPermitEffectivelyExpired,
+  PermitRecord,
+  resolveProfile,
+} from '../core';
 import { getEffectiveFacility } from './facilityService';
 import { getFourEyesActors, sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
@@ -58,6 +65,10 @@ export async function approveAndIssuePermit(
       input.mitigationNotes !== undefined
         ? boundedString(input.mitigationNotes, 2000)
         : (existing.mitigationNotes ?? ''),
+    isolationReference:
+      input.isolationReference !== undefined
+        ? boundedString(input.isolationReference, 300) || undefined
+        : existing.isolationReference,
   };
 
   // Deterministic safety invariant: ONLY src/core/evaluatePermit can authorize issuance
@@ -79,6 +90,27 @@ export async function approveAndIssuePermit(
     evaluation.canApprove = false;
     evaluation.blockReasons.push(
       `Emergency Stop is ACTIVE for this project (${emergencyStop.reason}). Permits cannot be issued until a Project Admin acknowledges it in the Control Room.`,
+    );
+  }
+
+  // Evidence gates (v3.7.0): a recent in-limit atmospheric test for hot work / confined space,
+  // and an isolation / LOTO reference where the work depends on isolation.
+  const gasEvaluation = evaluateGasReadings(
+    candidate,
+    resolveProfile(settings.parameterOverrides),
+    now.getTime(),
+  );
+  if (!gasEvaluation.ok) {
+    evaluation.canApprove = false;
+    evaluation.blockReasons.push(...gasEvaluation.blockReasons);
+  }
+  if (
+    isolationReferenceRequired(candidate.hazards) &&
+    (candidate.isolationReference ?? '').trim().length < 3
+  ) {
+    evaluation.canApprove = false;
+    evaluation.blockReasons.push(
+      'Record the isolation / LOTO reference (lockbox ID, isolation certificate or tag numbers) before issuing a LOTO, line-break or confined-space permit.',
     );
   }
 
@@ -136,7 +168,8 @@ export async function approveAndIssuePermit(
 
     return {
       approved: false,
-      ...(await buildIssueState({
+      ...withIssueBlockReasons(
+        await buildIssueState({
         issueKey: normalizedIssueKey,
         projectKey: normalizedProjectKey,
         permit: keptPending,
@@ -149,7 +182,9 @@ export async function approveAndIssuePermit(
         actorAccountId: input.actorAccountId,
         now,
         lastSync,
-      })),
+        }),
+        evaluation.blockReasons,
+      ),
     };
   }
 
@@ -164,10 +199,22 @@ export async function approveAndIssuePermit(
   };
   const allPermits = await upsertProjectPermit(normalizedProjectKey, issuedPermit, storage);
 
-  // Post-write conflict re-check: fail closed if a concurrent write rendered the permit non-approvable
-  const postWriteEvaluation = evaluatePermit(issuedPermit, allPermits, facility, {
-    bufferMinutes: settings.bufferMinutes,
-  });
+  // Post-write conflict re-check: fail closed if a concurrent write rendered the permit non-approvable,
+  // including an Emergency Stop triggered after the first read (T07).
+  const [postWriteEvaluation, stopAfterWrite] = await Promise.all([
+    Promise.resolve(
+      evaluatePermit(issuedPermit, allPermits, facility, {
+        bufferMinutes: settings.bufferMinutes,
+      }),
+    ),
+    getEmergencyStopState(normalizedProjectKey, storage),
+  ]);
+  if (stopAfterWrite?.active) {
+    postWriteEvaluation.canApprove = false;
+    postWriteEvaluation.blockReasons.push(
+      `Emergency Stop was triggered while this permit was being issued (${stopAfterWrite.reason}). The permit stays PENDING.`,
+    );
+  }
   if (!postWriteEvaluation.canApprove) {
     const revertedPending: PermitRecord = { ...candidate, status: 'PENDING', issuedBy: undefined };
     const revertedPermits = await upsertProjectPermit(
@@ -187,20 +234,23 @@ export async function approveAndIssuePermit(
     );
     return {
       approved: false,
-      ...(await buildIssueState({
-        issueKey: normalizedIssueKey,
-        projectKey: normalizedProjectKey,
-        permit: revertedPending,
-        allPermits: revertedPermits,
-        facility,
-        settings,
-        jiraIssue,
-        jira,
-        storage,
-        actorAccountId: input.actorAccountId,
-        now,
-        lastSync,
-      })),
+      ...withIssueBlockReasons(
+        await buildIssueState({
+          issueKey: normalizedIssueKey,
+          projectKey: normalizedProjectKey,
+          permit: revertedPending,
+          allPermits: revertedPermits,
+          facility,
+          settings,
+          jiraIssue,
+          jira,
+          storage,
+          actorAccountId: input.actorAccountId,
+          now,
+          lastSync,
+        }),
+        postWriteEvaluation.blockReasons,
+      ),
     };
   }
 
@@ -258,4 +308,14 @@ export async function approveAndIssuePermit(
       lastSync,
     })),
   };
+}
+
+/**
+ * The panel state re-evaluates the permit from storage; issuance-time reasons (Four-Eyes,
+ * Emergency Stop, gas test, isolation reference) are added so the panel shows why issuing failed.
+ */
+function withIssueBlockReasons(state: IssuePermitState, reasons: string[]): IssuePermitState {
+  if (!state.evaluation || reasons.length === 0) return state;
+  const merged = Array.from(new Set([...state.evaluation.blockReasons, ...reasons]));
+  return { ...state, evaluation: { ...state.evaluation, canApprove: false, blockReasons: merged } };
 }

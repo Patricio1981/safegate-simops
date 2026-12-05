@@ -1,6 +1,7 @@
 import api, { route } from '@forge/api';
 import {
   isPermitEffectivelyExpired,
+  latestGasReading,
   PermitEvaluationResult,
   PermitRecord,
 } from '../core';
@@ -34,7 +35,7 @@ export interface JiraIssueSnapshot {
 }
 
 export interface JiraSyncOptions {
-  auditEvent?: 'ISSUED' | 'BLOCKED' | 'RESCHEDULED' | 'CANCELLED' | 'REVOKED';
+  auditEvent?: 'ISSUED' | 'BLOCKED' | 'RESCHEDULED' | 'CANCELLED' | 'REVOKED' | 'CLOSED';
   actorName?: string;
   note?: string;
   isInProgressInJira?: boolean;
@@ -69,6 +70,8 @@ export interface JiraSyncAdapter {
     permission: JiraProjectPermission,
   ): Promise<boolean>;
   fetchCurrentUserDisplayName?(): Promise<string | null>;
+  /** Display name of a specific Jira user (GET /rest/api/3/user?accountId=). */
+  fetchUserDisplayName?(accountId: string): Promise<string | null>;
   fetchIssue(issueKey: string): Promise<JiraIssueSnapshot | null>;
   fetchIssuesStatusMap(
     issueKeys: string[],
@@ -87,10 +90,13 @@ export interface JiraSyncAdapter {
   createIssue(input: CreateJiraIssueInput): Promise<{ issueKey: string } | null>;
 }
 
+/** Shown when no display name can be resolved. Never contains the raw Jira accountId. */
+export const UNRESOLVED_ACTOR_LABEL = 'Jira user (name not available)';
+
 /**
- * Formats an auditable actor label combining the human-readable Jira displayName
- * Resolves a human-readable actor label from `/rest/api/3/myself` or issue fields
- * without exposing raw Jira `accountId` values in visible comments or UI labels.
+ * Resolves a human-readable actor label for the given accountId: the named-user lookup first,
+ * then `/myself` (the resolver caller), then the issue reporter/assignee. The raw Jira
+ * `accountId` is never returned, so it never reaches comments or UI labels.
  */
 export async function resolveActorDisplayLabel(params: {
   actorAccountId?: string;
@@ -104,11 +110,18 @@ export async function resolveActorDisplayLabel(params: {
     return explicit;
   }
   if (!accountId) {
-    return explicit || undefined;
+    return undefined;
   }
 
   let displayName: string | null = null;
-  if (params.jira.fetchCurrentUserDisplayName) {
+  if (params.jira.fetchUserDisplayName) {
+    try {
+      displayName = (await params.jira.fetchUserDisplayName(accountId))?.trim() || null;
+    } catch {
+      displayName = null;
+    }
+  }
+  if (!displayName && params.jira.fetchCurrentUserDisplayName) {
     try {
       displayName = (await params.jira.fetchCurrentUserDisplayName())?.trim() || null;
     } catch {
@@ -126,7 +139,7 @@ export async function resolveActorDisplayLabel(params: {
     }
   }
 
-  return displayName || `Jira Account ${accountId}`;
+  return displayName || UNRESOLVED_ACTOR_LABEL;
 }
 
 export function computeDesiredLabels(
@@ -188,7 +201,9 @@ function buildAuditAdfComment(
       ? `SafeGate SIMOPS — Permit ISSUED (${evaluation.simopsStatus})`
       : event === 'RESCHEDULED'
         ? `SafeGate SIMOPS — Permit Rescheduled to Verified Safe Window`
-        : event === 'CANCELLED'
+        : event === 'CLOSED'
+          ? `SafeGate SIMOPS — Permit CLOSED (work completed, area handed back)`
+          : event === 'CANCELLED'
           ? `SafeGate SIMOPS — Permit Cancelled / Revoked`
           : event === 'REVOKED'
             ? `SafeGate SIMOPS — Permit REVOKED to PENDING (${evaluation.decision})`
@@ -201,16 +216,17 @@ function buildAuditAdfComment(
     `Deterministic Verdict: ${evaluation.decision} (SIMOPS: ${evaluation.simopsStatus})`,
   ];
 
-  const requesterLabel =
-    permit.requestedByDisplayName || permit.requestedByAccountId || permit.requestedBy;
-  if (requesterLabel) {
-    lines.push(`Permit Requester: ${requesterLabel}`);
+  const hasRequester = Boolean(
+    permit.requestedByDisplayName || permit.requestedByAccountId || permit.requestedBy,
+  );
+  if (hasRequester) {
+    lines.push(`Permit Requester: ${permit.requestedByDisplayName || UNRESOLVED_ACTOR_LABEL}`);
   }
   const editorId = permit.lastScopeEditedByAccountId;
   const requesterId = permit.requestedByAccountId || permit.requestedBy;
   if (editorId && editorId !== requesterId) {
     lines.push(
-      `Last Scope Editor: ${permit.lastScopeEditedByDisplayName || editorId}`,
+      `Last Scope Editor: ${permit.lastScopeEditedByDisplayName || UNRESOLVED_ACTOR_LABEL}`,
     );
   }
   const actorLabel = options.actorName || permit.issuedBy;
@@ -235,6 +251,15 @@ function buildAuditAdfComment(
   );
   if (permit.mitigationNotes && evaluation.simopsStatus === 'RESTRICTED') {
     lines.push(`Mitigation Controls: ${permit.mitigationNotes}`);
+  }
+  if (permit.isolationReference) {
+    lines.push(`Isolation / LOTO reference: ${permit.isolationReference}`);
+  }
+  const latestReading = latestGasReading(permit);
+  if (latestReading && (event === 'ISSUED' || event === 'BLOCKED' || event === 'CLOSED')) {
+    lines.push(
+      `Latest atmospheric test (${latestReading.takenAt.slice(0, 16).replace('T', ' ')} UTC, tester ${latestReading.testerName}, detector ${latestReading.detectorId}): O2 ${latestReading.o2Pct} %, LEL ${latestReading.lelPct} %, H2S ${latestReading.h2sPpm} ppm, CO ${latestReading.coPpm} ppm`,
+    );
   }
   if (options.note) {
     lines.push(`Notes: ${options.note}`);
@@ -406,6 +431,21 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
       return Boolean(data.permissions?.[permission]?.havePermission);
     } catch {
       return false;
+    }
+  },
+
+  async fetchUserDisplayName(accountId: string): Promise<string | null> {
+    try {
+      const response = await api
+        .asApp()
+        .requestJira(route`/rest/api/3/user?accountId=${accountId}`, {
+          headers: { Accept: 'application/json' },
+        });
+      if (!response.ok) return null;
+      const data = (await response.json()) as { displayName?: string };
+      return data.displayName?.trim() || null;
+    } catch {
+      return null;
     }
   },
 

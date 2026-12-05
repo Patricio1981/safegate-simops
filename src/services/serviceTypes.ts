@@ -1,5 +1,7 @@
 import type {
   BuiltInFacilityPresetId,
+  GasEvaluation,
+  ResolvedProfile,
   FacilityConfig,
   FacilityPresetId,
   HazardClass,
@@ -61,6 +63,12 @@ export interface IssuePermitState {
   emergencyStop?: EmergencyStopState | null;
   totalProjectPermits: number;
   lastSync?: JiraSyncResult;
+  /** Project parameter profile in force (US reference profile plus stricter project overrides). */
+  parameterProfile?: ResolvedProfile;
+  /** Atmospheric test status of this permit against the profile. */
+  gasEvaluation?: GasEvaluation;
+  /** True when issuing this permit needs an isolation / LOTO reference. */
+  isolationRequired?: boolean;
 }
 
 export interface SavePermitParamsInput {
@@ -76,6 +84,7 @@ export interface SavePermitParamsInput {
   supervisorSignOff?: boolean;
   supervisorName?: string;
   mitigationNotes?: string;
+  isolationReference?: string;
   actorAccountId?: string;
 }
 
@@ -86,6 +95,7 @@ export interface ApprovePermitInput {
   supervisorSignOff?: boolean;
   supervisorName?: string;
   mitigationNotes?: string;
+  isolationReference?: string;
   actorName?: string;
   actorAccountId?: string;
   allowSelfApprovalOverride?: boolean;
@@ -108,7 +118,8 @@ export interface PublicConfigAuditEntry {
     | 'CONFIG_CHANGE'
     | 'EMERGENCY_STOP'
     | 'EMERGENCY_STOP_ACKNOWLEDGED'
-    | 'SELF_APPROVAL_OVERRIDE_USED';
+    | 'SELF_APPROVAL_OVERRIDE_USED'
+    | 'PARAMETER_CHANGE';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
@@ -123,6 +134,9 @@ export interface PublicConfigAuditEntry {
   removedRestrictions?: string[];
   emergencyStopReason?: string;
   revokedIssueKeys?: string[];
+  parameterId?: string;
+  previousValue?: number;
+  nextValue?: number;
 }
 
 export interface ControlRoomState {
@@ -140,6 +154,9 @@ export interface ControlRoomState {
   activeZoneIds?: string[];
   presets?: Record<BuiltInFacilityPresetId, FacilityConfig>;
   configAudit?: PublicConfigAuditEntry[];
+  /** How many configuration events SafeGate keeps per project. */
+  auditRetentionLimit?: number;
+  parameterProfile?: ResolvedProfile;
   permits: PermitRecord[];
   unmappedPermits: PermitRecord[];
   topologyUpdateWarning?: string;

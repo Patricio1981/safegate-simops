@@ -8,6 +8,7 @@ import ForgeReconciler, {
   Stack,
   Text,
 } from '@forge/react';
+import { PRODUCT_DISCLAIMER } from '../core/display';
 import { isIssuedPermitExpired } from '../services/governance';
 import { ConflictAlerts } from './ConflictAlerts';
 import { IssuePanelHeader } from './IssuePanelHeader';
@@ -117,9 +118,9 @@ const App = () => {
       )}
 
       {hasHotWorkWithShortBuffer && (
-        <SectionMessage appearance="warning" title="NFPA 51B Post-Hot-Work Fire-Watch Advisory">
+        <SectionMessage appearance="information" title="Post-hot-work fire watch">
           <Text size="small">
-            {`Active site buffer is ${state.settings.bufferMinutes} min (OSHA 29 CFR 1910.252(a)(2)(iii) 30-min fire-watch baseline). NFPA 51B (2019/2024) specifies a 60-min post-hot-work fire watch with monitoring — increase Safety Buffer Policy to 60 min in Control Room if NFPA 51B governs this facility.`}
+            {`Active site buffer is ${state.settings.bufferMinutes} min, the OSHA 29 CFR 1910.252(a)(2)(iii)(B) minimum ("at least a half hour"). If your site follows NFPA 51B, a Project Admin can set the buffer to 60 min in the Control Room (NFPA 51B reference, text not verified by SafeGate).`}
           </Text>
         </SectionMessage>
       )}
@@ -268,11 +269,7 @@ const App = () => {
       )}
 
       <Text size="small" color="color.text.subtlest">
-        SafeGate SIMOPS is a deterministic decision-support conflict checker (demonstration rules
-        inspired by OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147, NFPA 51B, IOGP Report
-        577 &amp; ISO 45001:2018 Clauses 6.1.2/8.1 operational control framing; default 30-min
-        OSHA baseline buffer, configurable to 60 min for NFPA 51B in Control Room). It
-        complements, and does not replace, certified physical LOTO and on-site gas testing.
+        {PRODUCT_DISCLAIMER}
       </Text>
     </Stack>
   );

@@ -6,6 +6,7 @@ import {
   HazardClass,
   isPermitEffectivelyExpired,
   PermitRecord,
+  PRODUCT_DISCLAIMER,
   ProjectFacilitySettings,
   VALID_HAZARD_SET,
 } from '../core';
@@ -213,7 +214,7 @@ export async function checkPermitSafetyAction(
         governanceWarning: state.governanceWarning,
         suggestedSafeWindows: state.safeWindows,
         disclaimer:
-          'Deterministic decision-support check (demonstration rules inspired by OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147, and NFPA 51B). Complements, and never replaces, certified e-PTW/LOTO or on-site gas testing.',
+          PRODUCT_DISCLAIMER,
       };
     }
 

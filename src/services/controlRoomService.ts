@@ -9,6 +9,7 @@ import {
   isBuiltInPresetId,
   isPermitEffectivelyExpired,
   PermitRecord,
+  resolveProfile,
   StartWindowPolicy,
   validateFacilityConfig,
 } from '../core';
@@ -17,8 +18,10 @@ import { boundedString, classifyGovernanceWarning, isIssuedPermitExpired } from 
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { assertProjectPermission } from './permissions';
 import type { ControlRoomState, PublicConfigAuditEntry, ServiceDeps } from './serviceTypes';
+import { toPublicAuditEntry } from './auditEntries';
 import {
   appendConfigAuditEntry,
+  CONFIG_AUDIT_RETENTION,
   EmergencyStopState,
   forgeKvsAdapter,
   getCustomFacility,
@@ -220,25 +223,7 @@ export async function getControlRoomState(
     ),
   ).sort();
 
-  const configAudit: PublicConfigAuditEntry[] = rawConfigAudit.slice(0, 25).map((entry) => ({
-    timestamp: entry.timestamp,
-    actorDisplayName: entry.actorDisplayName || 'Project Admin',
-    eventType: entry.eventType,
-    previousPresetId: entry.previousPresetId,
-    nextPresetId: entry.nextPresetId,
-    previousBufferMinutes: entry.previousBufferMinutes,
-    nextBufferMinutes: entry.nextBufferMinutes,
-    previousAllowSingleUserAdminOverride: entry.previousAllowSingleUserAdminOverride,
-    nextAllowSingleUserAdminOverride: entry.nextAllowSingleUserAdminOverride,
-    previousStartWindowPolicy: entry.previousStartWindowPolicy,
-    nextStartWindowPolicy: entry.nextStartWindowPolicy,
-    overrideReason: entry.overrideReason,
-    topologyVersion: entry.topologyVersion,
-    zonesChanged: entry.zonesChanged,
-    removedRestrictions: entry.removedRestrictions,
-    emergencyStopReason: entry.emergencyStopReason,
-    revokedIssueKeys: entry.revokedIssueKeys,
-  }));
+  const configAudit: PublicConfigAuditEntry[] = rawConfigAudit.slice(0, 25).map(toPublicAuditEntry);
 
   return {
     projectKey: normalizedProjectKey,
@@ -259,6 +244,8 @@ export async function getControlRoomState(
     activeZoneIds,
     presets: FACILITY_PRESETS,
     configAudit,
+    auditRetentionLimit: CONFIG_AUDIT_RETENTION,
+    parameterProfile: resolveProfile(settings.parameterOverrides),
     permits: visiblePermits,
     unmappedPermits,
     evaluations,

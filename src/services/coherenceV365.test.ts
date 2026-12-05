@@ -1,3 +1,4 @@
+import { evidenceReadyStorage } from './testSupport/evidenceReady';
 import { describe, expect, it } from 'vitest';
 import { getRequiredChecklist, PermitRecord } from '../core';
 import { getSiteSafetyBriefingAction } from '../rovo/actions';
@@ -68,7 +69,7 @@ async function seedPendingDraft(deps: { storage: StorageAdapter; jira: JiraSyncA
 
 describe('v3.6.5 Emergency Stop is an end-to-end brake', () => {
   it('persists the active flag BEFORE revoking, so a mid-loop failure still leaves the stop active', async () => {
-    const mem = createMemoryStorageAdapter();
+    const mem = evidenceReadyStorage(createMemoryStorageAdapter());
     let writesAfterFlag = 0;
     const storage: StorageAdapter = {
       ...mem,
@@ -96,7 +97,7 @@ describe('v3.6.5 Emergency Stop is an end-to-end brake', () => {
   });
 
   it('blocks issuing a new permit while the stop is active, and allows it again after acknowledge', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: adminJira(), now: () => NOW };
     await seedPendingDraft(deps);
     await triggerEmergencyStop({ projectKey: 'ESTOP', reason: 'H2S alarm', actorAccountId: 'u-admin' }, deps);
@@ -119,7 +120,7 @@ describe('v3.6.5 Emergency Stop is an end-to-end brake', () => {
   });
 
   it('the issue panel state exposes the active stop so the panel can show a banner', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: adminJira(), now: () => NOW };
     await seedPendingDraft(deps);
     const before = await getIssuePermitState({ issueKey: 'ESTOP-9', projectKey: 'ESTOP' }, deps);
@@ -132,7 +133,7 @@ describe('v3.6.5 Emergency Stop is an end-to-end brake', () => {
   });
 
   it('the workflow validator refuses transitions while the stop is active', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: adminJira(), now: () => NOW };
     await seedPendingDraft(deps);
     // A permit that somehow is ISSUED (for example restored from a backup) must still be held.
@@ -155,7 +156,7 @@ describe('v3.6.5 Emergency Stop is an end-to-end brake', () => {
 
 describe('v3.6.5 MCP site briefing lists the schedule and the stop', () => {
   it('returns scheduledPermits (live, visible, not cancelled/expired) and emergencyStop', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: adminJira(), now: () => NOW };
     await upsertProjectPermit('ESTOP', issued('ESTOP-1', 'DC_HALL_A', '2026-12-04T07:00:00.000Z', '2026-12-04T10:00:00.000Z'), storage);
     await upsertProjectPermit('ESTOP', issued('ESTOP-2', 'DC_ROOF_CHILLER', '2026-12-04T12:00:00.000Z', '2026-12-04T14:00:00.000Z'), storage);
@@ -181,7 +182,7 @@ describe('v3.6.5 MCP site briefing lists the schedule and the stop', () => {
 
 describe('v3.6.5 every use of the single-user admin override is audited', () => {
   it('writes a SELF_APPROVAL_OVERRIDE_USED entry to config_audit with the issue key', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: adminJira(), now: () => NOW };
     await updateFacilityConfig(
       {
@@ -243,7 +244,7 @@ describe('v3.6.5 Control Room counts only live permits (map/matrix vs KPI cohere
 
 describe('v3.6.5 Control Room evaluations ignore permits whose window already ended', () => {
   it('a live permit is not conflicted by an overdue neighbour, so evaluations agree with the KPIs', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: adminJira(), now: () => NOW };
     // Overdue ISSUED hot work in Hall A (ended 2 h ago) and a live hot work in adjacent Hall B.
     await upsertProjectPermit('ESTOP', issued('ESTOP-1', 'DC_HALL_A', '2026-12-04T03:00:00.000Z', '2026-12-04T06:00:00.000Z'), storage);
@@ -259,7 +260,7 @@ describe('v3.6.5 Control Room evaluations ignore permits whose window already en
 
 describe('v3.6.5 (AUD-10) post-work buffer tail still counts in Control Room evaluations', () => {
   it('keeps a just-ended permit in the evaluation pool for the safety buffer, like the issue panel', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const deps = { storage, jira: adminJira(), now: () => NOW };
     // ESTOP-1 ended 10 min ago in Hall A; default buffer is 30 min, so Hall A is still hot.
     await upsertProjectPermit('ESTOP', issued('ESTOP-1', 'DC_HALL_A', '2026-12-04T05:00:00.000Z', '2026-12-04T07:50:00.000Z'), storage);

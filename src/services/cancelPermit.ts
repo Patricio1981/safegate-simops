@@ -56,6 +56,10 @@ export async function cancelPermit(
   const cancelled: PermitRecord = {
     ...existing,
     status: 'CANCELLED',
+    closeReason: 'REVOKED',
+    closedAt: now.toISOString(),
+    closedByDisplayName: resolvedActor,
+    closeNote: boundedString(input.reason, 500) || undefined,
     lastSavedAt: undefined,
     lastSaveResetNotice: undefined,
   };

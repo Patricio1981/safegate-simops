@@ -7,7 +7,7 @@
     {
       "id": "DEV-C01",
       "category": "complete",
-      "description": "Isolated zone HOT_WORK with full checklist and no overlapping permits is CLEAR and approvable.",
+      "description": "Isolated tank farm HOT_WORK is not affected by a FLAMMABLE_LINE permit in another zone; the zone hot-work restriction (v3.7.0, T29) makes it RESTRICTED, approvable with a named supervisor and mitigation.",
       "existingPermits": [
         {
           "id": "PTW-100",
@@ -30,13 +30,16 @@
         "startTime": "2026-12-10T10:00:00Z",
         "endTime": "2026-12-10T12:00:00Z",
         "status": "PENDING",
-        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"]
+        "completedChecklistIds": ["hw_gas_test", "hw_fire_watch", "hw_combustibles_cleared"],
+        "supervisorSignOff": true,
+        "supervisorName": "M. Alvarez - Shift Superintendent",
+        "mitigationNotes": "Continuous LEL monitoring at the tank bund, spark containment blankets, fire watch."
       },
       "expected": {
-        "decision": "CLEAR",
-        "simopsStatus": "CLEAR",
+        "decision": "RESTRICTED",
+        "simopsStatus": "RESTRICTED",
         "canApprove": true,
-        "conflictCount": 0
+        "conflictCount": 1
       }
     },
     {
@@ -368,13 +371,13 @@
     {
       "id": "DEV-I05",
       "category": "incomplete",
-      "description": "SIMOPS CLEAR but missing mandatory HOT_WORK checklist item (hw_fire_watch) blocks approval.",
+      "description": "SIMOPS CLEAR (Compressor Bay, no other permits) but missing mandatory HOT_WORK checklist item (hw_fire_watch) blocks approval.",
       "existingPermits": [],
       "candidate": {
         "id": "PTW-I05",
         "issueKey": "OPS-I05",
         "title": "Incomplete Checklist Welding",
-        "zoneId": "ZONE_E",
+        "zoneId": "ZONE_A",
         "hazards": ["HOT_WORK"],
         "startTime": "2026-12-10T10:00:00Z",
         "endTime": "2026-12-10T12:00:00Z",

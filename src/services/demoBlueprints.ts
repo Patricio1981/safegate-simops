@@ -116,7 +116,7 @@ export const DEMO_BLUEPRINTS: Record<BuiltInFacilityPresetId, DemoPermitBlueprin
     {
       summary: '[PTW] Rooftop Chiller #3 Crane Replacement Lift',
       description:
-        'Mobile crane hoist of replacement chiller module on Rooftop Crane Deck directly above Server Hall A and Hall B (ASME B30.5 drop-zone exclusion).',
+        'Mobile crane hoist of replacement chiller module on Rooftop Crane Deck directly above Server Hall A and Hall B (drop-zone exclusion, OSHA 29 CFR 1926.1425(b)).',
       zoneId: 'DC_ROOF_CHILLER',
       hazards: ['OVERHEAD_CRANE'],
       offsetStartHours: 0,
@@ -128,7 +128,7 @@ export const DEMO_BLUEPRINTS: Record<BuiltInFacilityPresetId, DemoPermitBlueprin
     {
       summary: '[PTW] Server Hall A Busway Feeder LOTO Maintenance',
       description:
-        'De-energize A-side PDU busway (Train-B live per Uptime Tier III) in Server Hall A directly underneath active rooftop crane lift (vertical PROHIBITED collision).',
+        'De-energize A-side PDU busway (Train-B stays live, SafeGate data center rule) in Server Hall A directly underneath active rooftop crane lift (vertical PROHIBITED collision).',
       zoneId: 'DC_HALL_A',
       hazards: ['ELECTRICAL_LOTO'],
       offsetStartHours: 0.5,
@@ -140,7 +140,7 @@ export const DEMO_BLUEPRINTS: Record<BuiltInFacilityPresetId, DemoPermitBlueprin
     {
       summary: '[PTW] AI Cluster Rear-Door Manifold Support Welding — Hall B',
       description:
-        'TIG weld secondary structural cooling header bracket in Server Hall B after rooftop crane demobilization (NFPA 51B 0% LEL & spark containment).',
+        'TIG weld secondary structural cooling header bracket in Server Hall B after rooftop crane demobilization (SafeGate rule: 0% LEL & spark containment).',
       zoneId: 'DC_HALL_B',
       hazards: ['HOT_WORK'],
       offsetStartHours: 3.5,
@@ -152,7 +152,7 @@ export const DEMO_BLUEPRINTS: Record<BuiltInFacilityPresetId, DemoPermitBlueprin
     {
       summary: '[PTW] Hall B Underfloor Containment Plenum Entry',
       description:
-        'Confined-space underfloor plenum inspection in Server Hall B during active Hall B welding (same-zone PROHIBITED collision — OSHA 1910.146 / NFPA 51B).',
+        'Confined-space underfloor plenum inspection in Server Hall B during active Hall B welding (same-zone PROHIBITED — SafeGate rule, stricter than OSHA 1910.146, which allows hot work in a permit space under an additional permit).',
       zoneId: 'DC_HALL_B',
       hazards: ['CONFINED_SPACE'],
       offsetStartHours: 4,
@@ -164,7 +164,7 @@ export const DEMO_BLUEPRINTS: Record<BuiltInFacilityPresetId, DemoPermitBlueprin
     {
       summary: '[PTW] UPS & Battery Room Subfloor Cable Vault Entry',
       description:
-        'Confined-space MV/DC cable vault inspection in UPS, Battery & Medium-Voltage Switchgear Room adjacent to Hall B hot work (RESTRICTED — requires Uptime Tier III redundant Train-B check, NFPA 855 battery H2 extraction & sealed dampers).',
+        'Confined-space MV/DC cable vault inspection in UPS, Battery & Medium-Voltage Switchgear Room adjacent to Hall B hot work (RESTRICTED — requires redundant Train-B check, battery H2 extraction (OSHA 29 CFR 1926.441(a)(2) ventilation) & sealed dampers).',
       zoneId: 'DC_UPS_ROOM',
       hazards: ['CONFINED_SPACE'],
       offsetStartHours: 4,
@@ -178,7 +178,7 @@ export const DEMO_BLUEPRINTS: Record<BuiltInFacilityPresetId, DemoPermitBlueprin
     {
       summary: '[PTW] Standby Diesel Generator Day-Tank Line Purge',
       description:
-        'Depressurize and purge diesel fuel supply manifold to 0% LEL in isolated Standby Generator Yard (NFPA 110 — spatially independent CLEAR permit).',
+        'Depressurize and purge diesel fuel supply manifold to 0% LEL in isolated Standby Generator Yard (spatially independent CLEAR permit).',
       zoneId: 'DC_GEN_YARD',
       hazards: ['FLAMMABLE_LINE'],
       offsetStartHours: 0,

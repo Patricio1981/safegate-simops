@@ -1,3 +1,4 @@
+import { evidenceReadyStorage } from './testSupport/evidenceReady';
 import { describe, expect, it } from 'vitest';
 import { getRequiredChecklist, PermitRecord } from '../core';
 import { buildSavePermitInput } from '../resolvers';
@@ -34,7 +35,7 @@ const RESCHED_END = '2026-12-10T16:00:00Z';
 
 describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry', () => {
   it('enforces full Four-Eyes (requester + scope editor + admin toggle + demo sentinel + readable audit)', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const auditLogs: Array<{
       event?: JiraSyncOptions['auditEvent'];
       actor?: string;
@@ -276,7 +277,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
   });
 
   it('findSafeWindowAction and checkPermitSafetyAction Mode 2 fail closed on tickets hidden by Issue Security Level', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const jira: JiraSyncAdapter = {
       ...createNoopJiraSyncAdapter(),
       async fetchIssue(issueKey) {
@@ -323,7 +324,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
   });
 
   it('removing supervisorSignOff or supervisorName from ISSUED RESTRICTED permit downgrades to PENDING and blocks workflow transition', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const baseJira = createNoopJiraSyncAdapter();
     const auditEvents: Array<JiraSyncOptions['auditEvent']> = [];
     const jira: JiraSyncAdapter = {
@@ -413,7 +414,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
   });
 
   it('seeder never emits PROHIBITED/INCOMPLETE as ISSUED across both presets & 180m buffer, and enforces server-side confirmReplace', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const jira = createNoopJiraSyncAdapter();
     const deps = { storage, jira, now: FIXED_NOW };
 
@@ -487,7 +488,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
   });
 
   it('adds simops-invalidated label when In Progress + non-ISSUED, re-syncs property on panel load, and enriches MCP payloads', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     let syncCallsOnLoad = 0;
     let lastLabels: string[] = [];
     const baseJira = createNoopJiraSyncAdapter();
@@ -574,7 +575,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
   });
 
   it('Four-Eyes editor rotation: A creates -> B edits scope -> A edits scope -> B remains blocked from approving', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const jira = createNoopJiraSyncAdapter();
     const deps = { storage, jira, now: FIXED_NOW };
     await saveProjectSettings('ROT', 'ENERGY_PLANT', 30, storage);
@@ -653,7 +654,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
   });
 
   it('MCP signOffPolicy exposes display names only and never raw accountIds', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     let currentDisplay = 'Alice Requester';
     const jira: JiraSyncAdapter = {
       ...createNoopJiraSyncAdapter(),
@@ -699,7 +700,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
   });
 
   it('getSiteSafetyBriefingAction excludes live-expired ISSUED permits from issuedPermits and activePermits KPIs', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const jira = createNoopJiraSyncAdapter();
     const deps = { storage, jira, now: FIXED_NOW };
 
@@ -736,7 +737,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
   });
 
   it('excludes expired colliding PENDING permits from activePermits, prohibitedCollisions, and redZones while reporting them in overduePermits', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const jira = createNoopJiraSyncAdapter();
     const deps = { storage, jira, now: FIXED_NOW };
 
@@ -775,7 +776,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
   });
 
   it('flags prior scope editor as isScopeEditor (not requester) after editor rotation A -> B -> A', async () => {
-    const storage = createMemoryStorageAdapter();
+    const storage = evidenceReadyStorage(createMemoryStorageAdapter());
     const jira = createNoopJiraSyncAdapter();
     const deps = { storage, jira, now: FIXED_NOW };
     const hotChecklist = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);

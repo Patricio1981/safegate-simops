@@ -1,7 +1,9 @@
 import { kvs, WhereConditions } from '@forge/kvs';
-import { DEFAULT_BUFFER_MINUTES } from '../core';
+import { DEFAULT_BUFFER_MINUTES, resolveProfile, US_REFERENCE_PARAMETERS } from '../core';
 import type {
   CustomFacilityDocument,
+  ParameterOverrides,
+  ProfileParameterId,
   FacilityPresetId,
   PermitRecord,
   ProjectFacilitySettings,
@@ -114,6 +116,20 @@ export function normalizeStartWindowPolicy(value: unknown): StartWindowPolicy {
   return 'FLEXIBLE';
 }
 
+/** Keeps only known parameter IDs with numeric values that the profile allows (stricter-only). */
+export function normalizeParameterOverrides(value: unknown): ParameterOverrides {
+  if (!value || typeof value !== 'object') return {};
+  const resolved = resolveProfile(value as ParameterOverrides);
+  const out: ParameterOverrides = {};
+  for (const def of US_REFERENCE_PARAMETERS) {
+    const raw = (value as Record<string, unknown>)[def.id];
+    if (typeof raw === 'number' && resolved[def.id] !== def.defaultValue) {
+      out[def.id] = resolved[def.id];
+    }
+  }
+  return out;
+}
+
 export async function getProjectSettings(
   projectKey: string,
   storage: StorageAdapter = forgeKvsAdapter,
@@ -135,6 +151,7 @@ export async function getProjectSettings(
       ),
       allowSingleUserAdminOverride: Boolean(existing.allowSingleUserAdminOverride),
       startWindowPolicy: normalizeStartWindowPolicy(existing.startWindowPolicy),
+      parameterOverrides: normalizeParameterOverrides(existing.parameterOverrides),
     };
   }
   return {
@@ -155,9 +172,17 @@ export async function saveProjectSettings(
   options: {
     allowSingleUserAdminOverride?: boolean;
     startWindowPolicy?: StartWindowPolicy;
+    /** Omit to keep the stored overrides unchanged. */
+    parameterOverrides?: ParameterOverrides;
   } = {},
 ): Promise<ProjectFacilitySettings> {
   const normalized = normalizeProjectKey(projectKey);
+  const previous = await storage.get<ProjectFacilitySettings>(settingsKey(normalized));
+  const parameterOverrides = normalizeParameterOverrides(
+    options.parameterOverrides !== undefined
+      ? options.parameterOverrides
+      : previous?.parameterOverrides,
+  );
   const rawBuffer = Number(bufferMinutes);
   // Enforce conservative 30-min default floor (policy informed by OSHA 29 CFR 1910.252(a)(2)(iii)(B))
   const safeBuffer = Math.max(
@@ -170,6 +195,7 @@ export async function saveProjectSettings(
     bufferMinutes: safeBuffer,
     allowSingleUserAdminOverride: Boolean(options.allowSingleUserAdminOverride),
     startWindowPolicy: normalizeStartWindowPolicy(options.startWindowPolicy),
+    parameterOverrides,
     updatedAt: new Date().toISOString(),
   };
   await storage.set(settingsKey(normalized), settings);
@@ -324,7 +350,8 @@ export interface FacilityConfigAuditEntry {
     | 'CONFIG_CHANGE'
     | 'EMERGENCY_STOP'
     | 'EMERGENCY_STOP_ACKNOWLEDGED'
-    | 'SELF_APPROVAL_OVERRIDE_USED';
+    | 'SELF_APPROVAL_OVERRIDE_USED'
+    | 'PARAMETER_CHANGE';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
@@ -339,7 +366,16 @@ export interface FacilityConfigAuditEntry {
   removedRestrictions?: string[];
   emergencyStopReason?: string;
   revokedIssueKeys?: string[];
+  parameterId?: ProfileParameterId;
+  previousValue?: number;
+  nextValue?: number;
 }
+
+/**
+ * Configuration audit events kept per project (newest first). Older events beyond this count,
+ * or beyond the Forge KVS per-value size budget, are dropped; the export states the limit.
+ */
+export const CONFIG_AUDIT_RETENTION = 500;
 
 export async function appendConfigAuditEntry(
   projectKey: string,
@@ -348,7 +384,10 @@ export async function appendConfigAuditEntry(
 ): Promise<FacilityConfigAuditEntry[]> {
   const key = configAuditKey(projectKey);
   const existing = (await storage.get<FacilityConfigAuditEntry[]>(key)) ?? [];
-  const next = [entry, ...existing].slice(0, 50);
+  const next = [entry, ...existing].slice(0, CONFIG_AUDIT_RETENTION);
+  while (next.length > 1 && measureJsonUtf8Bytes(next) > MAX_KVS_VALUE_BYTES) {
+    next.pop();
+  }
   await storage.set(key, next);
   return next;
 }

@@ -18,6 +18,7 @@ import type {
   SeedDemoResult,
   StartWindowPolicy,
 } from './types';
+import { PRODUCT_DISCLAIMER } from '../../../src/core/display';
 import { cleanBridgeErrorMessage, isSyntheticDemoKey, openJiraIssue } from './utils';
 
 interface SeedConfirmation {
@@ -832,12 +833,7 @@ export const App: React.FC = () => {
         />
       )}
 
-      <footer className="sg-footer">
-        SafeGate SIMOPS — Deterministic decision-support conflict checker (demonstration rules
-        inspired by OSHA 29 CFR 1910.252(a)(2)(iii), 1910.146, 1910.147, NFPA 51B, IOGP Report 577
-        &amp; ISO 45001:2018 Clauses 6.1.2/8.1 operational control framing). Complements, and does
-        not replace, certified physical LOTO and on-site gas testing.
-      </footer>
+      <footer className="sg-footer">{PRODUCT_DISCLAIMER}</footer>
     </div>
   );
 };

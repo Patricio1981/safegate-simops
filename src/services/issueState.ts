@@ -1,6 +1,9 @@
 import {
+  evaluateGasReadings,
   evaluatePermit,
   FacilityConfig,
+  isolationReferenceRequired,
+  resolveProfile,
   isPermitEffectivelyExpired,
   isSyntheticDemoKey,
   PermitRecord,
@@ -95,6 +98,7 @@ export async function buildIssueState(params: {
       governanceWarning: null,
       emergencyStop,
       totalProjectPermits: allPermits.length,
+      parameterProfile: resolveProfile(settings.parameterOverrides),
       lastSync,
     };
   }
@@ -238,6 +242,13 @@ export async function buildIssueState(params: {
     fourEyes,
     emergencyStop,
     totalProjectPermits: allPermits.length,
+    parameterProfile: resolveProfile(settings.parameterOverrides),
+    gasEvaluation: evaluateGasReadings(
+      permit,
+      resolveProfile(settings.parameterOverrides),
+      now.getTime(),
+    ),
+    isolationRequired: isolationReferenceRequired(permit.hazards),
     lastSync,
   };
 }

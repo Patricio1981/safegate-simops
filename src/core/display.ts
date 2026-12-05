@@ -42,3 +42,10 @@ export const VALID_HAZARD_SET = new Set<string>(HAZARD_CLASSES);
 export function isSyntheticDemoKey(issueKey: string): boolean {
   return /-DEMO-\d+$/i.test(issueKey);
 }
+/**
+ * Product disclaimer shown in the issue panel, the Control Room and MCP answers.
+ * Wording follows the requirements matrix (R-52): public texts are named only where a rule
+ * follows them, ISO 45001 clauses are named by number and title as "supports", never "complies".
+ */
+export const PRODUCT_DISCLAIMER =
+  'SafeGate SIMOPS is a deterministic decision-support conflict checker. Its rules are SafeGate rules; where a rule follows a public text the app names it (for example OSHA 29 CFR 1910.252(a)(2)(iii)(B) post-hot-work fire watch, 1910.146 atmospheric testing, 1910.147 lockout/tagout, IOGP Report 577 SIMOPS controls). It supports ISO 45001:2018 clauses 6.1.2 "Hazard identification and assessment of risks and opportunities", 8.1.2 "Eliminating hazards and reducing OH&S risks" and 8.1.3 "Management of change"; it is not a compliance claim. It complements, and does not replace, certified physical LOTO and on-site gas testing.';
