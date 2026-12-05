@@ -8,6 +8,7 @@ import {
   splitIsoToDateAndTime,
 } from './timeUtils';
 import { buildPermitScopePayload, buildSaveFeedback } from './savePayload';
+import { gasRecordFeedback } from './gasReadingForm';
 
 export interface ActionFeedback {
   appearance: 'success' | 'warning' | 'error';
@@ -303,21 +304,7 @@ export function useIssuePermitController() {
       try {
         const next = (await invoke('recordGasReading', { reading })) as IssuePermitState;
         setState(next);
-        setFeedback(
-          next.gasEvaluation?.ok
-            ? {
-                appearance: 'success',
-                title: 'Atmospheric test recorded',
-                body: 'The latest reading is within the project profile limits.',
-              }
-            : {
-                appearance: 'warning',
-                title: 'Atmospheric test recorded: outside limits',
-                body:
-                  next.gasEvaluation?.blockReasons.join(' ') ||
-                  'The latest reading does not allow issuing this permit.',
-              },
-        );
+        setFeedback(gasRecordFeedback(next.gasEvaluation));
         return true;
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to record the atmospheric test.'));

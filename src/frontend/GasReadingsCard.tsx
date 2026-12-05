@@ -20,7 +20,7 @@ import {
   type ResolvedProfile,
 } from '../core';
 import { cardStyle } from './constants';
-import { buildGasReadingTakenAt, type GasReadingDraft } from './gasReadingForm';
+import { buildGasReadingTakenAt, GAS_FIELD_LABELS, type GasReadingDraft } from './gasReadingForm';
 
 interface GasReadingsCardProps {
   permit: PermitRecord;
@@ -108,7 +108,7 @@ export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
           <Stack space="space.100" key={`gas-form-${formKey}`}>
             <Inline space="space.100" shouldWrap rowSpace="space.100">
               <Stack space="space.025">
-                <Label labelFor="sg-gas-o2">1. O2 (%)</Label>
+                <Label labelFor="sg-gas-o2">{GAS_FIELD_LABELS.o2}</Label>
                 <Textfield
                   id="sg-gas-o2"
                   type="number"
@@ -118,7 +118,7 @@ export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
                 />
               </Stack>
               <Stack space="space.025">
-                <Label labelFor="sg-gas-lel">2. LEL (%)</Label>
+                <Label labelFor="sg-gas-lel">{GAS_FIELD_LABELS.lel}</Label>
                 <Textfield
                   id="sg-gas-lel"
                   type="number"
@@ -128,7 +128,7 @@ export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
                 />
               </Stack>
               <Stack space="space.025">
-                <Label labelFor="sg-gas-h2s">3. H2S (ppm)</Label>
+                <Label labelFor="sg-gas-h2s">{GAS_FIELD_LABELS.h2s}</Label>
                 <Textfield
                   id="sg-gas-h2s"
                   type="number"
@@ -138,7 +138,7 @@ export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
                 />
               </Stack>
               <Stack space="space.025">
-                <Label labelFor="sg-gas-co">3. CO (ppm)</Label>
+                <Label labelFor="sg-gas-co">{GAS_FIELD_LABELS.co}</Label>
                 <Textfield
                   id="sg-gas-co"
                   type="number"
