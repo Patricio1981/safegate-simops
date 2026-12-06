@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type {
   FacilityConfig,
   FacilityPresetId,
@@ -18,6 +18,8 @@ interface CommandBarProps {
   isLoading: boolean;
   isUpdatingConfig: boolean;
   seedingPreset: FacilityPresetId | null;
+  /** Permits in the project; the demo seeder is only prominent while there are none (T36). */
+  permitCount?: number;
   onRefresh: () => void;
   onOpenCustomizeZones: () => void;
   onChangePreset: (presetId: FacilityPresetId) => void;
@@ -38,6 +40,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   isLoading,
   isUpdatingConfig,
   seedingPreset,
+  permitCount = 0,
   onRefresh,
   onOpenCustomizeZones,
   onChangePreset,
@@ -62,6 +65,52 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     : !canAdministerProject
       ? 'Requires the Jira project Administrators role.'
       : null;
+
+  const isEmpty = permitCount === 0;
+  // Site settings start open only on an empty project (first setup); afterwards the daily view
+  // is the matrix, and the current values stay readable in the summary line.
+  const [settingsOpen, setSettingsOpen] = useState(isEmpty);
+  const startPolicyLabel =
+    settings.startWindowPolicy === 'STRICT_15M'
+      ? 'Strict 15 min'
+      : settings.startWindowPolicy === 'STRICT_30M'
+        ? 'Strict 30 min'
+        : 'Flexible start';
+  const settingsSummary = [
+    settings.presetId === 'CUSTOM' ? 'Custom topology' : settings.presetId.replace('_', ' '),
+    `${settings.bufferMinutes} min buffer`,
+    startPolicyLabel,
+    settings.allowSingleUserAdminOverride ? 'Single-user override ON' : 'Four-Eyes strict',
+  ].join(' · ');
+
+  const seeder = (
+    <div className="sg-control-group sg-control-seed">
+      <span className="sg-control-label">
+        {isEmpty ? '1-Click Demo Facility Seeder' : 'Demo data (adds sample permits)'}
+      </span>
+      <div className="sg-seed-buttons">
+        <button
+          type="button"
+          className={`sg-btn ${isEmpty ? 'sg-btn-primary' : 'sg-btn-subtle'}`}
+          disabled={adminDisabled || isCustomMode}
+          title={seedTooltip}
+          onClick={() => onSeedDemo('DATA_CENTER')}
+        >
+          {seedingPreset === 'DATA_CENTER' ? 'Seeding Data Center…' : '🖥 Load Data Center Demo'}
+        </button>
+        <button
+          type="button"
+          className="sg-btn sg-btn-subtle"
+          disabled={adminDisabled || isCustomMode}
+          title={seedTooltip}
+          onClick={() => onSeedDemo('ENERGY_PLANT')}
+        >
+          {seedingPreset === 'ENERGY_PLANT' ? 'Seeding Energy Plant…' : '⚡ Load Energy Plant Demo'}
+        </button>
+      </div>
+      {seedDisabledReason && <span className="sg-control-hint">{seedDisabledReason}</span>}
+    </div>
+  );
 
   return (
     <header className="sg-command-bar">
@@ -105,7 +154,16 @@ export const CommandBar: React.FC<CommandBarProps> = ({
         </div>
       </div>
 
-      <div className="sg-command-controls">
+      <details
+        className="sg-site-settings"
+        open={settingsOpen}
+        onToggle={(e) => setSettingsOpen((e.currentTarget as HTMLDetailsElement).open)}
+      >
+        <summary className="sg-site-settings-summary">
+          <span className="sg-site-settings-title">Site settings</span>
+          <span className="sg-site-settings-state">{settingsSummary}</span>
+        </summary>
+        <div className="sg-command-controls">
         <div className="sg-control-group">
           <label className="sg-control-label" htmlFor="sg-preset-select">
             Facility Preset
@@ -201,35 +259,11 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           <span className="sg-control-hint">{SELF_APPROVAL_DEVIATES_DISCLOSURE}</span>
         </div>
 
-        <div className="sg-control-group sg-control-seed">
-          <span className="sg-control-label">1-Click Demo Facility Seeder</span>
-          <div className="sg-seed-buttons">
-            <button
-              type="button"
-              className="sg-btn sg-btn-primary"
-              disabled={adminDisabled || isCustomMode}
-              title={seedTooltip}
-              onClick={() => onSeedDemo('DATA_CENTER')}
-            >
-              {seedingPreset === 'DATA_CENTER'
-                ? 'Seeding Data Center…'
-                : '🖥 Load Data Center Demo'}
-            </button>
-            <button
-              type="button"
-              className="sg-btn sg-btn-subtle"
-              disabled={adminDisabled || isCustomMode}
-              title={seedTooltip}
-              onClick={() => onSeedDemo('ENERGY_PLANT')}
-            >
-              {seedingPreset === 'ENERGY_PLANT'
-                ? 'Seeding Energy Plant…'
-                : '⚡ Load Energy Plant Demo'}
-            </button>
-          </div>
-          {seedDisabledReason && <span className="sg-control-hint">{seedDisabledReason}</span>}
+          {seeder}
         </div>
+      </details>
 
+      <div className="sg-command-controls sg-command-emergency">
         <div className="sg-control-group">
           <span className="sg-control-label">Site Emergency Control</span>
           <button

@@ -453,6 +453,7 @@ export const App: React.FC = () => {
         isLoading={isLoading}
         isUpdatingConfig={isUpdatingConfig}
         seedingPreset={seedingPreset}
+        permitCount={state.permits.length}
         onRefresh={loadControlRoom}
         onOpenCustomizeZones={() => {
           setCustomModalError(null);

@@ -56,7 +56,7 @@ To enforce hard server-side transition blocking backed by Forge KVS (immune to m
 2. Click the transition into active work:
    - In **Jira Software**, select **`To Do → In Progress`** (or **`All → In Progress`**).
    - In **Jira Service Management (JSM)**, select the **`Start progress`** transition.
-3. Open **Rules / Validators → Add validator → `SafeGate SIMOPS Safety Gate`**.
+3. Open **Rules / Validators → Add validator → `SafeGate SIMOPS Safety Gate`**. Attach it **only** to that one transition. The validator checks the permit on the issue, not the destination status, so on a global (`All → ...`) transition it would also fire on transitions that have nothing to do with starting work, for example a ticket already revoked back to `PENDING` while *In Progress* would be blocked from any other move too.
 4. Click **Update workflow** to publish.
 5. Verify:
    - A ticket with a `PENDING`, `PROHIBITED`, or expired permit is **blocked** from moving to *In Progress*.
@@ -108,6 +108,14 @@ All labels below are the literal button and field names rendered by SafeGate.
 4. **Parameter profile:** in the Control Room, **View Profile** shows each parameter with its source (or "SafeGate default"). Project administrators can change a value with **Adjust** (never past the floor, the published limit; the table marks each value as stricter or looser than the reference) or **Reset** it; every change is written to the configuration audit log.
 5. **CSV exports:** in the Control Room audit panel, **Export Permit Register (CSV)** and **Export Audit Log (CSV)** download spreadsheet-safe files (formula-injection guarded).
 6. **Printable field copy:** open a permit in the Control Room drawer and click **Print Field Copy**. Non-live permits print with a VOID banner.
+
+## 7b. Handing a Permit to the Issuing Authority (v3.8.0)
+
+On a `PENDING` permit, the issue panel shows **Issuing Authority (Four-Eyes)**. Pick a Jira user in the user picker and press **Notify Issuing Authority**: SafeGate adds a comment on the issue that mentions that user, and Jira sends the notification. The requester and any scope editor are refused, and so is a user who cannot open the issue. SafeGate sends nothing by itself and runs no schedule.
+
+## 7c. Larger Sites and Day View (v3.8.0)
+
+Custom facilities support up to **16 zones**; a level with more than four zones wraps into several rows on the map. The matrix has an **8 h** view (30-minute slots) and a **24 h** view (one-hour slots, panned 6 h at a time).
 
 ## 8. Known Limitations Relevant to Judges
 

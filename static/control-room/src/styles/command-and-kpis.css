@@ -599,3 +599,41 @@
   color: var(--sg-ink-secondary);
 }
 
+
+/* v3.8.0 (T36): site settings are collapsible; the daily view is the matrix, not the setup */
+.sg-site-settings {
+  border-top: 1px solid var(--sg-border);
+  padding-top: 8px;
+}
+
+.sg-site-settings-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  font-size: 12.5px;
+  padding: 2px 0 6px;
+}
+
+.sg-site-settings-summary:focus-visible {
+  outline: 2px solid var(--sg-focus, #4c9aff);
+  outline-offset: 2px;
+}
+
+.sg-site-settings-title {
+  font-weight: 600;
+  color: var(--sg-ink);
+}
+
+.sg-site-settings-state {
+  color: var(--sg-ink-secondary);
+}
+
+.sg-site-settings > .sg-command-controls {
+  border-top: none;
+}
+
+.sg-command-emergency {
+  margin-top: 4px;
+}
