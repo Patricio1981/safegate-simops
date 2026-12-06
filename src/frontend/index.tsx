@@ -15,6 +15,7 @@ import { IssuePanelHeader } from './IssuePanelHeader';
 import { PermitScopeEditor } from './PermitScopeEditor';
 import { PermitSummary } from './PermitSummary';
 import { GasReadingsCard } from './GasReadingsCard';
+import { IssuingAuthorityCard } from './IssuingAuthorityCard';
 import { SafetyGateChecklist } from './SafetyGateChecklist';
 import { SafeWindowSuggestions } from './SafeWindowSuggestions';
 import { formatSuggestedScope } from './savePayload';
@@ -52,6 +53,7 @@ const App = () => {
     handleCancelPermit,
     handleClosePermit,
     handleRecordGasReading,
+    handleNotifyIssuingAuthority,
     handleCloneCancelledPermit,
     toggleChecklistItem,
   } = controller;
@@ -292,6 +294,14 @@ const App = () => {
             onRecord={handleRecordGasReading}
           />
         )}
+
+      {state.isConfigured && permit && permit.status === 'PENDING' && (
+        <IssuingAuthorityCard
+          permit={permit}
+          busyAction={busyAction}
+          onNotify={handleNotifyIssuingAuthority}
+        />
+      )}
 
       {state.isConfigured && permit && evaluation && permit.status !== 'CANCELLED' && (
         <SafetyGateChecklist
