@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  compareToReference,
   PROFILE_FIXED_LOGIC,
   PROFILE_NAME,
   US_REFERENCE_FIXED_VALUES,
@@ -35,7 +36,9 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
   const [expanded, setExpanded] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const changedCount = US_REFERENCE_PARAMETERS.filter((d) => profile[d.id] !== d.defaultValue).length;
+  const comparisons = US_REFERENCE_PARAMETERS.map((d) => compareToReference(d.id, profile[d.id]));
+  const stricterCount = comparisons.filter((c) => c === 'STRICTER').length;
+  const looserCount = comparisons.filter((c) => c === 'LOOSER').length;
   const draftNumber = Number(draft.replace(',', '.'));
   const draftError =
     editingId && draft.trim() !== ''
@@ -49,11 +52,11 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
           <h2 className="sg-panel-title">Parameter Profile</h2>
           <p className="sg-panel-subtitle">
             {PROFILE_NAME}.{' '}
-            {changedCount === 0
+            {stricterCount + looserCount === 0
               ? 'All values are the reference defaults.'
-              : `${changedCount} value(s) made stricter for this project.`}{' '}
-            Values can only be made stricter than the floor; every change is audited. Not a
-            compliance claim.
+              : `Changed from the reference: ${stricterCount} stricter, ${looserCount} looser (still within the floor).`}{' '}
+            Values can never go past the floor (the published limit); every change is audited. Not
+            a compliance claim.
           </p>
         </div>
         <button
@@ -81,7 +84,8 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
             <tbody>
               {US_REFERENCE_PARAMETERS.map((def) => {
                 const isEditing = editingId === def.id;
-                const changed = profile[def.id] !== def.defaultValue;
+                const comparison = compareToReference(def.id, profile[def.id]);
+                const changed = comparison !== 'DEFAULT';
                 return (
                   <tr key={def.id}>
                     <td>{def.label}</td>
@@ -106,7 +110,14 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
                       ) : (
                         <>
                           {profile[def.id]} {def.unit}
-                          {changed && <span className="sg-pill sg-pill-neutral sg-pill-xs">stricter</span>}
+                          {comparison === 'STRICTER' && (
+                            <span className="sg-pill sg-pill-neutral sg-pill-xs">stricter than reference</span>
+                          )}
+                          {comparison === 'LOOSER' && (
+                            <span className="sg-pill sg-pill-warning sg-pill-xs">
+                              looser than reference, within floor
+                            </span>
+                          )}
                         </>
                       )}
                       {isEditing && draftError && <div className="sg-error-inline">{draftError}</div>}
@@ -155,7 +166,7 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
                                 setDraft(String(profile[def.id]));
                               }}
                             >
-                              Make stricter
+                              Adjust
                             </button>
                             {changed && (
                               <>

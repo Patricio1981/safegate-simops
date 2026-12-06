@@ -227,6 +227,18 @@ export function validateParameterValue(
   return null;
 }
 
+/**
+ * How a project value compares with the US reference default (v3.7.1, G1). Values between the
+ * default and the floor are allowed but are LOOSER than the reference, so the UI must not call
+ * them "stricter".
+ */
+export function compareToReference(id: string, value: number): 'DEFAULT' | 'STRICTER' | 'LOOSER' {
+  const def = getParameterDefinition(id);
+  if (!def || value === def.defaultValue) return 'DEFAULT';
+  const tighter = def.stricter === 'LOWER' ? value < def.defaultValue : value > def.defaultValue;
+  return tighter ? 'STRICTER' : 'LOOSER';
+}
+
 export function defaultProfile(): ResolvedProfile {
   const out = {} as ResolvedProfile;
   for (const def of US_REFERENCE_PARAMETERS) out[def.id] = def.defaultValue;

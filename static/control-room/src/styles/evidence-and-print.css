@@ -162,3 +162,11 @@
     font-size: 9pt;
   }
 }
+
+/* v3.7.1 G2: a validation message must wrap inside its cell, never widen the table */
+.sg-profile-table td .sg-error-inline {
+  white-space: normal;
+  font-family: inherit;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+}

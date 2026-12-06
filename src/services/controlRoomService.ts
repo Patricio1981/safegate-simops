@@ -618,6 +618,9 @@ export async function updateCustomFacility(
   return controlRoom;
 }
 
+/** Jira syncs run at most this many at a time during an Emergency Stop (T08). */
+export const EMERGENCY_STOP_SYNC_CONCURRENCY = 5;
+
 export async function triggerEmergencyStop(
   input: {
     projectKey: string;
@@ -667,6 +670,10 @@ export async function triggerEmergencyStop(
   };
   await saveEmergencyStopState(normalizedProjectKey, emergencyStop, storage);
 
+  // T08 (v3.7.1): storage writes run first and in series (fast, and every permit is PENDING
+  // before any Jira call); the slow Jira comment/label syncs then run in bounded parallel batches
+  // so ~20 permits fit inside one Forge invocation.
+  const pendingSyncs: Array<() => Promise<unknown>> = [];
   try {
     for (const permit of issuedPermits) {
       const revokedPermit: PermitRecord = {
@@ -686,19 +693,24 @@ export async function triggerEmergencyStop(
         const postEval = evaluatePermit(revokedPermit, latestPermits, facility, {
           bufferMinutes: settings.bufferMinutes,
         });
-        await jira
-          .syncPermitState(permit.issueKey, revokedPermit, postEval, {
-            auditEvent: 'REVOKED',
-            actorName: actorLabel,
-            zoneName: zoneNameById.get(permit.zoneId),
-            note: `Permit REVOKED — Emergency Stop: ${reason}`,
-          })
-          .catch(() => undefined);
+        pendingSyncs.push(() =>
+          jira
+            .syncPermitState(permit.issueKey, revokedPermit, postEval, {
+              auditEvent: 'REVOKED',
+              actorName: actorLabel,
+              zoneName: zoneNameById.get(permit.zoneId),
+              note: `Permit REVOKED — Emergency Stop: ${reason}`,
+            })
+            .catch(() => undefined),
+        );
       }
     }
   } finally {
     emergencyStop.revokedIssueKeys = [...revokedIssueKeys];
     await saveEmergencyStopState(normalizedProjectKey, emergencyStop, storage);
+  }
+  for (let i = 0; i < pendingSyncs.length; i += EMERGENCY_STOP_SYNC_CONCURRENCY) {
+    await Promise.all(pendingSyncs.slice(i, i + EMERGENCY_STOP_SYNC_CONCURRENCY).map((run) => run()));
   }
 
   await appendConfigAuditEntry(
