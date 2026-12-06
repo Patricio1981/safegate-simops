@@ -90,6 +90,10 @@ export interface JiraSyncAdapter {
   ): Promise<JiraSyncResult>;
   resolveDefaultIssueTypeId(projectKey: string): Promise<string | null>;
   createIssue(input: CreateJiraIssueInput): Promise<{ issueKey: string } | null>;
+  /** Posts an ADF comment as the current user (mentions trigger Jira's own notification). */
+  postIssueComment?(issueKey: string, body: Record<string, unknown>): Promise<{ ok: boolean; status: number }>;
+  /** Whether a given user can open the issue; null when Jira cannot tell us. */
+  userCanBrowseIssue?(issueKey: string, accountId: string): Promise<boolean | null>;
 }
 
 /** Shown when no display name can be resolved. Never contains the raw Jira accountId. */
@@ -710,6 +714,38 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
 
       const created = (await createRes.json()) as { key?: string };
       return created.key ? { issueKey: created.key } : null;
+    } catch {
+      return null;
+    }
+  },
+  async postIssueComment(
+    issueKey: string,
+    body: Record<string, unknown>,
+  ): Promise<{ ok: boolean; status: number }> {
+    try {
+      const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body }),
+      });
+      return { ok: res.ok, status: res.status };
+    } catch {
+      return { ok: false, status: 0 };
+    }
+  },
+
+  async userCanBrowseIssue(issueKey: string, accountId: string): Promise<boolean | null> {
+    try {
+      // Returns the user when they hold BROWSE_PROJECTS on the issue; [] when they do not.
+      const res = await api
+        .asApp()
+        .requestJira(
+          route`/rest/api/3/user/permission/search?permissions=BROWSE_PROJECTS&issueKey=${issueKey}&accountId=${accountId}&maxResults=1`,
+          { headers: { Accept: 'application/json' } },
+        );
+      if (!res.ok) return null;
+      const users = (await res.json()) as Array<{ accountId?: string }>;
+      return Array.isArray(users) ? users.some((u) => u.accountId === accountId) : null;
     } catch {
       return null;
     }

@@ -129,6 +129,15 @@ export interface PermitRecord {
   closedAt?: string;
   closedByDisplayName?: string;
   closeNote?: string;
+  /**
+   * Four-Eyes hand-off (v3.8.0, T23): the second Jira user asked to issue this permit. Shown with
+   * the Jira User component (name, never the raw accountId). Cleared when the scope changes.
+   */
+  issuingAuthorityRequest?: {
+    accountId: string;
+    requestedAt: string;
+    requestedByDisplayName?: string;
+  };
 }
 
 export interface GasReadingRecord {

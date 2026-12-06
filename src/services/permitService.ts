@@ -37,6 +37,7 @@ export { saveChecklistProgress, savePermitParameters } from './savePermit';
 export { approveAndIssuePermit } from './issuePermit';
 export { applySafeWindow } from './rescheduling';
 export { cancelPermit } from './cancelPermit';
+export { buildIssuingAuthorityComment, notifyIssuingAuthority } from './issuingAuthority';
 export {
   closePermit,
   getConfigAuditExport,

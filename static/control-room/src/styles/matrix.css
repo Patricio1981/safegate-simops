@@ -352,6 +352,18 @@
   grid-template-columns: repeat(16, minmax(0, 1fr));
 }
 
+/* v3.8.0 (T35): 24-hour day view, 24 x 60-min columns */
+.sg-matrix-scale-24h .sg-timeline-grid {
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+}
+
+/* Narrow 1-hour columns: keep key + badge, drop the long text lines */
+.sg-matrix-scale-24h .sg-bar-title,
+.sg-matrix-scale-24h .sg-bar-meta,
+.sg-matrix-scale-24h .sg-buffer-label {
+  display: none;
+}
+
 .sg-timeline-head {
   height: 36px;
 }
@@ -667,6 +679,15 @@
 .sg-col-start-14 { grid-column-start: 14; }
 .sg-col-start-15 { grid-column-start: 15; }
 .sg-col-start-16 { grid-column-start: 16; }
+.sg-col-start-17 { grid-column-start: 17; }
+.sg-col-start-18 { grid-column-start: 18; }
+.sg-col-start-19 { grid-column-start: 19; }
+.sg-col-start-20 { grid-column-start: 20; }
+.sg-col-start-21 { grid-column-start: 21; }
+.sg-col-start-22 { grid-column-start: 22; }
+.sg-col-start-23 { grid-column-start: 23; }
+.sg-col-start-24 { grid-column-start: 24; }
+.sg-col-start-25 { grid-column-start: 25; }
 
 .sg-col-span-1 { grid-column-end: span 1; }
 .sg-col-span-2 { grid-column-end: span 2; }
@@ -684,4 +705,12 @@
 .sg-col-span-14 { grid-column-end: span 14; }
 .sg-col-span-15 { grid-column-end: span 15; }
 .sg-col-span-16 { grid-column-end: span 16; }
+.sg-col-span-17 { grid-column-end: span 17; }
+.sg-col-span-18 { grid-column-end: span 18; }
+.sg-col-span-19 { grid-column-end: span 19; }
+.sg-col-span-20 { grid-column-end: span 20; }
+.sg-col-span-21 { grid-column-end: span 21; }
+.sg-col-span-22 { grid-column-end: span 22; }
+.sg-col-span-23 { grid-column-end: span 23; }
+.sg-col-span-24 { grid-column-end: span 24; }
 

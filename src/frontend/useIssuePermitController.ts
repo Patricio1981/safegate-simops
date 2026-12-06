@@ -316,6 +316,33 @@ export function useIssuePermitController() {
     [state],
   );
 
+  const handleNotifyIssuingAuthority = useCallback(
+    async (issuingAuthorityAccountId: string): Promise<boolean> => {
+      if (!state) return false;
+      setBusyAction('notify');
+      setFeedback(null);
+      setError(null);
+      try {
+        const next = (await invoke('notifyIssuingAuthority', {
+          issuingAuthorityAccountId,
+        })) as IssuePermitState;
+        setState(next);
+        setFeedback({
+          appearance: 'success',
+          title: 'Issuing Authority notified',
+          body: 'SafeGate added a Jira comment that mentions them. Jira sends the notification.',
+        });
+        return true;
+      } catch (err) {
+        setError(cleanBridgeErrorMessage(err, 'Failed to notify the Issuing Authority.'));
+        return false;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [state],
+  );
+
   const handleClosePermit = useCallback(
     async (note: string) => {
       if (!state) return;
@@ -426,6 +453,7 @@ export function useIssuePermitController() {
     handleCancelPermit,
     handleClosePermit,
     handleRecordGasReading,
+    handleNotifyIssuingAuthority,
     handleCloneCancelledPermit,
     toggleChecklistItem,
   };

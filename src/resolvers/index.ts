@@ -10,6 +10,7 @@ import {
   getConfigAuditExport,
   getControlRoomState,
   getIssuePermitState,
+  notifyIssuingAuthority,
   recordGasReading,
   saveChecklistProgress,
   savePermitParameters,
@@ -252,6 +253,26 @@ resolver.define('recordGasReading', async (req) => {
       detectorId: typeof r.detectorId === 'string' ? boundedString(r.detectorId, 60) : '',
       testerName: typeof r.testerName === 'string' ? boundedString(r.testerName, 80) : '',
     },
+  });
+});
+
+resolver.define('notifyIssuingAuthority', async (req) => {
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
+  if (!issueKey || !projectKey) {
+    throw new Error('Missing Jira issueKey or projectKey.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to notify an Issuing Authority.');
+  }
+  const p = (req.payload ?? {}) as { issuingAuthorityAccountId?: unknown };
+  return notifyIssuingAuthority({
+    issueKey,
+    projectKey,
+    actorAccountId: accountId,
+    issuingAuthorityAccountId:
+      typeof p.issuingAuthorityAccountId === 'string'
+        ? boundedString(p.issuingAuthorityAccountId, 128)
+        : '',
   });
 });
 

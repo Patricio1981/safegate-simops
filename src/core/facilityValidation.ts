@@ -8,7 +8,7 @@ import {
   ZoneNode,
 } from './types';
 
-export const MAX_CUSTOM_ZONES = 12;
+export const MAX_CUSTOM_ZONES = 16;
 export const MAX_FACILITY_NAME_LENGTH = 80;
 export const MAX_ZONE_NAME_LENGTH = 60;
 export const MAX_RESTRICTION_REASON_LENGTH = 300;
@@ -54,7 +54,7 @@ export function slugifyZoneId(rawName: string): string {
 
 /**
  * Pure deterministic validator and normalizer for CUSTOM facility topologies.
- * - Enforces max 12 zones, strict ID format, unique IDs, and field length bounds.
+ * - Enforces max 16 zones, strict ID format, unique IDs, and field length bounds.
  * - Rejects self-references, unknown zone references, and vertical cycles.
  * - Auto-symmetrizes adjacentZones and zonesBelow/zonesAbove pairs.
  * - Blocks deleting any zone referenced by active (ISSUED or PENDING) permits.

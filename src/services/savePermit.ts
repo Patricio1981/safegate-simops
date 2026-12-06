@@ -159,6 +159,12 @@ export async function savePermitParameters(
       : input.isolationReference !== undefined
         ? boundedString(input.isolationReference, 300) || undefined
         : existing?.isolationReference,
+    // The Four-Eyes hand-off request stays while the permit waits; a scope change or an issued
+    // permit no longer needs it.
+    issuingAuthorityRequest:
+      invalidatePhysicalVerifications || nextStatus !== 'PENDING'
+        ? undefined
+        : existing?.issuingAuthorityRequest,
     assignee: jiraIssue.assigneeDisplayName ?? existing?.assignee,
     team:
       input.team !== undefined

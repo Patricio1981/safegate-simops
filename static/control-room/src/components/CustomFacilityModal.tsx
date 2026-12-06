@@ -7,6 +7,7 @@ import type {
   ZoneNode,
 } from '../types';
 import { useModalKeyboard } from '../useModalKeyboard';
+import { MAX_CUSTOM_ZONES } from '../../../../src/core/facilityValidation';
 
 const ALL_HAZARDS: HazardClass[] = [
   'HOT_WORK',
@@ -18,7 +19,8 @@ const ALL_HAZARDS: HazardClass[] = [
 ];
 
 const LEVELS: Array<ZoneNode['level']> = ['ROOF', 'ELEVATED', 'GROUND', 'ISOLATED'];
-const MAX_ZONES = 12;
+// Single source of truth with the server-side validator (16 since v3.8.0).
+const MAX_ZONES = MAX_CUSTOM_ZONES;
 
 interface EditableZoneRow extends ZoneNode {
   _uid: string;
