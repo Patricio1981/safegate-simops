@@ -136,7 +136,7 @@ describe('validateFacilityConfig — deterministic CUSTOM topology validator', (
     }
   });
 
-  it('rejects more than 12 zones, duplicate IDs, invalid IDs, and overlong names/reasons', () => {
+  it('rejects more than MAX_CUSTOM_ZONES zones, duplicate IDs, invalid IDs, and overlong names/reasons', () => {
     const tooManyZones = Array.from({ length: MAX_CUSTOM_ZONES + 1 }, (_, i) => ({
       id: `ZONE_${i + 1}`,
       name: `Zone ${i + 1}`,
@@ -145,7 +145,7 @@ describe('validateFacilityConfig — deterministic CUSTOM topology validator', (
     const resMany = validateFacilityConfig({ name: 'Big Site', zones: tooManyZones });
     expect(resMany.valid).toBe(false);
     if (!resMany.valid) {
-      expect(resMany.errors.some((e) => /at most 12 zones/i.test(e))).toBe(true);
+      expect(resMany.errors.some((e) => e.includes(`at most ${MAX_CUSTOM_ZONES} zones`))).toBe(true);
     }
 
     const resDup = validateFacilityConfig({
@@ -254,7 +254,7 @@ describe('validateFacilityConfig — deterministic CUSTOM topology validator', (
     });
     expect(res.valid).toBe(false);
     if (!res.valid) {
-      expect(res.errors.some((e) => /adjacentZones list supports at most 12 entries/i.test(e))).toBe(
+      expect(res.errors.some((e) => e.includes(`adjacentZones list supports at most ${MAX_CUSTOM_ZONES} entries`))).toBe(
         true,
       );
     }

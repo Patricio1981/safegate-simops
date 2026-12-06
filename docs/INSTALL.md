@@ -93,7 +93,7 @@ All MCP calls are **100% read-only** (`readOnlyHint: true`, `destructiveHint: fa
 ## 6. Optional: Customize Your Own Site Topology (`CUSTOM`)
 
 1. In the **SafeGate Control Room** (as a Jira Project Administrator), click **⚙ Customize Zones**.
-2. Choose **Start from Preset** (`DATA_CENTER` or `ENERGY_PLANT`), rename the facility (e.g., `Hospital Wing Renovation`), and edit zone names, elevation levels (`ROOF`, `ELEVATED`, `GROUND`, `ISOLATED`), horizontal adjacencies, vertical `Zones Directly Below` links, or intrinsic zone restrictions (up to 12 zones).
+2. Choose **Start from Preset** (`DATA_CENTER` or `ENERGY_PLANT`), rename the facility (e.g., `Hospital Wing Renovation`), and edit zone names, elevation levels (`ROOF`, `ELEVATED`, `GROUND`, `ISOLATED`), horizontal adjacencies, vertical `Zones Directly Below` links, or intrinsic zone restrictions (up to 16 zones).
 3. Click **Save Custom Topology**. SafeGate deterministically symmetrizes links, rejects cycles/self-references, blocks deleting zones with active `ISSUED`/`PENDING` permits, auto-revokes any `ISSUED` permit invalidated by new conflicts, and propagates the custom topology immediately to the Issue Panel, Workflow Validator, and all 3 MCP tools.
 
 ---

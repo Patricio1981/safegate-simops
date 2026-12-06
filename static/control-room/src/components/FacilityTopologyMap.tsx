@@ -7,6 +7,16 @@ import type {
   ZoneNode,
 } from '../types';
 import { getPermitCountsAsLive } from '../utils';
+import {
+  computeTopologyLayout,
+  MAP_SVG_WIDTH as SVG_WIDTH,
+  maxNameCharsForWidth,
+  pairKeyOf,
+  truncateText,
+  type NodeGeometry,
+} from '../topologyLayout';
+
+const LEFT_RAIL_W = 86;
 
 interface FacilityTopologyMapProps {
   facility: FacilityConfig;
@@ -17,8 +27,6 @@ interface FacilityTopologyMapProps {
   onSelectZone: (zoneId: string | null) => void;
 }
 
-const LEVEL_ORDER: ZoneNode['level'][] = ['ROOF', 'ELEVATED', 'GROUND', 'ISOLATED'];
-
 const LEVEL_LABELS: Record<ZoneNode['level'], string> = {
   ROOF: 'ROOF',
   ELEVATED: 'ELEVATED',
@@ -27,15 +35,9 @@ const LEVEL_LABELS: Record<ZoneNode['level'], string> = {
 };
 
 type ZoneTone = 'prohibited' | 'restricted' | 'clear' | 'idle';
+type EdgeSeverity = 'prohibited' | 'restricted' | 'clear';
 
-interface NodeLayout {
-  zone: ZoneNode;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  cx: number;
-  cy: number;
+interface NodeLayout extends NodeGeometry {
   tone: ZoneTone;
   permitCount: number;
   isRedZone: boolean;
@@ -44,24 +46,8 @@ interface NodeLayout {
 interface ConnectorEdge {
   key: string;
   kind: 'vertical' | 'adjacent';
-  severity: 'prohibited' | 'restricted' | 'clear';
-  from: NodeLayout;
-  to: NodeLayout;
-}
-
-const SVG_WIDTH = 880;
-const LEFT_RAIL_W = 86;
-const PAD_RIGHT = 18;
-const TIER_HEIGHT = 96;
-const TIER_GAP = 22;
-const TOP_PAD = 14;
-const BOTTOM_PAD = 14;
-const NODE_H = 68;
-const NODE_GAP_X = 20;
-
-function truncate(text: string, maxLen: number): string {
-  if (text.length <= maxLen) return text;
-  return `${text.slice(0, maxLen - 1)}…`;
+  severity: EdgeSeverity;
+  d: string;
 }
 
 export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
@@ -88,64 +74,26 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
   }, [activePermits]);
 
   const { tiers, nodes, edges, svgHeight } = useMemo(() => {
-    const activeLevels = LEVEL_ORDER.filter((lvl) =>
-      facility.zones.some((z) => z.level === lvl),
-    );
+    // Geometry is pure and unit-tested (topologyLayout.ts); this memo only adds live status.
+    const layout = computeTopologyLayout(facility.zones);
 
-    const tierMeta = activeLevels.map((level, tierIdx) => ({
-      level,
-      y: TOP_PAD + tierIdx * (TIER_HEIGHT + TIER_GAP),
-      zones: facility.zones.filter((z) => z.level === level),
-    }));
-
-    const contentWidth = SVG_WIDTH - LEFT_RAIL_W - PAD_RIGHT - 16;
-    const nodeMap = new Map<string, NodeLayout>();
-    const layoutNodes: NodeLayout[] = [];
-
-    for (const tier of tierMeta) {
-      const count = tier.zones.length;
-      const maxCardW = 246;
-      const computedW = Math.min(
-        maxCardW,
-        Math.floor((contentWidth - Math.max(0, count - 1) * NODE_GAP_X) / Math.max(1, count)),
-      );
-      const totalRowW = count * computedW + Math.max(0, count - 1) * NODE_GAP_X;
-      const startX = LEFT_RAIL_W + 8 + Math.floor((contentWidth - totalRowW) / 2);
-      const nodeY = tier.y + Math.floor((TIER_HEIGHT - NODE_H) / 2);
-
-      tier.zones.forEach((zone, idx) => {
-        const zonePermits = activePermits.filter((p) => p.zoneId === zone.id);
-        const isRedZone = redZoneSet.has(zone.id);
-        let tone: ZoneTone = 'idle';
-        if (isRedZone) {
-          tone = 'prohibited';
-        } else if (zonePermits.length > 0) {
-          const hasProhibited = zonePermits.some(
-            (p) => evaluations[p.issueKey]?.simopsStatus === 'PROHIBITED',
-          );
-          const hasRestricted = zonePermits.some(
-            (p) => evaluations[p.issueKey]?.simopsStatus === 'RESTRICTED',
-          );
-          tone = hasProhibited ? 'prohibited' : hasRestricted ? 'restricted' : 'clear';
-        }
-
-        const x = startX + idx * (computedW + NODE_GAP_X);
-        const layout: NodeLayout = {
-          zone,
-          x,
-          y: nodeY,
-          w: computedW,
-          h: NODE_H,
-          cx: x + computedW / 2,
-          cy: nodeY + NODE_H / 2,
-          tone,
-          permitCount: zonePermits.length,
-          isRedZone,
-        };
-        nodeMap.set(zone.id, layout);
-        layoutNodes.push(layout);
-      });
-    }
+    const layoutNodes: NodeLayout[] = layout.nodes.map((geo) => {
+      const zonePermits = activePermits.filter((p) => p.zoneId === geo.zone.id);
+      const isRedZone = redZoneSet.has(geo.zone.id);
+      let tone: ZoneTone = 'idle';
+      if (isRedZone) {
+        tone = 'prohibited';
+      } else if (zonePermits.length > 0) {
+        const hasProhibited = zonePermits.some(
+          (p) => evaluations[p.issueKey]?.simopsStatus === 'PROHIBITED',
+        );
+        const hasRestricted = zonePermits.some(
+          (p) => evaluations[p.issueKey]?.simopsStatus === 'RESTRICTED',
+        );
+        tone = hasProhibited ? 'prohibited' : hasRestricted ? 'restricted' : 'clear';
+      }
+      return { ...geo, tone, permitCount: zonePermits.length, isRedZone };
+    });
 
     // Index active conflict severity between pairs of zones
     const pairSeverity = new Map<string, 'prohibited' | 'restricted'>();
@@ -153,7 +101,7 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
       const zA = permitZoneByKey.get(conflict.permitA);
       const zB = permitZoneByKey.get(conflict.permitB);
       if (!zA || !zB || zA === zB) continue;
-      const key = [zA, zB].sort().join('::');
+      const key = pairKeyOf(zA, zB);
       const next: 'prohibited' | 'restricted' =
         conflict.severity === 'PROHIBITED' ? 'prohibited' : 'restricted';
       if (pairSeverity.get(key) !== 'prohibited') {
@@ -161,46 +109,27 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
       }
     }
 
-    const layoutEdges: ConnectorEdge[] = [];
-    const seenAdjacent = new Set<string>();
+    const layoutEdges: ConnectorEdge[] = [
+      ...layout.verticalPaths.map((p) => ({
+        key: `v-${p.fromId}-${p.toId}`,
+        kind: 'vertical' as const,
+        severity: (pairSeverity.get(p.pairKey) ?? 'clear') as EdgeSeverity,
+        d: p.d,
+      })),
+      ...layout.adjacentPaths.map((p) => ({
+        key: `a-${p.pairKey}`,
+        kind: 'adjacent' as const,
+        severity: (pairSeverity.get(p.pairKey) ?? 'clear') as EdgeSeverity,
+        d: p.d,
+      })),
+    ];
 
-    for (const node of layoutNodes) {
-      for (const belowId of node.zone.zonesBelow) {
-        const target = nodeMap.get(belowId);
-        if (!target) continue;
-        const pairKey = [node.zone.id, target.zone.id].sort().join('::');
-        layoutEdges.push({
-          key: `v-${node.zone.id}-${target.zone.id}`,
-          kind: 'vertical',
-          severity: pairSeverity.get(pairKey) ?? 'clear',
-          from: node,
-          to: target,
-        });
-      }
-
-      for (const adjId of node.zone.adjacentZones) {
-        const pairKey = [node.zone.id, adjId].sort().join('::');
-        if (seenAdjacent.has(pairKey)) continue;
-        seenAdjacent.add(pairKey);
-        const target = nodeMap.get(adjId);
-        if (!target) continue;
-        layoutEdges.push({
-          key: `a-${pairKey}`,
-          kind: 'adjacent',
-          severity: pairSeverity.get(pairKey) ?? 'clear',
-          from: node,
-          to: target,
-        });
-      }
-    }
-
-    const height =
-      TOP_PAD +
-      activeLevels.length * TIER_HEIGHT +
-      Math.max(0, activeLevels.length - 1) * TIER_GAP +
-      BOTTOM_PAD;
-
-    return { tiers: tierMeta, nodes: layoutNodes, edges: layoutEdges, svgHeight: height };
+    return {
+      tiers: layout.tiers,
+      nodes: layoutNodes,
+      edges: layoutEdges,
+      svgHeight: layout.svgHeight,
+    };
   }, [facility.zones, activePermits, evaluations, briefing.activeConflicts, permitZoneByKey, redZoneSet]);
 
   const verticalConflicts = briefing.activeConflicts.filter(
@@ -292,13 +221,13 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
                 x={8}
                 y={tier.y}
                 width={SVG_WIDTH - 16}
-                height={TIER_HEIGHT}
+                height={tier.height}
                 rx={10}
                 className={`sg-topo-tier sg-topo-tier-${tier.level.toLowerCase()}`}
               />
               <text
                 x={LEFT_RAIL_W / 2 + 4}
-                y={tier.y + TIER_HEIGHT / 2 + 4}
+                y={tier.y + tier.height / 2 + 4}
                 textAnchor="middle"
                 className="sg-topo-tier-label"
               >
@@ -308,43 +237,25 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
           ))}
 
           {/* Spatial connectors (drawn behind nodes) */}
-          {edges.map((edge) => {
-            if (edge.kind === 'vertical') {
-              const x1 = edge.from.cx;
-              const y1 = edge.from.y + edge.from.h;
-              const x2 = edge.to.cx;
-              const y2 = edge.to.y - 3;
-              const midY = (y1 + y2) / 2;
-              const pathD = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
-              return (
-                <path
-                  key={edge.key}
-                  d={pathD}
-                  fill="none"
-                  className={`sg-topo-edge-vertical sg-topo-edge-${edge.severity}`}
-                  markerEnd={`url(#sg-arrow-${edge.severity})`}
-                />
-              );
-            }
-
-            // Horizontal adjacency connector
-            const leftNode = edge.from.cx <= edge.to.cx ? edge.from : edge.to;
-            const rightNode = edge.from.cx <= edge.to.cx ? edge.to : edge.from;
-            const x1 = leftNode.x + leftNode.w;
-            const y1 = leftNode.cy;
-            const x2 = rightNode.x;
-            const y2 = rightNode.cy;
-            return (
-              <line
+          {edges.map((edge) =>
+            edge.kind === 'vertical' ? (
+              <path
                 key={edge.key}
-                x1={x1}
-                y1={y1}
-                x2={x2}
-                y2={y2}
+                d={edge.d}
+                fill="none"
+                className={`sg-topo-edge-vertical sg-topo-edge-${edge.severity}`}
+                markerEnd={`url(#sg-arrow-${edge.severity})`}
+              />
+            ) : (
+              // Adjacency: straight on the same row, curved between rows of a wrapped level.
+              <path
+                key={edge.key}
+                d={edge.d}
+                fill="none"
                 className={`sg-topo-edge-adjacent sg-topo-edge-${edge.severity}`}
               />
-            );
-          })}
+            ),
+          )}
 
           {/* Zone nodes */}
           {nodes.map((node) => {
@@ -386,6 +297,7 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
                   }
                 }}
               >
+                <title>{`${node.zone.name} (${node.zone.id})`}</title>
                 <rect
                   x={node.x}
                   y={node.y}
@@ -403,7 +315,7 @@ export const FacilityTopologyMap: React.FC<FacilityTopologyMapProps> = ({
                   className="sg-topo-node-accent"
                 />
                 <text x={node.x + 14} y={node.y + 22} className="sg-topo-node-name">
-                  {truncate(node.zone.name, node.w < 200 ? 22 : 28)}
+                  {truncateText(node.zone.name, maxNameCharsForWidth(node.w))}
                 </text>
                 <text x={node.x + 14} y={node.y + 39} className="sg-topo-node-id">
                   {node.zone.id}

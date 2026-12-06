@@ -14,60 +14,18 @@ import {
   HAZARD_SHORT_LABELS,
   packZoneLanes,
   placePermitOnTimeline,
-  SLOT_DURATION_MS,
-  TIMELINE_SLOTS,
 } from '../utils';
-
-type MatrixFilterId =
-  | 'ALL'
-  | 'BLOCKED'
-  | 'RESTRICTED'
-  | 'HOT_WORK'
-  | 'ELECTRICAL_LOTO'
-  | 'FLAMMABLE_LINE'
-  | 'VERTICAL';
-
-interface FilterOption {
-  id: MatrixFilterId;
-  label: string;
-}
-
-const MATRIX_FILTERS: FilterOption[] = [
-  { id: 'ALL', label: 'All Permits' },
-  { id: 'BLOCKED', label: 'Blocked' },
-  { id: 'RESTRICTED', label: 'Restricted' },
-  { id: 'HOT_WORK', label: 'Hot Work' },
-  { id: 'ELECTRICAL_LOTO', label: 'LOTO' },
-  { id: 'FLAMMABLE_LINE', label: 'Flammable' },
-  { id: 'VERTICAL', label: 'Vertical Drop' },
-];
-
-function matchesMatrixFilter(
-  permit: PermitRecord,
-  evaluation: PermitEvaluationResult | undefined,
-  filter: MatrixFilterId,
-): boolean {
-  switch (filter) {
-    case 'ALL':
-      return true;
-    case 'BLOCKED':
-      return evaluation?.simopsStatus === 'PROHIBITED';
-    case 'RESTRICTED':
-      return evaluation?.simopsStatus === 'RESTRICTED';
-    case 'HOT_WORK':
-      return permit.hazards.includes('HOT_WORK');
-    case 'ELECTRICAL_LOTO':
-      return permit.hazards.includes('ELECTRICAL_LOTO');
-    case 'FLAMMABLE_LINE':
-      return permit.hazards.includes('FLAMMABLE_LINE');
-    case 'VERTICAL':
-      return Boolean(
-        evaluation?.conflicts.some(
-          (c) => c.relation === 'VERTICAL_ABOVE' || c.relation === 'VERTICAL_BELOW',
-        ),
-      );
-  }
-}
+import {
+  buildSlotHeaders,
+  TIMELINE_SCALES,
+  type TimelineScaleId,
+} from '../timeline';
+import {
+  computeMatrixFilterCounts,
+  filterMatrixPermits,
+  MATRIX_FILTERS,
+  type MatrixFilterId,
+} from '../matrixFilters';
 
 interface SimopsMatrixProps {
   facility: FacilityConfig;
@@ -118,26 +76,23 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
   onSelectPermit,
 }) => {
   const [activeFilter, setActiveFilter] = useState<MatrixFilterId>('ALL');
+  const [scaleId, setScaleId] = useState<TimelineScaleId>('8H');
+  const scale = TIMELINE_SCALES[scaleId];
   const redZoneSet = useMemo(() => new Set(redZones), [redZones]);
 
   const originMs = useMemo(
-    () => computeTimelineOriginMs(permits, timelineOffsetHours),
-    [permits, timelineOffsetHours],
+    () => computeTimelineOriginMs(permits, timelineOffsetHours, Date.now(), scale),
+    [permits, timelineOffsetHours, scale],
   );
 
-  const slotHeaders = useMemo(() => {
-    const slots: Array<{ index: number; label: string; isHour: boolean }> = [];
-    for (let i = 0; i < TIMELINE_SLOTS; i++) {
-      const ms = originMs + i * SLOT_DURATION_MS;
-      const d = new Date(ms);
-      slots.push({
-        index: i,
-        label: formatUtcTime(d.toISOString()),
-        isHour: d.getUTCMinutes() === 0,
-      });
-    }
-    return slots;
-  }, [originMs]);
+  const slotHeaders = useMemo(
+    () =>
+      buildSlotHeaders(originMs, scale).map((slot) => ({
+        ...slot,
+        label: formatUtcTime(new Date(slot.ms).toISOString()),
+      })),
+    [originMs, scale],
+  );
 
   const activePermits = useMemo(
     // Overdue ISSUED permits stay visible (they carry an EXPIRED (OVERDUE) badge so a crew that
@@ -146,41 +101,15 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
     [permits],
   );
 
-  const filterCounts = useMemo(() => {
-    const counts: Record<MatrixFilterId, number> = {
-      ALL: activePermits.length,
-      BLOCKED: 0,
-      RESTRICTED: 0,
-      HOT_WORK: 0,
-      ELECTRICAL_LOTO: 0,
-      FLAMMABLE_LINE: 0,
-      VERTICAL: 0,
-    };
-    for (const permit of activePermits) {
-      // An overdue permit no longer blocks anyone, so it must not inflate the BLOCKED/RESTRICTED
-      // chips while the KPI strip (live permits only) shows 0.
-      const ev = getPermitCountsAsLive(permit) ? evaluations[permit.issueKey] : undefined;
-      for (const option of MATRIX_FILTERS) {
-        if (option.id !== 'ALL' && matchesMatrixFilter(permit, ev, option.id)) {
-          counts[option.id] += 1;
-        }
-      }
-    }
-    return counts;
-  }, [activePermits, evaluations]);
+  // Chip counts and filtering are pure (matrixFilters.ts): an overdue permit no longer blocks
+  // anyone, so it never inflates BLOCKED/RESTRICTED while the KPI strip shows 0.
+  const filterCounts = useMemo(
+    () => computeMatrixFilterCounts(activePermits, evaluations),
+    [activePermits, evaluations],
+  );
 
   const filteredPermits = useMemo(
-    () =>
-      activeFilter === 'ALL'
-        ? activePermits
-        : activePermits.filter((p) =>
-            // Same rule as the chip counts: overdue permits do not match risk filters.
-            matchesMatrixFilter(
-              p,
-              getPermitCountsAsLive(p) ? evaluations[p.issueKey] : undefined,
-              activeFilter,
-            ),
-          ),
+    () => filterMatrixPermits(activePermits, evaluations, activeFilter),
     [activePermits, evaluations, activeFilter],
   );
 
@@ -209,7 +138,13 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
       const zonePermits = filteredPermits.filter((p) => p.zoneId === zone.id);
       const placements = zonePermits
         .map((permit) =>
-          placePermitOnTimeline(permit, evaluations[permit.issueKey], originMs, bufferMinutes),
+          placePermitOnTimeline(
+            permit,
+            evaluations[permit.issueKey],
+            originMs,
+            bufferMinutes,
+            scale,
+          ),
         )
         .filter((p): p is NonNullable<typeof p> => p !== null);
       const lanes = packZoneLanes(placements);
@@ -241,17 +176,21 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
         jumpDeltaHours,
       };
     });
-  }, [orderedZones, filteredPermits, evaluations, originMs, bufferMinutes]);
+  }, [orderedZones, filteredPermits, evaluations, originMs, bufferMinutes, scale]);
 
   const totalOffWindow = zoneRows.reduce((acc, r) => acc + r.offWindowCount, 0);
 
   return (
-    <section className="sg-panel sg-matrix-panel" aria-label="Zone by Time SIMOPS Matrix">
+    <section
+      className={`sg-panel sg-matrix-panel sg-matrix-scale-${scaleId.toLowerCase()}`}
+      aria-label="Zone by Time SIMOPS Matrix"
+    >
       <div className="sg-panel-header">
         <div>
           <h2 className="sg-panel-title">Zone × Time SIMOPS Matrix</h2>
           <p className="sg-panel-subtitle">
-            Shift Window: <strong>{formatUtcDateLabel(originMs)}</strong> · 30-min UTC slots ·
+            {scaleId === '24H' ? 'Day View' : 'Shift Window'}:{' '}
+            <strong>{formatUtcDateLabel(originMs)}</strong> · {scale.slotMinutes}-min UTC slots ·
             Safety Buffer: <strong>{bufferMinutes} min</strong> · Click any permit bar to inspect
             conflicts
           </p>
@@ -283,13 +222,27 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
             )}
           </div>
 
+          <div className="sg-time-nav" role="group" aria-label="Timeline View">
+            {(Object.keys(TIMELINE_SCALES) as TimelineScaleId[]).map((id) => (
+              <button
+                key={id}
+                type="button"
+                className={`sg-btn sg-btn-xs ${scaleId === id ? 'sg-btn-primary' : 'sg-btn-secondary'}`}
+                aria-pressed={scaleId === id}
+                onClick={() => setScaleId(id)}
+              >
+                {TIMELINE_SCALES[id].label}
+              </button>
+            ))}
+          </div>
+
           <div className="sg-time-nav" role="group" aria-label="Timeline Shift Navigation">
             <button
               type="button"
               className="sg-btn sg-btn-xs sg-btn-secondary"
-              onClick={() => onShiftTimeline(-2)}
+              onClick={() => onShiftTimeline(-scale.panHours)}
             >
-              ◀ -2h
+              ◀ -{scale.panHours}h
             </button>
             <button
               type="button"
@@ -302,9 +255,9 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
             <button
               type="button"
               className="sg-btn sg-btn-xs sg-btn-secondary"
-              onClick={() => onShiftTimeline(2)}
+              onClick={() => onShiftTimeline(scale.panHours)}
             >
-              +2h ▶
+              +{scale.panHours}h ▶
             </button>
           </div>
         </div>
@@ -369,7 +322,11 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
       {totalOffWindow > 0 && (
         <div className="sg-matrix-hint">
           {totalOffWindow} active {totalOffWindow === 1 ? 'permit falls' : 'permits fall'} outside
-          the current 8-hour view. Use <strong>-2h / +2h</strong> to pan the shift timeline.
+          the current {scale.windowHours}-hour view. Use{' '}
+          <strong>
+            -{scale.panHours}h / +{scale.panHours}h
+          </strong>{' '}
+          to pan the timeline{scaleId === '8H' ? ', or switch to the 24 h view' : ''}.
         </div>
       )}
 
@@ -384,7 +341,7 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
                   key={slot.index}
                   className={`sg-time-cell ${slot.isHour ? 'sg-time-cell-hour' : ''}`}
                 >
-                  {slot.isHour ? slot.label : ''}
+                  {slot.showLabel ? slot.label : ''}
                 </div>
               ))}
             </div>
@@ -438,7 +395,7 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
                 </div>
 
                 <div className="sg-timeline-body">
-                  {/* Background 16-slot grid lines */}
+                  {/* Background slot grid lines */}
                   <div className="sg-timeline-grid sg-timeline-bg" aria-hidden="true">
                     {slotHeaders.map((slot) => (
                       <div
