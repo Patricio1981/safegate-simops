@@ -26,10 +26,29 @@ export function buildGasReadingTakenAt(timeHHMM: string, now: Date): string | un
   const candidate = new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hours, minutes),
   );
+  // A late-evening time typed just after midnight UTC means yesterday. Any other future time
+  // is kept as typed, so the server rejects it as "in the future" instead of the panel moving
+  // it to yesterday without a word (E2E 7 Dec, E7).
   if (candidate.getTime() > now.getTime() + 5 * 60 * 1000) {
-    candidate.setUTCDate(candidate.getUTCDate() - 1);
+    const yesterday = new Date(candidate.getTime() - 24 * 60 * 60 * 1000);
+    if (now.getTime() - yesterday.getTime() <= 2 * 60 * 60 * 1000) {
+      return yesterday.toISOString();
+    }
   }
   return candidate.toISOString();
+}
+
+/** Readings newest first by test time (not by entry order), so "Latest" is the latest test. */
+export function latestReadingsFirst<T extends { takenAt: string }>(readings: readonly T[], limit: number): T[] {
+  const time = (r: T) => {
+    const ms = Date.parse(r.takenAt);
+    return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+  };
+  return readings
+    .map((r, index) => ({ r, index }))
+    .sort((a, b) => time(b.r) - time(a.r) || b.index - a.index)
+    .slice(0, limit)
+    .map((x) => x.r);
 }
 
 /** Field labels in the testing order of OSHA 29 CFR 1910.146(d)(5)(iii): O2, flammables, toxics. */

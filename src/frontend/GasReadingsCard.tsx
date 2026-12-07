@@ -20,7 +20,12 @@ import {
   type ResolvedProfile,
 } from '../core';
 import { cardStyle } from './constants';
-import { buildGasReadingTakenAt, GAS_FIELD_LABELS, type GasReadingDraft } from './gasReadingForm';
+import {
+  buildGasReadingTakenAt,
+  GAS_FIELD_LABELS,
+  latestReadingsFirst,
+  type GasReadingDraft,
+} from './gasReadingForm';
 
 interface GasReadingsCardProps {
   permit: PermitRecord;
@@ -56,7 +61,7 @@ export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
 }) => {
   const [draft, setDraft] = useState<GasReadingDraft>(EMPTY_DRAFT);
   const [formKey, setFormKey] = useState(0);
-  const readings = [...(permit.gasReadings ?? [])].reverse().slice(0, 5);
+  const readings = latestReadingsFirst(permit.gasReadings ?? [], 5);
   const canRecord = permit.status === 'PENDING' || permit.status === 'ISSUED';
   const isBusy = busyAction !== null;
   const update = (patch: Partial<GasReadingDraft>) => setDraft((d) => ({ ...d, ...patch }));

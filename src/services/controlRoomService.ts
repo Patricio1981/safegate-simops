@@ -460,9 +460,12 @@ export async function updateCustomFacility(
   const removedRestrictions = diffRemovedIntrinsicRestrictions(
     previousFacility,
     validation.facility,
+    { previousIsCustom: currentSettings.presetId === 'CUSTOM' && Boolean(existingCustomDoc) },
   );
   if (removedRestrictions.length > 0 && !input.confirmRemovedRestrictions) {
-    const summary = removedRestrictions.map((r) => `${r.zoneId}:${r.hazard}`).join(', ');
+    const summary = removedRestrictions
+      .map((r) => `${r.zoneId}:${r.hazard}${r.zoneDeleted ? ' (zone deleted)' : ''}`)
+      .join(', ');
     throw new Error(
       `Explicit confirmation is required before removing or weakening inherited safety restriction(s): ${summary}.`,
     );

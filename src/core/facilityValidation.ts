@@ -36,6 +36,8 @@ export interface RemovedIntrinsicRestriction {
   hazard: HazardClass;
   severity: 'RESTRICTED' | 'PROHIBITED';
   reason: string;
+  /** True when the whole zone was deleted (or its id changed), taking the restriction with it. */
+  zoneDeleted?: boolean;
 }
 
 /**
@@ -353,20 +355,29 @@ export function validateFacilityConfig(
 }
 
 /**
- * Detects intrinsic safety restrictions that were present in `previousFacility`
- * on a zone that still exists in `nextFacility`, but were removed or weakened.
+ * Detects intrinsic safety restrictions that were present in `previousFacility` and are
+ * removed or weakened in `nextFacility`. Deleting a zone (or changing its id) removes all
+ * its restrictions too, so it needs the same explicit confirmation (E2E 7 Dec, E5).
+ *
+ * Deleted zones count when the edit keeps at least one zone of the previous topology, or when
+ * the previous topology is the project's own CUSTOM one (`previousIsCustom`). A first custom
+ * layout that shares no zone with the built-in preset it replaces is a new site, not a deletion.
  */
 export function diffRemovedIntrinsicRestrictions(
-  previousFacility: FacilityConfig,
-  nextFacility: FacilityConfig,
+  previousFacility: Pick<FacilityConfig, 'zones'>,
+  nextFacility: { zones: ReadonlyArray<Pick<FacilityConfig['zones'][number], 'id' | 'intrinsicRestrictions'>> },
+  options: { previousIsCustom?: boolean } = {},
 ): RemovedIntrinsicRestriction[] {
   const nextById = new Map(nextFacility.zones.map((z) => [z.id, z]));
   const removed: RemovedIntrinsicRestriction[] = [];
+  const keepsAnyZone = previousFacility.zones.some((z) => nextById.has(z.id));
+  const countDeletedZones = Boolean(options.previousIsCustom) || keepsAnyZone;
 
   for (const prevZone of previousFacility.zones) {
     const nextZone = nextById.get(prevZone.id);
-    if (!nextZone) continue;
-    const nextRestrictions = nextZone.intrinsicRestrictions ?? [];
+    const zoneDeleted = !nextZone;
+    if (zoneDeleted && !countDeletedZones) continue;
+    const nextRestrictions = nextZone?.intrinsicRestrictions ?? [];
     for (const prevRule of prevZone.intrinsicRestrictions ?? []) {
       const matching = nextRestrictions.find((r) => r.hazard === prevRule.hazard);
       const weakened =
@@ -378,6 +389,7 @@ export function diffRemovedIntrinsicRestrictions(
           hazard: prevRule.hazard,
           severity: prevRule.severity,
           reason: prevRule.reason,
+          ...(zoneDeleted ? { zoneDeleted: true } : {}),
         });
       }
     }

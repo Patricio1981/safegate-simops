@@ -56,6 +56,22 @@ export function buildPermitScopePayload(
   };
 }
 
+/**
+ * Scope the panel is showing, sent with every save so the server can ignore checklist and
+ * sign-off values from a panel that is already out of date (double click, E2E 7 Dec, E1).
+ */
+export function buildBaseScope(
+  permit: { zoneId: string; hazards: HazardClass[]; startTime: string; endTime: string } | null | undefined,
+): { zoneId: string; hazards: HazardClass[]; startTime: string; endTime: string } | undefined {
+  if (!permit) return undefined;
+  return {
+    zoneId: permit.zoneId,
+    hazards: [...permit.hazards],
+    startTime: permit.startTime,
+    endTime: permit.endTime,
+  };
+}
+
 /** Human-readable "Suggested:" line: zone name + level and hazard labels, never raw ids. */
 export function formatSuggestedScope(
   draft: SuggestedDraftScope,

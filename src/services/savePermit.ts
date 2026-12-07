@@ -14,6 +14,31 @@ import {
   upsertProjectPermit,
 } from './storage';
 
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/;
+
+/** E2E 7 Dec (E6): an empty or malformed time must never be stored as the permit window. */
+function assertValidWindow(startTime: string, endTime: string): void {
+  const start = typeof startTime === 'string' ? startTime.trim() : '';
+  const end = typeof endTime === 'string' ? endTime.trim() : '';
+  const startMs = ISO_INSTANT.test(start) ? Date.parse(start) : Number.NaN;
+  const endMs = ISO_INSTANT.test(end) ? Date.parse(end) : Number.NaN;
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    throw new Error('Choose a valid start and end time for the work window.');
+  }
+  if (endMs <= startMs) {
+    throw new Error('The end of the work window must be after the start.');
+  }
+}
+
+function permitScopeKey(scope: {
+  zoneId: string;
+  startTime: string;
+  endTime: string;
+  hazards: readonly string[];
+}): string {
+  return [scope.zoneId, scope.startTime, scope.endTime, scope.hazards.slice().sort().join(',')].join('|');
+}
+
 export async function savePermitParameters(
   input: SavePermitParamsInput,
   deps: ServiceDeps = {},
@@ -24,6 +49,7 @@ export async function savePermitParameters(
 
   const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
   const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
+  assertValidWindow(input.startTime, input.endTime);
   const jiraIssue = await assertIssueEditAccess(
     jira,
     normalizedIssueKey,
@@ -38,6 +64,18 @@ export async function savePermitParameters(
 
   const facility = await getEffectiveFacility(settings, storage);
   const existing = existingPermits.find((p) => p.issueKey === normalizedIssueKey);
+
+  // E2E 7 Dec (E1): the panel sends its checklist, sign-off and notes with every save. A second
+  // click sent before the first save returned carries the checks of the scope the panel was
+  // showing; if that scope is no longer the stored one, those checks belong to an old scope
+  // and must not be applied (they would undo the reset of the first save).
+  const clientIsStale = Boolean(
+    existing && input.baseScope && permitScopeKey(input.baseScope) !== permitScopeKey(existing),
+  );
+  const clientChecks: Pick<
+    SavePermitParamsInput,
+    'completedChecklistIds' | 'supervisorSignOff' | 'supervisorName' | 'mitigationNotes' | 'isolationReference'
+  > = clientIsStale ? {} : input;
 
   // Safety invariant: changing spatial/temporal/hazard scope on an ISSUED permit revokes ISSUED -> PENDING
   const scopeChanged =
@@ -60,7 +98,7 @@ export async function savePermitParameters(
   const validChecklistIds = new Set(getRequiredChecklist(input.hazards).map((c) => c.id));
   const rawCompleted = invalidatePhysicalVerifications
     ? []
-    : (input.completedChecklistIds ?? existing?.completedChecklistIds ?? []);
+    : (clientChecks.completedChecklistIds ?? existing?.completedChecklistIds ?? []);
   const filteredCompleted = rawCompleted.filter((id) => validChecklistIds.has(id));
 
   const actorId = sanitizeActorAccountId(input.actorAccountId);
@@ -126,11 +164,11 @@ export async function savePermitParameters(
     completedChecklistIds: filteredCompleted,
     supervisorSignOff: invalidatePhysicalVerifications
       ? false
-      : (input.supervisorSignOff ?? existing?.supervisorSignOff ?? false),
+      : (clientChecks.supervisorSignOff ?? existing?.supervisorSignOff ?? false),
     supervisorName: invalidatePhysicalVerifications
       ? undefined
-      : input.supervisorName !== undefined
-        ? boundedString(input.supervisorName, 120) || undefined
+      : clientChecks.supervisorName !== undefined
+        ? boundedString(clientChecks.supervisorName, 120) || undefined
         : existing?.supervisorName,
     requestedBy: nextRequestedByAccountId,
     requestedByAccountId: nextRequestedByAccountId,
@@ -149,16 +187,16 @@ export async function savePermitParameters(
         : undefined,
     mitigationNotes: invalidatePhysicalVerifications
       ? ''
-      : (input.mitigationNotes !== undefined
-          ? boundedString(input.mitigationNotes, 2000)
+      : (clientChecks.mitigationNotes !== undefined
+          ? boundedString(clientChecks.mitigationNotes, 2000)
           : (existing?.mitigationNotes ?? '')),
     // Atmospheric tests and the isolation reference belong to the physical scope: a scope
     // change or a reopened permit starts without them.
     gasReadings: invalidatePhysicalVerifications ? [] : (existing?.gasReadings ?? []),
     isolationReference: invalidatePhysicalVerifications
       ? undefined
-      : input.isolationReference !== undefined
-        ? boundedString(input.isolationReference, 300) || undefined
+      : clientChecks.isolationReference !== undefined
+        ? boundedString(clientChecks.isolationReference, 300) || undefined
         : existing?.isolationReference,
     // The Four-Eyes hand-off request stays while the permit waits; a scope change or an issued
     // permit no longer needs it.

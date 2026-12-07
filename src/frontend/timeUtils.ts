@@ -11,15 +11,18 @@ export interface UtcWindowParts {
   sameStartAndEnd: boolean;
   isFullDay: boolean;
   durationMinutes: number;
+  /** False while the date, start or end time is missing or malformed (E2E 7 Dec, E6). */
+  valid: boolean;
 }
 
 export function splitIsoToDateAndTime(iso: string): { date: string; time: string } {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) {
-    const now = new Date();
+    // E2E 7 Dec (E6): never invent a time for a malformed value; the empty field keeps Save disabled.
+    const datePart = /^\d{4}-\d{2}-\d{2}/.exec(iso ?? '')?.[0];
     return {
-      date: now.toISOString().slice(0, 10),
-      time: '10:00',
+      date: datePart ?? new Date().toISOString().slice(0, 10),
+      time: '',
     };
   }
   return {
@@ -58,9 +61,18 @@ export function buildUtcWindow(
       ? Math.round((endMs - startMs) / 60000)
       : 0;
 
+  const hhmm = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  const valid =
+    /^\d{4}-\d{2}-\d{2}$/.test(dateStr) &&
+    hhmm.test(startHHMM) &&
+    hhmm.test(endHHMM) &&
+    !Number.isNaN(startMs) &&
+    !Number.isNaN(endMs);
+
   return {
     startTime: startIso,
     endTime: endIso,
+    valid,
     crossesMidnight,
     sameStartAndEnd: sameClockTime && !isFullDay,
     isFullDay,
