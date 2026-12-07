@@ -1,6 +1,7 @@
 import type { PermitEvaluationResult, PermitRecord, StartWindowPolicy } from '../core';
 import { isPermitEffectivelyExpired, isSyntheticDemoKey } from '../core';
 import type { JiraIssueSnapshot } from './jiraSync';
+import { isWorkActiveInJira, isWorkActiveOrDoneInJira } from './jiraStatus';
 
 export { isSyntheticDemoKey };
 
@@ -56,14 +57,17 @@ export function classifyGovernanceWarning(
 ): ClassifiedGovernanceWarning | null {
   if (!permit || !jiraIssue) return null;
   const zoneLabel = options.zoneName ? `${options.zoneName} (${permit.zoneId})` : permit.zoneId;
-  // A permit that was ISSUED and then revoked carries revokedAt (KVS, deterministic). The Jira label is
-  // kept as a fallback for permits revoked before v3.6.3 (the Control Room has no labels to read).
-  const hasInvalidatedLabel =
-    Boolean(permit.revokedAt) || Boolean(jiraIssue.labels?.includes('simops-invalidated'));
+  // Only a permit that was ISSUED and then revoked carries revokedAt (KVS, deterministic). The Jira
+  // label simops-invalidated is NOT evidence of a revocation: it is also applied to any non-ISSUED
+  // permit whose ticket is In Progress, so reading it here reported "revoked" for permits that were
+  // never issued (blind evaluation, 7 Dec 2026).
+  const hasInvalidatedLabel = Boolean(permit.revokedAt);
+  const workActive = isWorkActiveInJira(jiraIssue);
+  const workActiveOrDone = isWorkActiveOrDoneInJira(jiraIssue);
 
   if (isPermitEffectivelyExpired(permit, now.getTime())) {
     if (permit.status === 'ISSUED') {
-      if (jiraIssue.statusCategoryKey === 'indeterminate') {
+      if (workActive) {
         const endHHMM = formatEndHHMM(permit.endTime);
         return {
           category: 'WINDOW_ENDED_IN_PROGRESS',
@@ -73,7 +77,7 @@ export function classifyGovernanceWarning(
       return null;
     }
     if (permit.status === 'PENDING') {
-      if (jiraIssue.statusCategoryKey === 'indeterminate' || jiraIssue.statusCategoryKey === 'done') {
+      if (workActiveOrDone) {
         if (hasInvalidatedLabel) {
           return {
             category: 'REVOKED_IN_PROGRESS',
@@ -90,7 +94,7 @@ export function classifyGovernanceWarning(
   }
 
   if (permit.status === 'CANCELLED' || permit.status === 'EXPIRED') {
-    if (jiraIssue.statusCategoryKey === 'indeterminate') {
+    if (workActive) {
       if (permit.status === 'EXPIRED') {
         const endHHMM = formatEndHHMM(permit.endTime);
         return {
@@ -106,8 +110,7 @@ export function classifyGovernanceWarning(
     return null;
   }
 
-  const isActiveOrDoneInJira =
-    jiraIssue.statusCategoryKey === 'indeterminate' || jiraIssue.statusCategoryKey === 'done';
+  const isActiveOrDoneInJira = workActiveOrDone;
 
   if (!isActiveOrDoneInJira) return null;
 
@@ -131,7 +134,7 @@ export function classifyGovernanceWarning(
   }
 
   // Always warn when an ISSUED permit is moved to In Progress before its authorized start window opens
-  if (jiraIssue.statusCategoryKey === 'indeterminate') {
+  if (workActive) {
     const graceMinutes = getStartWindowGraceMinutes(options.startWindowPolicy) ?? 0;
     if (isPermitBeforeStartWindow(permit, now.getTime(), graceMinutes)) {
       const startShort = permit.startTime.slice(0, 16).replace('T', ' ');

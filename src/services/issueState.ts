@@ -23,6 +23,7 @@ import {
   JiraSyncAdapter,
   JiraSyncResult,
 } from './jiraSync';
+import { isWorkActiveInJira } from './jiraStatus';
 import { assertProjectPermission } from './permissions';
 import { clampEarliestStartToNow, findSafeWindowWithRestrictedFallback } from './safeWindows';
 import { FourEyesStatus, IssuePermitState, ServiceDeps } from './serviceTypes';
@@ -420,7 +421,7 @@ export async function getIssuePermitState(
     if (!isSyntheticDemoKey(normalizedIssueKey)) {
       try {
         lastSync = await jira.syncPermitState(normalizedIssueKey, permit, rawEval, {
-          isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
+          isInProgressInJira: isWorkActiveInJira(jiraIssue),
           ...(wasAutoRevoked
             ? {
                 auditEvent: 'REVOKED' as const,
