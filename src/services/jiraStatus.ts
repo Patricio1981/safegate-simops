@@ -24,6 +24,21 @@ const QUEUED_STATUS_NAMES: ReadonlySet<string> = new Set([
   // Portuguese
   'selecionado para desenvolvimento',
   'pronto para desenvolvimento',
+  // Jira Service Management waiting statuses (In Progress category, but nobody is working)
+  'pending',
+  'waiting for customer',
+  'waiting for support',
+  'waiting for approval',
+  'pendiente',
+  'esperando al cliente',
+  'esperando la asistencia',
+  'esperando asistencia',
+  'esperando soporte',
+  'esperando aprobacion',
+  'pendente',
+  'aguardando cliente',
+  'aguardando suporte',
+  'aguardando aprovacao',
 ]);
 
 export function normalizeStatusName(name: string): string {
