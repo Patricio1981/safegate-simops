@@ -109,14 +109,14 @@ describe('v3.8.2 E1: a stale second save cannot restore checks cleared by a scop
       {
         ...newScope,
         zoneId: original.zoneId,
-        completedChecklistIds: [hot[0]],
+        completedChecklistIds: [hot[1]], // not the gas item: that one needs a recorded test (v3.8.3 E13)
         supervisorSignOff: true,
         supervisorName: 'Ana Supervisor',
         baseScope: originalScope,
       },
       deps,
     );
-    expect(saved.permit?.completedChecklistIds).toEqual([hot[0]]);
+    expect(saved.permit?.completedChecklistIds).toEqual([hot[1]]);
     expect(saved.permit?.supervisorSignOff).toBe(true);
   });
 });

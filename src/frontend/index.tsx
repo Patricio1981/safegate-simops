@@ -247,6 +247,7 @@ const App = () => {
           onChange={updateForm}
           onSave={(overrides) => void handleSaveParameters(false, overrides)}
           onCancel={() => setShowEditor(false)}
+          currentPermit={permit}
         />
       )}
 

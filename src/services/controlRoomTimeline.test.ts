@@ -38,11 +38,13 @@ describe('Control Room timeline origin and live expiry', () => {
     expect(new Date(origin).toISOString()).toBe('2026-12-18T10:00:00.000Z');
   });
 
-  it('falls back to the most recent historical shift cluster', () => {
+  // v3.8.3 (E8): only overdue ISSUED permits, which the matrix still draws, anchor a historical
+  // grid; expired drafts are not drawn and leave the grid on now (see fixesV383.test.ts).
+  it('falls back to the most recent overdue ISSUED shift cluster', () => {
     const origin = computeTimelineOriginMs(
       [
-        permit({ issueKey: 'OLD-1', startTime: '2026-12-01T08:00:00.000Z' }),
-        permit({ issueKey: 'OLD-2', startTime: '2026-12-02T14:00:00.000Z' }),
+        permit({ issueKey: 'OLD-1', status: 'ISSUED', startTime: '2026-12-01T08:00:00.000Z' }),
+        permit({ issueKey: 'OLD-2', status: 'ISSUED', startTime: '2026-12-02T14:00:00.000Z' }),
       ],
       0,
       nowMs,

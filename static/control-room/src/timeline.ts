@@ -74,14 +74,11 @@ export function computeTimelineOriginMs(
     return !Number.isNaN(endMs) && endMs > nowMs;
   });
 
-  // Prefer the current/future shift cluster. If every permit is historical, anchor to the
-  // most recent shift rather than the oldest record so the default grid remains useful.
-  const source =
-    liveOrUpcoming.length > 0
-      ? liveOrUpcoming
-      : nonTerminal.length > 0
-        ? nonTerminal
-        : permits;
+  // Prefer the current/future shift cluster. With none, anchor to the most recent overdue
+  // ISSUED permit (the matrix still draws it as OVERDUE). Expired drafts are never drawn, so
+  // they must not pull the grid back to their day: then the grid opens on now (E2E 7 Dec, E8).
+  const overdueIssued = nonTerminal.filter((p) => p.status === 'ISSUED');
+  const source = liveOrUpcoming.length > 0 ? liveOrUpcoming : overdueIssued;
   const hasLiveAnchor = liveOrUpcoming.length > 0;
 
   let baseMs: number;

@@ -62,6 +62,31 @@ export async function applySafeWindow(
     };
   }
 
+  // E2E 7 Dec (E11): a second Apply of the window the permit already has (double click) is a
+  // no-op: no new reset, no second "Permit Rescheduled" comment.
+  if (
+    existing.status !== 'ISSUED' &&
+    existing.startTime === boundedString(input.startTime, 64) &&
+    existing.endTime === boundedString(input.endTime, 64)
+  ) {
+    return {
+      rescheduled: true,
+      ...(await buildIssueState({
+        issueKey: normalizedIssueKey,
+        projectKey: normalizedProjectKey,
+        permit: existing,
+        allPermits: existingPermits,
+        facility,
+        settings,
+        jiraIssue,
+        jira,
+        storage,
+        actorAccountId: input.actorAccountId,
+        now,
+      })),
+    };
+  }
+
   const rescheduleActorId = sanitizeActorAccountId(input.actorAccountId);
   const resolvedActor = await resolveActorDisplayLabel({
     actorAccountId: rescheduleActorId,

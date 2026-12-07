@@ -138,6 +138,25 @@ export const HAZARD_CHECKLISTS: Record<HazardClass, ChecklistItem[]> = {
   ],
 };
 
+/**
+ * Checklist items that state an atmospheric test is recorded. They can be ticked only once a
+ * test exists in the Atmospheric Test Record (E2E 7 Dec, E13); issuing still needs a recent
+ * in-limit test.
+ */
+export const GAS_RECORD_CHECKLIST_IDS: ReadonlySet<string> = new Set([
+  'hw_gas_test',
+  'cs_atmosphere_test',
+]);
+
+/** Drops the gas-record items when the permit has no recorded atmospheric test. */
+export function dropUnbackedGasChecks(
+  completedIds: readonly string[],
+  permit: { gasReadings?: readonly unknown[] },
+): string[] {
+  if ((permit.gasReadings ?? []).length > 0) return [...completedIds];
+  return completedIds.filter((id) => !GAS_RECORD_CHECKLIST_IDS.has(id));
+}
+
 export function getRequiredChecklist(hazards: HazardClass[]): ChecklistItem[] {
   const seen = new Set<string>();
   const items: ChecklistItem[] = [];

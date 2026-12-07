@@ -1,4 +1,4 @@
-import { evaluatePermit, getRequiredChecklist, PermitRecord } from '../core';
+import { dropUnbackedGasChecks, evaluatePermit, getRequiredChecklist, PermitRecord } from '../core';
 import { getEffectiveFacility } from './facilityService';
 import { sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
@@ -99,7 +99,10 @@ export async function savePermitParameters(
   const rawCompleted = invalidatePhysicalVerifications
     ? []
     : (clientChecks.completedChecklistIds ?? existing?.completedChecklistIds ?? []);
-  const filteredCompleted = rawCompleted.filter((id) => validChecklistIds.has(id));
+  const filteredCompleted = dropUnbackedGasChecks(
+    rawCompleted.filter((id) => validChecklistIds.has(id)),
+    { gasReadings: invalidatePhysicalVerifications ? [] : existing?.gasReadings },
+  );
 
   const actorId = sanitizeActorAccountId(input.actorAccountId);
   const actorDisplayLabel = actorId
@@ -348,8 +351,11 @@ export async function saveChecklistProgress(
   }
 
   const validChecklistIds = new Set(getRequiredChecklist(existing.hazards).map((item) => item.id));
-  const filteredCompleted = Array.from(
-    new Set((input.completedChecklistIds ?? []).filter((id) => validChecklistIds.has(id))),
+  const filteredCompleted = dropUnbackedGasChecks(
+    Array.from(
+      new Set((input.completedChecklistIds ?? []).filter((id) => validChecklistIds.has(id))),
+    ),
+    existing,
   );
   const updated: PermitRecord = {
     ...existing,

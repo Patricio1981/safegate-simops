@@ -72,6 +72,24 @@ export function buildBaseScope(
   };
 }
 
+/**
+ * True when saving `scope` would revoke an ISSUED permit (zone, window or hazards changed).
+ * The editor warns and asks for confirmation before such a save (E2E 7 Dec, E9).
+ */
+export function willRevokeIssuedPermit(
+  permit: { status: string; zoneId: string; hazards: HazardClass[]; startTime: string; endTime: string } | null | undefined,
+  scope: { zoneId: string; hazards: HazardClass[]; startTime: string; endTime: string },
+): boolean {
+  if (!permit || permit.status !== 'ISSUED') return false;
+  const key = (h: HazardClass[]) => [...h].sort().join(',');
+  return (
+    permit.zoneId !== scope.zoneId ||
+    permit.startTime !== scope.startTime ||
+    permit.endTime !== scope.endTime ||
+    key(permit.hazards) !== key(scope.hazards)
+  );
+}
+
 /** Human-readable "Suggested:" line: zone name + level and hazard labels, never raw ids. */
 export function formatSuggestedScope(
   draft: SuggestedDraftScope,
@@ -108,6 +126,19 @@ export function buildSaveFeedback(next: IssuePermitState): SaveFeedback {
           ? 'Restricted SIMOPS gate detected. Complete mitigation controls, supervisor sign-off, and checklist before issuing.'
           : 'No SIMOPS pair conflicts detected. Complete mandatory pre-work checklist to approve and issue permit.';
   const resetNotice = next.checklistResetNotice ?? next.recentSave?.checklistResetNotice;
+  // This save revoked an issued permit (revokedAt stamped by this save): say so, never green.
+  const revokedNow = Boolean(
+    next.permit?.revokedAt && next.permit.revokedAt === next.permit.lastSavedAt,
+  );
+  if (revokedNow) {
+    return {
+      appearance: 'error',
+      title: 'Permit REVOKED to PENDING by this change',
+      body: `Work under this permit must stop until it is re-verified and issued again. ${
+        resetNotice ? `${resetNotice} ` : ''
+      }${baseBody}`,
+    };
+  }
   return {
     appearance:
       simopsStatus === 'PROHIBITED' || simopsStatus === 'INVALID'

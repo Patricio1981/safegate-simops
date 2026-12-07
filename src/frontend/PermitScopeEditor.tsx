@@ -18,6 +18,7 @@ import {
 } from '@forge/react';
 import type { HazardClass } from '../core';
 import { ALL_HAZARD_OPTIONS, cardStyle } from './constants';
+import { willRevokeIssuedPermit } from './savePayload';
 import {
   buildUtcWindow,
   formatLocalWindowPreview,
@@ -45,6 +46,14 @@ interface PermitScopeEditorProps {
   /** Receives values read at click time (e.g. Crew typed without blur). */
   onSave: (overrides?: Partial<PermitFormValues>) => void;
   onCancel: () => void;
+  /** The stored permit, to warn before a save that would revoke it (E2E 7 Dec, E9). */
+  currentPermit?: {
+    status: string;
+    zoneId: string;
+    hazards: HazardClass[];
+    startTime: string;
+    endTime: string;
+  } | null;
 }
 
 export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
@@ -56,6 +65,7 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
   onChange,
   onSave,
   onCancel,
+  currentPermit,
 }) => {
   const selectedZoneOption = zoneOptions.find((option) => option.value === values.zoneId);
   const selectedHazardOptions = ALL_HAZARD_OPTIONS.filter((option) =>
@@ -80,6 +90,15 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
     Boolean(values.workDate) &&
     (previewWindow.crossesMidnight || previewWindow.durationMinutes > 12 * 60);
   const [confirmExtendedWindow, setConfirmExtendedWindow] = useState(false);
+  const revokesIssued =
+    previewWindow.valid &&
+    willRevokeIssuedPermit(currentPermit, {
+      zoneId: values.zoneId,
+      hazards: values.hazards,
+      startTime: previewWindow.startTime,
+      endTime: previewWindow.endTime,
+    });
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
   const teamRef = useRef(values.team);
 
   useEffect(() => {
@@ -89,6 +108,10 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
   useEffect(() => {
     setConfirmExtendedWindow(false);
   }, [values.workDate, values.startHHMM, values.endHHMM, values.allowSameTimeAsFullDay]);
+
+  useEffect(() => {
+    if (!revokesIssued) setConfirmRevoke(false);
+  }, [revokesIssued]);
 
   const handleTimeChange = (patch: Partial<PermitFormValues>) => {
     onChange({ ...patch, allowSameTimeAsFullDay: false });
@@ -254,6 +277,25 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
           />
         </Stack>
 
+        {revokesIssued && (
+          <SectionMessage appearance="error" title="Saving this change revokes the issued permit">
+            <Stack space="space.050">
+              <Text size="small">
+                The zone, window or hazards differ from the issued scope. On save the permit returns
+                to PENDING, work under it must stop, and the checklist, sign-off and atmospheric
+                tests must be completed again before it is re-issued.
+              </Text>
+              <Checkbox
+                name="sg-confirm-revoke"
+                label="I understand: revoke the issued permit and stop the work"
+                isChecked={confirmRevoke}
+                isDisabled={isBusy}
+                onChange={() => setConfirmRevoke((prev) => !prev)}
+              />
+            </Stack>
+          </SectionMessage>
+        )}
+
         <Inline space="space.100" rowSpace="space.100" shouldWrap>
           <LoadingButton
             appearance="primary"
@@ -265,7 +307,8 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
               !values.workDate ||
               !previewWindow.valid ||
               previewWindow.sameStartAndEnd ||
-              (requiresWindowConfirmation && !confirmExtendedWindow)
+              (requiresWindowConfirmation && !confirmExtendedWindow) ||
+              (revokesIssued && !confirmRevoke)
             }
             onClick={() => {
               const team = teamRef.current;
