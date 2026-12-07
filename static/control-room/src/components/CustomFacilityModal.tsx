@@ -125,6 +125,7 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
     (currentPresetId === 'ENERGY_PLANT' ? 'ENERGY_PLANT' : 'DATA_CENTER');
 
   const [sourcePreset, setSourcePreset] = useState<BuiltInFacilityPresetId>(initialSourcePreset);
+  const discardBannerRef = useRef<HTMLDivElement>(null);
   const [initialState] = useState(() => cloneFacilityRows(currentFacility, nextUid));
   const [siteName, setSiteName] = useState<string>(initialState.name);
   const [zones, setZones] = useState<EditableZoneRow[]>(initialState.zones);
@@ -168,6 +169,13 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
     }
     setPendingDiscardAction(null);
   };
+
+  // The discard confirmation sits at the top of a scrolled modal: bring it into view (E17).
+  React.useEffect(() => {
+    if (pendingDiscardAction) {
+      discardBannerRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [pendingDiscardAction]);
 
   const handleRequestClose = () => {
     if (isSaving) return;
@@ -376,7 +384,11 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
 
         <form onSubmit={handleSubmit} className="sg-modal-body">
           {pendingDiscardAction && (
-            <div className="sg-banner sg-banner-warn" role="alert">
+            <div
+              className="sg-banner sg-banner-warn"
+              role="alert"
+              ref={discardBannerRef}
+            >
               <span>
                 <strong>Unsaved topology changes:</strong>{' '}
                 {pendingDiscardAction.kind === 'close'
@@ -435,11 +447,15 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                   <select
                     id="sg-clone-preset-select"
                     className="sg-select"
-                    value={sourcePreset}
-                    onChange={(e) =>
-                      handleCloneFromPreset(e.target.value as BuiltInFacilityPresetId)
-                    }
+                    value=""
+                    onChange={(e) => {
+                      // Placeholder stays selected, so picking the preset just cloned still fires (E17).
+                      if (e.target.value) {
+                        handleCloneFromPreset(e.target.value as BuiltInFacilityPresetId);
+                      }
+                    }}
                   >
+                    <option value="">Choose a preset…</option>
                     <option value="DATA_CENTER">Hyperscale Critical Data Center</option>
                     <option value="ENERGY_PLANT">Industrial Energy &amp; Process Plant</option>
                   </select>

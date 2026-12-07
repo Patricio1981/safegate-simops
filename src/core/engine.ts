@@ -671,9 +671,18 @@ export function generateSiteSafetyBriefing(
     }
   }
 
+  // A permit that has not started yet cannot "expire": only work already under way
+  // (started, not yet ended) is listed, so PENDING permits with a future start are excluded (E15).
   const expiringWithinTwoHours = activePermits.filter((p) => {
+    const startMs = parseIsoTimestampMs(p.startTime);
     const endMs = parseIsoTimestampMs(p.endTime);
-    return endMs !== null && endMs > nowMs && endMs <= nowMs + twoHoursMs;
+    return (
+      startMs !== null &&
+      startMs <= nowMs &&
+      endMs !== null &&
+      endMs > nowMs &&
+      endMs <= nowMs + twoHoursMs
+    );
   });
 
   return {

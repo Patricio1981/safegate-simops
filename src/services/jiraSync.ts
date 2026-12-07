@@ -196,7 +196,23 @@ export function computeDesiredLabels(
   return labels;
 }
 
-function buildAuditAdfComment(
+/** Human-readable UTC window for Jira comments, e.g. "2026-12-07 20:30–22:30 UTC" (E17). */
+export function formatCommentWindow(startIso: string, endIso: string): string {
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return `${startIso} to ${endIso}`;
+  }
+  const startDay = start.toISOString().slice(0, 10);
+  const endDay = end.toISOString().slice(0, 10);
+  const startHm = start.toISOString().slice(11, 16);
+  const endHm = end.toISOString().slice(11, 16);
+  return startDay === endDay
+    ? `${startDay} ${startHm}–${endHm} UTC`
+    : `${startDay} ${startHm} UTC to ${endDay} ${endHm} UTC`;
+}
+
+export function buildAuditAdfComment(
   permit: PermitRecord,
   evaluation: PermitEvaluationResult,
   options: JiraSyncOptions,
@@ -218,7 +234,7 @@ function buildAuditAdfComment(
   const zoneLabel = options.zoneName ? `${options.zoneName} (${permit.zoneId})` : permit.zoneId;
   const lines = [
     `Zone: ${zoneLabel} | Hazards: ${permit.hazards.join(', ')}`,
-    `Window (UTC): ${permit.startTime} to ${permit.endTime} (buffer: ${evaluation.bufferMinutesApplied} min)`,
+    `Window (UTC): ${formatCommentWindow(permit.startTime, permit.endTime)} (buffer: ${evaluation.bufferMinutesApplied} min)`,
     `Deterministic Verdict: ${evaluation.decision} (SIMOPS: ${evaluation.simopsStatus})`,
   ];
 
@@ -235,9 +251,14 @@ function buildAuditAdfComment(
       `Last Scope Editor: ${permit.lastScopeEditedByDisplayName || UNRESOLVED_ACTOR_LABEL}`,
     );
   }
-  const actorLabel = options.actorName || permit.issuedBy;
-  if (actorLabel) {
-    lines.push(`Recorded by (Issuing / Acting Authority): ${actorLabel}`);
+  // A reschedule is not an issuing-authority act: name the person who changed the window (E17).
+  if (event === 'RESCHEDULED') {
+    if (options.actorName) lines.push(`Rescheduled by: ${options.actorName}`);
+  } else {
+    const actorLabel = options.actorName || permit.issuedBy;
+    if (actorLabel) {
+      lines.push(`Recorded by (Issuing / Acting Authority): ${actorLabel}`);
+    }
   }
   if (evaluation.simopsStatus === 'RESTRICTED' || permit.supervisorName) {
     lines.push(

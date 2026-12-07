@@ -162,7 +162,7 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
       {overduePermits.length > 0 && (
         <div className="sg-expiring-block">
           <h3 className="sg-expiring-title">
-            Overdue / Pending Hand-Back ({overduePermits.length})
+            Overdue ({overduePermits.length})
           </h3>
           <div className="sg-expiring-list">
             {overduePermits.map((p) => (
@@ -171,6 +171,10 @@ export const CollisionsPanel: React.FC<CollisionsPanelProps> = ({
                 <span className="sg-expiring-name">{p.title}</span>
                 <span className="sg-expiring-time">
                   {formatUtcWindow(p.startTime, p.endTime)}
+                </span>
+                {/* Only issued permits have work to hand back; a PENDING draft just expired (E17). */}
+                <span className="sg-expiring-time">
+                  {p.status === 'ISSUED' ? 'Pending hand-back' : 'Expired, never issued'}
                 </span>
               </div>
             ))}

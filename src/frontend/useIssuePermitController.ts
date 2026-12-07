@@ -34,6 +34,8 @@ export function useIssuePermitController() {
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Gas-recording errors are shown next to the Record button, not at the top of the panel (E12).
+  const [gasError, setGasError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
   const [form, setForm] = useState<PermitFormValues>(DEFAULT_FORM);
   const [completedChecklistIds, setCompletedChecklistIds] = useState<string[]>([]);
@@ -314,13 +316,14 @@ export function useIssuePermitController() {
       setBusyAction('gas');
       setFeedback(null);
       setError(null);
+      setGasError(null);
       try {
         const next = (await invoke('recordGasReading', { reading })) as IssuePermitState;
         setState(next);
         setFeedback(gasRecordFeedback(next.gasEvaluation));
         return true;
       } catch (err) {
-        setError(cleanBridgeErrorMessage(err, 'Failed to record the atmospheric test.'));
+        setGasError(cleanBridgeErrorMessage(err, 'Failed to record the atmospheric test.'));
         return false;
       } finally {
         actionInFlight.current = false;
@@ -411,10 +414,17 @@ export function useIssuePermitController() {
 
   const handleCloneCancelledPermit = useCallback(() => {
     if (!state?.permit) return;
-    const nextStart = new Date();
-    nextStart.setUTCMinutes(0, 0, 0);
-    nextStart.setUTCHours(nextStart.getUTCHours() + 1);
-    const nextEnd = new Date(nextStart.getTime() + 2 * 60 * 60 * 1000);
+    // Use the conflict-free window computed by the server (E14). Without one, keep the next
+    // full hour but say clearly that it may collide, so the user picks another window.
+    const proposed = state.safeWindows[0];
+    const nextStart = proposed ? new Date(proposed.startTime) : new Date();
+    if (!proposed) {
+      nextStart.setUTCMinutes(0, 0, 0);
+      nextStart.setUTCHours(nextStart.getUTCHours() + 1);
+    }
+    const nextEnd = proposed
+      ? new Date(proposed.endTime)
+      : new Date(nextStart.getTime() + 2 * 60 * 60 * 1000);
     const workDate = nextStart.toISOString().slice(0, 10);
     const startHHMM = nextStart.toISOString().slice(11, 16);
     const endHHMM = nextEnd.toISOString().slice(11, 16);
@@ -436,7 +446,9 @@ export function useIssuePermitController() {
     setFeedback({
       appearance: 'warning',
       title: 'Cloned from cancelled permit',
-      body: 'Zone, hazards, and crew copied. Review the pre-filled next-hour UTC shift window and click Save & Evaluate SIMOPS.',
+      body: proposed
+        ? 'Zone, hazards, and crew copied. The shift window is the first conflict-free slot found in UTC. Review it and click Save & Evaluate SIMOPS.'
+        : 'Zone, hazards, and crew copied. No conflict-free slot was found from the next hour, so choose a shift window and click Save & Evaluate SIMOPS.',
     });
     setShowEditor(true);
   }, [state]);
@@ -446,6 +458,7 @@ export function useIssuePermitController() {
     loading,
     busyAction,
     error,
+    gasError,
     feedback,
     form,
     completedChecklistIds,

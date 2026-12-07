@@ -25,6 +25,7 @@ import {
 } from './jiraSync';
 import { isWorkActiveInJira } from './jiraStatus';
 import { assertProjectPermission } from './permissions';
+import { cloneWindowFor } from './cloneWindow';
 import { clampEarliestStartToNow, findSafeWindowWithRestrictedFallback } from './safeWindows';
 import { FourEyesStatus, IssuePermitState, ServiceDeps } from './serviceTypes';
 import {
@@ -244,6 +245,23 @@ export async function buildIssueState(params: {
       allPermits,
       facility,
     );
+  }
+
+  // Cancelled permits have no conflict panel, but "Clone as New Permit" needs a conflict-free
+  // window to propose (E14). The first such slot is returned in safeWindows.
+  if (permit.status === 'CANCELLED') {
+    const cloneSlot = cloneWindowFor(permit, allPermits, facility, now, settings.bufferMinutes);
+    if (cloneSlot) {
+      const durMs = Date.parse(cloneSlot.endTime) - Date.parse(cloneSlot.startTime);
+      safeWindows = [
+        {
+          startTime: cloneSlot.startTime,
+          endTime: cloneSlot.endTime,
+          durationMinutes: Math.round(durMs / 60000),
+          simopsStatus: 'CLEAR',
+        },
+      ];
+    }
   }
 
   const permitZoneName = facility.zones.find((z) => z.id === permit.zoneId)?.name;
