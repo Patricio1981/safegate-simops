@@ -71,10 +71,11 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
     values.endHHMM,
     values.allowSameTimeAsFullDay,
   );
-  const localPreview = !previewWindow.sameStartAndEnd
+  const localPreview = previewWindow.valid && !previewWindow.sameStartAndEnd
     ? formatLocalWindowPreview(previewWindow.startTime, previewWindow.endTime)
     : null;
   const requiresWindowConfirmation =
+    previewWindow.valid &&
     !previewWindow.sameStartAndEnd &&
     Boolean(values.workDate) &&
     (previewWindow.crossesMidnight || previewWindow.durationMinutes > 12 * 60);
@@ -148,6 +149,7 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
               value={values.startHHMM}
               times={timeSlots}
               timeFormat="HH:mm"
+              placeholder="HH:MM"
               onChange={(value) => handleTimeChange({ startHHMM: value })}
             />
           </Stack>
@@ -158,12 +160,16 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
               value={values.endHHMM}
               times={timeSlots}
               timeFormat="HH:mm"
+              placeholder="HH:MM"
               onChange={(value) => handleTimeChange({ endHHMM: value })}
             />
           </Stack>
         </Inline>
 
-        {!previewWindow.sameStartAndEnd && values.workDate && (
+        {!previewWindow.valid && (
+          <HelperMessage>Choose a work date, a start time and an end time to save.</HelperMessage>
+        )}
+        {previewWindow.valid && !previewWindow.sameStartAndEnd && values.workDate && (
           <HelperMessage>
             {localPreview
               ? `Scheduled UTC window: ${formatUtcWindow(
@@ -257,6 +263,7 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
               !values.zoneId ||
               values.hazards.length === 0 ||
               !values.workDate ||
+              !previewWindow.valid ||
               previewWindow.sameStartAndEnd ||
               (requiresWindowConfirmation && !confirmExtendedWindow)
             }

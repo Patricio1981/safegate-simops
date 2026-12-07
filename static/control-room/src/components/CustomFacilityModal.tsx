@@ -7,7 +7,10 @@ import type {
   ZoneNode,
 } from '../types';
 import { useModalKeyboard } from '../useModalKeyboard';
-import { MAX_CUSTOM_ZONES } from '../../../../src/core/facilityValidation';
+import {
+  diffRemovedIntrinsicRestrictions,
+  MAX_CUSTOM_ZONES,
+} from '../../../../src/core/facilityValidation';
 
 const ALL_HAZARDS: HazardClass[] = [
   'HOT_WORK',
@@ -143,27 +146,16 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
   const referencedSet = useMemo(() => new Set(referencedZoneIds), [referencedZoneIds]);
   const activeSet = useMemo(() => new Set(activeZoneIds), [activeZoneIds]);
 
-  const removedRestrictions = useMemo(() => {
-    const nextById = new Map(zones.map((z) => [z.id.trim().toUpperCase(), z]));
-    const removed: Array<{ zoneId: string; hazard: HazardClass; severity: string }> = [];
-    for (const prevZ of currentFacility.zones) {
-      const nextZ = nextById.get(prevZ.id);
-      if (!nextZ) continue;
-      for (const prevRule of prevZ.intrinsicRestrictions ?? []) {
-        const match = (nextZ.intrinsicRestrictions ?? []).find(
-          (r) => r.hazard === prevRule.hazard,
-        );
-        if (!match || (prevRule.severity === 'PROHIBITED' && match.severity === 'RESTRICTED')) {
-          removed.push({
-            zoneId: prevZ.id,
-            hazard: prevRule.hazard,
-            severity: prevRule.severity,
-          });
-        }
-      }
-    }
-    return removed;
-  }, [currentFacility, zones]);
+  // Same rule as the server (E2E 7 Dec, E5): deleting a zone removes its restrictions too.
+  const removedRestrictions = useMemo(
+    () =>
+      diffRemovedIntrinsicRestrictions(
+        currentFacility,
+        { zones: zones.map((z) => ({ ...z, id: z.id.trim().toUpperCase() })) },
+        { previousIsCustom: currentPresetId === 'CUSTOM' },
+      ),
+    [currentFacility, zones, currentPresetId],
+  );
 
   const applyPresetClone = (presetId: BuiltInFacilityPresetId) => {
     setSourcePreset(presetId);
@@ -722,7 +714,10 @@ export const CustomFacilityModal: React.FC<CustomFacilityModalProps> = ({
                       ? 'configured for this facility'
                       : 'inherited from the preset'}
                   </strong>{' '}
-                  ({removedRestrictions.map((r) => `${r.zoneId}:${r.hazard}`).join(', ')}). Confirm
+                  ({removedRestrictions
+                    .map((r) => `${r.zoneId}:${r.hazard}${r.zoneDeleted ? ' (zone deleted)' : ''}`)
+                    .join(', ')}
+                  ). Confirm
                   removal (recorded in Configuration Audit Log).
                 </span>
               </label>

@@ -91,6 +91,7 @@ export function buildSavePermitInput(req: {
     supervisorName?: unknown;
     mitigationNotes?: unknown;
     isolationReference?: unknown;
+    baseScope?: unknown;
   };
 
   // Security invariant (CWE-290): requester identity is derived strictly from Forge
@@ -116,7 +117,31 @@ export function buildSavePermitInput(req: {
       typeof p.isolationReference === 'string'
         ? boundedString(p.isolationReference, 300)
         : undefined,
+    baseScope: parseBaseScope(p.baseScope),
     actorAccountId: accountId,
+  };
+}
+
+/** Scope the panel showed when Save was clicked (E2E 7 Dec, E1). Malformed values are dropped. */
+function parseBaseScope(
+  raw: unknown,
+): { zoneId: string; startTime: string; endTime: string; hazards: HazardClass[] } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const b = raw as Record<string, unknown>;
+  if (
+    typeof b.zoneId !== 'string' ||
+    typeof b.startTime !== 'string' ||
+    typeof b.endTime !== 'string' ||
+    !Array.isArray(b.hazards) ||
+    !b.hazards.every((h) => typeof h === 'string')
+  ) {
+    return undefined;
+  }
+  return {
+    zoneId: boundedString(b.zoneId, 64),
+    startTime: boundedString(b.startTime, 64),
+    endTime: boundedString(b.endTime, 64),
+    hazards: (b.hazards as HazardClass[]).slice(0, 20),
   };
 }
 

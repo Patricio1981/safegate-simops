@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke, view } from '@forge/bridge';
 import type { IssuePermitState } from '../services';
 import type { PermitFormValues } from './PermitScopeEditor';
@@ -7,7 +7,7 @@ import {
   formatUtcWindow,
   splitIsoToDateAndTime,
 } from './timeUtils';
-import { buildPermitScopePayload, buildSaveFeedback } from './savePayload';
+import { buildBaseScope, buildPermitScopePayload, buildSaveFeedback } from './savePayload';
 import { gasRecordFeedback } from './gasReadingForm';
 
 export interface ActionFeedback {
@@ -28,6 +28,8 @@ const DEFAULT_FORM: PermitFormValues = {
 
 export function useIssuePermitController() {
   const [state, setState] = useState<IssuePermitState | null>(null);
+  // A second click arrives before React re-renders the disabled button (E2E 7 Dec, E1).
+  const saveInFlight = useRef(false);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -124,7 +126,8 @@ export function useIssuePermitController() {
 
   const handleSaveParameters = useCallback(
     async (useSuggestedDraft = false, overrides: Partial<PermitFormValues> = {}) => {
-      if (!state) return;
+      if (!state || saveInFlight.current) return;
+      saveInFlight.current = true;
       setBusyAction('save');
       setFeedback(null);
       setError(null);
@@ -143,6 +146,7 @@ export function useIssuePermitController() {
           supervisorName,
           mitigationNotes,
           isolationReference,
+          baseScope: buildBaseScope(state.permit),
         })) as IssuePermitState;
 
         setState(next);
@@ -152,6 +156,7 @@ export function useIssuePermitController() {
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to save permit parameters.'));
       } finally {
+        saveInFlight.current = false;
         setBusyAction(null);
       }
     },

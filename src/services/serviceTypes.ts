@@ -85,6 +85,8 @@ export interface SavePermitParamsInput {
   supervisorName?: string;
   mitigationNotes?: string;
   isolationReference?: string;
+  /** Scope the panel was showing when the user clicked Save; checks from a stale panel are ignored. */
+  baseScope?: { zoneId: string; startTime: string; endTime: string; hazards: HazardClass[] };
   actorAccountId?: string;
 }
 
