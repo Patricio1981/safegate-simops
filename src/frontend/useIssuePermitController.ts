@@ -28,8 +28,9 @@ const DEFAULT_FORM: PermitFormValues = {
 
 export function useIssuePermitController() {
   const [state, setState] = useState<IssuePermitState | null>(null);
-  // A second click arrives before React re-renders the disabled button (E2E 7 Dec, E1).
-  const saveInFlight = useRef(false);
+  // A second click arrives before React re-renders the disabled buttons (E2E 7 Dec, E1/E11):
+  // one permit action at a time.
+  const actionInFlight = useRef(false);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -126,8 +127,8 @@ export function useIssuePermitController() {
 
   const handleSaveParameters = useCallback(
     async (useSuggestedDraft = false, overrides: Partial<PermitFormValues> = {}) => {
-      if (!state || saveInFlight.current) return;
-      saveInFlight.current = true;
+      if (!state || actionInFlight.current) return;
+      actionInFlight.current = true;
       setBusyAction('save');
       setFeedback(null);
       setError(null);
@@ -156,7 +157,7 @@ export function useIssuePermitController() {
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to save permit parameters.'));
       } finally {
-        saveInFlight.current = false;
+        actionInFlight.current = false;
         setBusyAction(null);
       }
     },
@@ -175,7 +176,8 @@ export function useIssuePermitController() {
 
   const handleApplySafeWindow = useCallback(
     async (startTime: string, endTime: string) => {
-      if (!state) return;
+      if (!state || actionInFlight.current) return;
+      actionInFlight.current = true;
       setBusyAction(`window:${startTime}`);
       setFeedback(null);
       setError(null);
@@ -207,6 +209,7 @@ export function useIssuePermitController() {
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to apply safe window.'));
       } finally {
+        actionInFlight.current = false;
         setBusyAction(null);
       }
     },
@@ -214,7 +217,8 @@ export function useIssuePermitController() {
   );
 
   const handleApprovePermit = useCallback(async () => {
-    if (!state) return;
+    if (!state || actionInFlight.current) return;
+    actionInFlight.current = true;
     setBusyAction('approve');
     setFeedback(null);
     setError(null);
@@ -255,6 +259,7 @@ export function useIssuePermitController() {
     } catch (err) {
       setError(cleanBridgeErrorMessage(err, 'Failed to issue permit.'));
     } finally {
+      actionInFlight.current = false;
       setBusyAction(null);
     }
   }, [
@@ -271,7 +276,8 @@ export function useIssuePermitController() {
 
   const handleCancelPermit = useCallback(
     async (customReason?: string) => {
-      if (!state) return;
+      if (!state || actionInFlight.current) return;
+      actionInFlight.current = true;
       setBusyAction('cancel');
       setFeedback(null);
       setError(null);
@@ -294,6 +300,7 @@ export function useIssuePermitController() {
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to cancel permit.'));
       } finally {
+        actionInFlight.current = false;
         setBusyAction(null);
       }
     },
@@ -302,7 +309,8 @@ export function useIssuePermitController() {
 
   const handleRecordGasReading = useCallback(
     async (reading: Record<string, unknown>): Promise<boolean> => {
-      if (!state) return false;
+      if (!state || actionInFlight.current) return false;
+      actionInFlight.current = true;
       setBusyAction('gas');
       setFeedback(null);
       setError(null);
@@ -315,6 +323,7 @@ export function useIssuePermitController() {
         setError(cleanBridgeErrorMessage(err, 'Failed to record the atmospheric test.'));
         return false;
       } finally {
+        actionInFlight.current = false;
         setBusyAction(null);
       }
     },
@@ -323,7 +332,8 @@ export function useIssuePermitController() {
 
   const handleNotifyIssuingAuthority = useCallback(
     async (issuingAuthorityAccountId: string): Promise<boolean> => {
-      if (!state) return false;
+      if (!state || actionInFlight.current) return false;
+      actionInFlight.current = true;
       setBusyAction('notify');
       setFeedback(null);
       setError(null);
@@ -342,6 +352,7 @@ export function useIssuePermitController() {
         setError(cleanBridgeErrorMessage(err, 'Failed to notify the Issuing Authority.'));
         return false;
       } finally {
+        actionInFlight.current = false;
         setBusyAction(null);
       }
     },
@@ -350,7 +361,8 @@ export function useIssuePermitController() {
 
   const handleClosePermit = useCallback(
     async (note: string) => {
-      if (!state) return;
+      if (!state || actionInFlight.current) return;
+      actionInFlight.current = true;
       setBusyAction('close');
       setFeedback(null);
       setError(null);
@@ -367,6 +379,7 @@ export function useIssuePermitController() {
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to close the permit.'));
       } finally {
+        actionInFlight.current = false;
         setBusyAction(null);
       }
     },

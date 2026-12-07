@@ -397,7 +397,8 @@ describe('Fase A governance, audit, start-window policy, and UX invariants', () 
       {
         issueKey: 'CHK-1',
         projectKey: 'CHK',
-        completedChecklistIds: [hotItems[0], hotItems[1]],
+        // Items 2 and 3: since v3.8.3 (E13) the gas-test item needs a recorded test first.
+        completedChecklistIds: [hotItems[1], hotItems[2]],
         actorAccountId: 'u-1',
       },
       deps,
@@ -407,7 +408,7 @@ describe('Fase A governance, audit, start-window policy, and UX invariants', () 
       { issueKey: 'CHK-1', projectKey: 'CHK', actorAccountId: 'u-1' },
       deps,
     );
-    expect(reloaded.permit?.completedChecklistIds).toEqual([hotItems[0], hotItems[1]]);
+    expect(reloaded.permit?.completedChecklistIds).toEqual([hotItems[1], hotItems[2]]);
 
     // Scope change resets checklist and returns checklistResetNotice
     const resaved = await savePermitParameters(

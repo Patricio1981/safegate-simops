@@ -14,6 +14,7 @@ import {
   TextArea,
   Textfield,
 } from '@forge/react';
+import { GAS_RECORD_CHECKLIST_IDS } from '../core';
 import type { PermitEvaluationResult, PermitRecord } from '../core';
 import type { FourEyesStatus } from '../services';
 import { isIssuedPermitExpired } from '../services/governance';
@@ -130,10 +131,24 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
               name={item.id}
               label={item.label}
               isChecked={completedChecklistIds.includes(item.id)}
-              isDisabled={permit.status === 'ISSUED' || busyAction !== null}
+              isDisabled={
+                permit.status === 'ISSUED' ||
+                busyAction !== null ||
+                (GAS_RECORD_CHECKLIST_IDS.has(item.id) &&
+                  !completedChecklistIds.includes(item.id) &&
+                  (permit.gasReadings ?? []).length === 0)
+              }
               onChange={() => onToggleChecklistItem(item.id)}
             />
           ))}
+          {permit.status !== 'ISSUED' &&
+            (permit.gasReadings ?? []).length === 0 &&
+            requiredChecklist.some((item) => GAS_RECORD_CHECKLIST_IDS.has(item.id)) && (
+              <Text size="small">
+                The atmospheric test item can be ticked once a test is recorded in the Atmospheric
+                Test Record.
+              </Text>
+            )}
         </Stack>
 
         {isolationRequired && (
