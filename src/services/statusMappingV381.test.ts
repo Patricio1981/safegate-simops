@@ -88,3 +88,33 @@ describe('v3.8.1 Jira status mapping (queued statuses are not active work)', () 
     expect(warning?.category).toBe('REVOKED_IN_PROGRESS');
   });
 });
+
+// E2E review, 7 Dec 2026 (finding E2): Jira Service Management puts its waiting statuses
+// ("Pending", "Waiting for customer", "Waiting for support") in the In Progress category.
+// EVSG-13 in "Pending" raised a governance alert although nobody was working.
+describe('v3.8.1 JSM waiting statuses are not active work', () => {
+  it('treats JSM waiting statuses (EN/ES/PT) as not active', () => {
+    for (const name of [
+      'Pending',
+      'Waiting for customer',
+      'Waiting for support',
+      'Waiting for approval',
+      'Pendiente',
+      'Esperando al cliente',
+      'Esperando la asistencia',
+      'Esperando soporte',
+      'Esperando aprobación',
+      'Pendente',
+      'Aguardando cliente',
+      'Aguardando suporte',
+      'Aguardando aprovação',
+    ]) {
+      expect(isWorkActiveInJira(issue(name, 'indeterminate'))).toBe(false);
+    }
+  });
+
+  it('still treats JSM "Work in progress" / "En curso" as active', () => {
+    expect(isWorkActiveInJira(issue('Work in progress', 'indeterminate'))).toBe(true);
+    expect(isWorkActiveInJira(issue('Trabajo en curso', 'indeterminate'))).toBe(true);
+  });
+});
