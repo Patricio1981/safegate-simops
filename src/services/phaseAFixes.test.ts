@@ -340,9 +340,9 @@ describe('Fase A governance, audit, start-window policy, and UX invariants', () 
       'Strict policy is on, but this workflow transition has no SafeGate validator',
     );
 
-    // A14: Revoked while in progress (simops-invalidated label) -> REVOKED_IN_PROGRESS
+    // A14: Revoked while in progress (permit carries revokedAt) -> REVOKED_IN_PROGRESS
     const revokedWarning = classifyGovernanceWarning(
-      { ...permit, status: 'PENDING' },
+      { ...permit, status: 'PENDING', revokedAt: '2026-12-03T07:00:00.000Z' },
       evalRes,
       {
         issueKey: 'EVSG-1',

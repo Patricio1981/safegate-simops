@@ -4,6 +4,7 @@ import { sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
 import { buildIssueState, resyncAffectedNeighbors } from './issueState';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
+import { isWorkActiveInJira } from './jiraStatus';
 import { assertIssueEditAccess } from './permissions';
 import { IssuePermitState, SavePermitParamsInput, ServiceDeps } from './serviceTypes';
 import {
@@ -227,11 +228,11 @@ export async function savePermitParameters(
             auditEvent: 'REVOKED',
             actorName: revokeActor,
             note: `Permit REVOKED from ISSUED to PENDING: ${revokeDetail}`,
-            isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
+            isInProgressInJira: isWorkActiveInJira(jiraIssue),
             zoneName,
           }
         : {
-            isInProgressInJira: jiraIssue.statusCategoryKey === 'indeterminate',
+            isInProgressInJira: isWorkActiveInJira(jiraIssue),
             zoneName,
           },
     ),
