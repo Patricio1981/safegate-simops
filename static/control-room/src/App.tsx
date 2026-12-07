@@ -470,6 +470,19 @@ export const App: React.FC = () => {
         }}
       />
 
+      {!state.canAdministerProject && (
+        // One notice above the controls says how to unlock them (E3). Wording deliberately names
+        // the Jira role, not menu paths, which can differ between Jira versions.
+        <div className="sg-banner sg-banner-warn" role="note">
+          <div className="sg-banner-content">
+            <strong>Configuration is locked for your user.</strong> Facility preset, buffer,
+            Four-Eyes, zone customisation, the preset seeder and Emergency Stop need the Jira
+            Administrators role on this project. Ask a Jira administrator of this project to add
+            your user to that role, then reload this page.
+          </div>
+        </div>
+      )}
+
       {state.emergencyStop?.active && (
         <div className="sg-banner sg-banner-error" role="alert">
           <div className="sg-banner-content">

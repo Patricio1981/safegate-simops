@@ -20,7 +20,8 @@ interface ParameterProfilePanelProps {
 
 function floorText(def: ProfileParameterDefinition): string {
   const direction = def.stricter === 'LOWER' ? 'at most' : 'at least';
-  if (def.floorExclusive) {
+  // LT comparators ("must be below") and exclusive floors read as strict, never "at most" (E17).
+  if (def.floorExclusive || def.comparator === 'LT') {
     return `${def.stricter === 'LOWER' ? 'below' : 'above'} ${def.floor} ${def.unit}`;
   }
   return `${direction} ${def.floor} ${def.unit}`;

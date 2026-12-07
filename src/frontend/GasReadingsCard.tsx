@@ -33,6 +33,7 @@ interface GasReadingsCardProps {
   gasEvaluation?: GasEvaluation;
   busyAction: string | null;
   onRecord: (reading: Record<string, unknown>) => Promise<boolean>;
+  error?: string | null;
 }
 
 const EMPTY_DRAFT: GasReadingDraft = {
@@ -58,6 +59,7 @@ export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
   gasEvaluation,
   busyAction,
   onRecord,
+  error,
 }) => {
   const [draft, setDraft] = useState<GasReadingDraft>(EMPTY_DRAFT);
   const [formKey, setFormKey] = useState(0);
@@ -211,6 +213,11 @@ export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
                 Record Atmospheric Test
               </LoadingButton>
             </Inline>
+            {error && (
+              <SectionMessage appearance="error" title="Atmospheric test not recorded">
+                <Text>{error}</Text>
+              </SectionMessage>
+            )}
           </Stack>
         )}
       </Stack>

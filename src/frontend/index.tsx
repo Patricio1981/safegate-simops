@@ -28,6 +28,7 @@ const App = () => {
     loading,
     busyAction,
     error,
+    gasError,
     feedback,
     form,
     completedChecklistIds,
@@ -293,6 +294,7 @@ const App = () => {
             gasEvaluation={state.gasEvaluation}
             busyAction={busyAction}
             onRecord={handleRecordGasReading}
+            error={gasError}
           />
         )}
 

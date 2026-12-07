@@ -30,6 +30,62 @@ function normalizeText(raw: string): string {
  * Deterministic keyword-based pre-fill suggestion for unconfigured Jira tickets.
  * Reduces judge zero-config time to <5 seconds without auto-saving or bypassing safety checks.
  */
+function removeWholeWordOrPhrase(text: string, phrase: string): string {
+  return text.replace(new RegExp(`\\b${escapeRegExp(phrase.trim())}\\b`, 'gi'), ' ');
+}
+
+/**
+ * Resolves the zone mentioned in a normalized Jira title. When the match comes from the zone's
+ * own name, that name is returned as stripped so it cannot feed hazard keywords.
+ */
+function resolveZoneFromTitle(
+  text: string,
+  facility: FacilityConfig,
+): { zoneId: string; matched: boolean; stripped: string } {
+  const fallbackZoneId = facility.zones[1]?.id ?? facility.zones[0].id;
+
+  for (const z of facility.zones) {
+    const idToken = z.id.toLowerCase().replace(/_/g, ' ');
+    const nameTokens = z.name.toLowerCase();
+    if (
+      text.includes(idToken) ||
+      text.includes(z.id.toLowerCase()) ||
+      (z.level === 'ROOF' && /\b(roof|rooftop|chiller)\b/.test(text)) ||
+      (z.level === 'ELEVATED' && /\b(upper|gallery|deck|crane)\b/.test(text)) ||
+      (nameTokens.includes('ups') && /\b(ups|switchgear)\b/.test(text)) ||
+      (nameTokens.includes('generator') && /\b(generator|diesel)\b/.test(text)) ||
+      (nameTokens.includes('substation') && /\b(substation|switchgear)\b/.test(text)) ||
+      (nameTokens.includes('compressor') && /\b(compressor)\b/.test(text)) ||
+      (nameTokens.includes('manifold') && /\b(manifold|fuel|pipe)\b/.test(text))
+    ) {
+      return { zoneId: z.id, matched: true, stripped: text };
+    }
+  }
+
+  for (const z of facility.zones) {
+    const shortIdToken = z.id
+      .replace(/^DC_/i, '')
+      .toLowerCase()
+      .replace(/_/g, ' ');
+    const baseName = normalizeText(z.name.split('(')[0].trim());
+    const nameWords = baseName
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !['zone', 'zona', 'area', 'hall', 'room', 'unit'].includes(w));
+    if (matchesWholePhrase(text, shortIdToken)) {
+      return { zoneId: z.id, matched: true, stripped: text };
+    }
+    if (matchesWholePhrase(text, baseName)) {
+      return { zoneId: z.id, matched: true, stripped: removeWholeWordOrPhrase(text, baseName) };
+    }
+    const nameWord = nameWords.find((word) => matchesWholePhrase(text, word));
+    if (nameWord) {
+      return { zoneId: z.id, matched: true, stripped: removeWholeWordOrPhrase(text, nameWord) };
+    }
+  }
+
+  return { zoneId: fallbackZoneId, matched: false, stripped: text };
+}
+
 export function inferDraftFromIssueTitle(
   summary: string,
   facility: FacilityConfig,
@@ -38,46 +94,51 @@ export function inferDraftFromIssueTitle(
   bufferMinutes?: number,
 ): PermitDraftSuggestion {
   const text = normalizeText(summary);
+  // The zone is resolved first, and the zone's own name is removed before hazard matching,
+  // so words such as "Combustible" in "Patio de Combustible" never infer FLAMMABLE_LINE (E16).
+  const titleZone = resolveZoneFromTitle(text, facility);
+  const zoneId = titleZone.zoneId;
+  const hazardText = titleZone.stripped;
   const hazards: HazardClass[] = [];
 
   if (
     /\b(weld|welding|hot\s*work|torch|grind|cutting|spark|braze|soldadura|soldar|corte|oxicorte|amolado|esmerilado|chispa)\b/.test(
-      text,
+      hazardText,
     )
   ) {
     hazards.push('HOT_WORK');
   }
   if (
     /\b(fuel|flammable|hydrocarbon|gas|diesel|purge|manifold|oil|vapor|purga|linea\s+de\s+hidrocarburo|combustible|brida)\b/.test(
-      text,
+      hazardText,
     )
   ) {
     hazards.push('FLAMMABLE_LINE');
   }
   if (
     /\b(crane|lift|hoist|rigging|chiller|overhead|rig|izaje|grua|puente\s+grua|eslinga)\b/.test(
-      text,
+      hazardText,
     )
   ) {
     hazards.push('OVERHEAD_CRANE');
   }
   if (
     /\b(confined|tank|vessel|vault|manhole|sump|pit|espacio\s+confinado|tanque|recipiente|ingreso\s+a)\b/.test(
-      text,
+      hazardText,
     )
   ) {
     hazards.push('CONFINED_SPACE');
   }
   if (
     /\b(loto|electrical|switchgear|ups|breaker|busway|voltage|panel|pdu|bloqueo|tablero|subestacion|electrico)\b/.test(
-      text,
+      hazardText,
     )
   ) {
     hazards.push('ELECTRICAL_LOTO');
   }
   if (
     /\b(pressure|hydro|ndt|radiograph|x-ray|pneumatic|valve\s*test|prueba\s+hidraulica|radiografia|ensayo\s+no\s+destructivo)\b/.test(
-      text,
+      hazardText,
     )
   ) {
     hazards.push('PRESSURE_NDT');
@@ -96,51 +157,6 @@ export function inferDraftFromIssueTitle(
     if (incompatiblePairFound) break;
   }
   const safeSuggestedHazards = incompatiblePairFound ? [] : hazards;
-
-  // Match zone from title keywords or default to the facility's primary active zone
-  let zoneId = facility.zones[1]?.id ?? facility.zones[0].id;
-  let matchedZone = false;
-  for (const z of facility.zones) {
-    const idToken = z.id.toLowerCase().replace(/_/g, ' ');
-    const nameTokens = z.name.toLowerCase();
-    if (
-      text.includes(idToken) ||
-      text.includes(z.id.toLowerCase()) ||
-      (z.level === 'ROOF' && /\b(roof|rooftop|chiller)\b/.test(text)) ||
-      (z.level === 'ELEVATED' && /\b(upper|gallery|deck|crane)\b/.test(text)) ||
-      (nameTokens.includes('ups') && /\b(ups|switchgear)\b/.test(text)) ||
-      (nameTokens.includes('generator') && /\b(generator|diesel)\b/.test(text)) ||
-      (nameTokens.includes('substation') && /\b(substation|switchgear)\b/.test(text)) ||
-      (nameTokens.includes('compressor') && /\b(compressor)\b/.test(text)) ||
-      (nameTokens.includes('manifold') && /\b(manifold|fuel|pipe)\b/.test(text))
-    ) {
-      zoneId = z.id;
-      matchedZone = true;
-      break;
-    }
-  }
-
-  if (!matchedZone) {
-    for (const z of facility.zones) {
-      const shortIdToken = z.id
-        .replace(/^DC_/i, '')
-        .toLowerCase()
-        .replace(/_/g, ' ');
-      const baseName = normalizeText(z.name.split('(')[0].trim());
-      const nameWords = baseName
-        .split(/[^a-z0-9]+/)
-        .filter((w) => w.length >= 4 && !['zone', 'zona', 'area', 'hall', 'room', 'unit'].includes(w));
-      if (
-        matchesWholePhrase(text, shortIdToken) ||
-        matchesWholePhrase(text, baseName) ||
-        nameWords.some((word) => matchesWholePhrase(text, word))
-      ) {
-        zoneId = z.id;
-        matchedZone = true;
-        break;
-      }
-    }
-  }
 
   // Prefer the earliest conflict-free future 2h window when hazards were inferred so
   // the suggested draft does not collide with active/pending permits by default.
