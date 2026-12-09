@@ -1,4 +1,4 @@
-# SafeGate SIMOPS (`v3.7.0`) — Judge Installation & Verification Guide
+# SafeGate SIMOPS (`v3.8.5`) — Judge Installation & Verification Guide
 
 **SafeGate SIMOPS** is a zero-config Atlassian Forge app for **Pre-Permit SIMOPS Coordination & Safety Gates** in Jira Cloud, designed for **data center construction/commissioning, critical facilities, and contractor operations** (with an additional **Industrial Energy & Process Plant** preset). It complements, and never replaces, certified site e-PTW/LOTO systems.
 
@@ -122,4 +122,4 @@ Custom facilities support up to **16 zones**; a level with more than four zones 
 
 - **Jira Service Management projects:** the SafeGate issue panel is shown to users with an agent role on the project. Customer-only users do not see it.
 - **Jira labels:** SafeGate mirrors the verdict into issue labels as the acting user. If that user cannot edit the issue's fields, the labels are not updated and the panel shows a **Jira labels not updated** notice; the permit record and the audit comment remain correct.
-- Existing `PENDING` hot work or confined space permits created before v3.7.0 need an atmospheric test reading before they can be issued.
+- Existing `PENDING` hot work or confined space permits created before v3.7.0 (when atmospheric tests were introduced) need an atmospheric test reading before they can be issued.

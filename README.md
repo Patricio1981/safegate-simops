@@ -1,6 +1,6 @@
 # SafeGate SIMOPS — Pre-Permit SIMOPS Coordination & Safety Gate for Jira
 
-> **Atlassian Codegeist 2026 Submission (`v3.7.0`)** · Primary Track: **Apps for Specialized Industries** · Bonus Track: **Best app with Atlassian MCP** (`rovo:mcp` 100% Read-Only + `SKILL.md`)
+> **Atlassian Codegeist 2026 Submission (`v3.8.5`)** · Primary Track: **Apps for Specialized Industries** · Bonus Track: **Best app with Atlassian MCP** (`rovo:mcp` 100% Read-Only + `SKILL.md`)
 
 ---
 
@@ -20,7 +20,7 @@ Every Jira ticket looks completely valid in isolation. Together, they create a s
 
 ### Why Not Native Jira / JSM Change Calendar or Standalone Enterprise PTW?
 
-| Capability | Native Jira / JSM Change Calendar | Standalone Enterprise PTW | **SafeGate SIMOPS (Forge v3.7.0)** |
+| Capability | Native Jira / JSM Change Calendar | Standalone Enterprise PTW | **SafeGate SIMOPS (Forge v3.8.5)** |
 |---|---|---|---|
 | **3D Spatial Topology (`SAME` / `ADJACENT` / `VERTICAL`)** | None (flat date/service calendar) | Yes (external silo) | **Yes — built-in 3D elevation & adjacency graph (`ROOF → GROUND → ISOLATED`)** |
 | **Deterministic 6×6 Hazard Matrix & Post-Work Buffers** | None | Yes | **Yes — 30-min floor (OSHA 1910.252(a)(2)(iii)(B) fire watch) + intrinsic zone rules** |
@@ -47,7 +47,7 @@ No LLM ever decides whether a permit is safe. Every safety verdict is computed d
 - **`jira:issuePanel` (UI Kit / Native):** Configure zone, hazards, and ISO `YYYY-MM-DD` UTC window (with local timezone preview on inputs and every safe-window suggestion) on any Jira issue; inspect `PROHIBITED` / `RESTRICTED` / `CLEAR` collisions; click **Apply Safe Window**; complete mandatory hazard checklists; enforce **Four-Eyes Separation of Duties** (requester and any prior scope editor cannot self-approve unless a Project Admin explicitly enables *Allow single-user admin override* with a mandatory justification reason in Control Room, audited as `ADMIN_SELF_APPROVAL_OVERRIDE`). Auto-revokes `ISSUED → PENDING` (`REVOKED` audit comment on every scope or control invalidation), applies `simops-invalidated` if invalidated while *In Progress*, surfaces early-start Governance Alerts, and reconciles `safegate.simops` + managed labels on load.
 - **`jira:projectPage` Control Room (Custom UI React):**
   - **3D Spatial Elevation & Adjacency SVG Map (`FacilityTopologyMap`):** Interactive elevation bands (`ROOF`, `ELEVATED`, `GROUND`, `ISOLATED`) with live color-coded vertical/adjacent collision connectors, unified `RED ZONE` status across map and matrix, visible even before permits are created, and click-to-filter zones.
-  - **Zone × Time SIMOPS Matrix (`SimopsMatrix`):** 30-min UTC slots, shift panning, quick filters (`Blocked`, `Restricted`, `Hot Work`, `LOTO`, `Flammable`, `Vertical Drop`), hatched trailing buffers, and fail-closed **Zone Topology Mismatch** guard.
+  - **Zone × Time SIMOPS Matrix (`SimopsMatrix`):** 8 h view (30-min UTC slots) and 24 h view (one-hour slots), shift panning, quick filters (`Blocked`, `Restricted`, `Hot Work`, `LOTO`, `Flammable`, `Vertical Drop`), hatched trailing buffers, and fail-closed **Zone Topology Mismatch** guard.
   - **Admin-Gated Config, Start-Window Policy, Audit Log & 1-Click Demo Seeder:** Requires `ADMINISTER_PROJECTS`, exposes a read-only **Configuration & Governance Audit Log** in Control Room, enforces mandatory justification reasons for Four-Eyes overrides, protects active non-demo permits server-side, and enforces server-side `confirmReplace=true`.
 - **`jira:workflowValidator` (Live Server-Side KVS Gate):** Reads authoritative permit state directly from Forge KVS (immune to manual Jira Issue Property tampering), re-evaluates SIMOPS collisions, verifies `ISSUED` status, checks live UTC expiration (`now >= endTime`), enforces named Shift Supervisor sign-off on `RESTRICTED` permits, and optionally blocks early transitions before `startTime` when **Start-Window Policy** is set to `Strict` (`15 min` or `30 min` grace; default `Flexible` allows staging while surfacing an early-start Governance Alert).
 
@@ -78,7 +78,7 @@ External MCP clients (Claude Desktop, Claude Code, Cursor, Rovo Studio) connect 
 ## Known Limitations
 - **Opt-In Workflow Validator:** By design, `jira:workflowValidator` allows Jira issues without a configured SafeGate permit record to transition freely so non-PTW tickets in shared projects are never blocked. Teams requiring mandatory permit enforcement on hazardous work should attach the validator to a dedicated Permit-to-Work issue type/workflow.
 - **1-Hop Spatial Propagation:** Spatial conflict propagation evaluates same-zone, direct horizontal adjacency, and direct vertical above/below relationships; multi-hop (2+ hop) blast/dispersion modeling is out of scope.
-- **Preset Zone Rules & Two-Step Restriction Removal:** Intrinsic zone restrictions are modeled for `DATA_CENTER` (`DC_HALL_A`, `DC_HALL_B`, `DC_UPS_ROOM`, `DC_GEN_YARD`) and `ENERGY_PLANT` (`ZONE_C`, `ZONE_E`). In `CUSTOM` mode, removing an intrinsic restriction on an existing zone requires explicit confirmation; deleting an unused zone and recreating it with the same ID in a second save bypasses that prompt (Project Admin only, and both `-ID` and `+ID` transitions are recorded in `config_audit`).
+- **Preset Zone Rules & Two-Step Restriction Removal:** Intrinsic zone restrictions are modeled for `DATA_CENTER` (`DC_HALL_A`, `DC_HALL_B`, `DC_UPS_ROOM`, `DC_GEN_YARD`) and `ENERGY_PLANT` (`ZONE_C`, `ZONE_E`). In `CUSTOM` mode, removing an intrinsic restriction on an existing zone, or deleting a zone that carries one, requires explicit confirmation (Project Admin only, and the removals are recorded in `config_audit`). A first custom layout that shares no zone with the preset is a new design, not a deletion, so it needs no confirmation.
 - **Decision-Support Boundary:** SafeGate SIMOPS complements, and never replaces, certified site e-PTW/LOTO systems, physical isolation certificates, or on-site atmospheric gas testing.
 
 ---
@@ -92,7 +92,7 @@ npm --prefix static/control-room install
 
 npm run typecheck                              # TypeScript strict check (0 errors)
 npm run lint                                   # ESLint TypeScript/React check (0 errors)
-RUN_HELDOUT=1 npm test                         # Full 207-test suite (unit + 40 eval scenarios)
+RUN_HELDOUT=1 npm test                         # Full 274-test suite (unit + 40 eval scenarios)
 npm run build:control-room                     # Build Custom UI React Control Room bundle
 forge lint                                     # Forge 16 manifest & code validation
 ```
