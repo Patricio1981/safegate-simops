@@ -1,5 +1,5 @@
-import Resolver from '@forge/resolver';
-import { HazardClass } from '../core';
+import Resolver from "@forge/resolver";
+import { HazardClass } from "../core";
 import {
   acknowledgeEmergencyStop,
   applySafeWindow,
@@ -19,7 +19,7 @@ import {
   updateCustomFacility,
   updateFacilityConfig,
   updateParameterProfile,
-} from '../services';
+} from "../services";
 
 const resolver = new Resolver();
 
@@ -35,30 +35,35 @@ function resolveIssueContext(req: {
 }) {
   // Security invariant (forge-context-identifier-payload-fallback):
   // Never fall back to caller-supplied payload.issueKey or payload.projectKey.
-  const issueKey = req.context?.extension?.issue?.key?.trim() || '';
-  const contextProjectKey = req.context?.extension?.project?.key?.trim() || '';
-  const projectKey = contextProjectKey || (issueKey ? issueKey.split('-')[0] : '');
+  const issueKey = req.context?.extension?.issue?.key?.trim() || "";
+  const contextProjectKey = req.context?.extension?.project?.key?.trim() || "";
+  const projectKey =
+    contextProjectKey || (issueKey ? issueKey.split("-")[0] : "");
 
   if (
     contextProjectKey &&
     issueKey &&
-    issueKey.split('-')[0]?.toUpperCase() !== contextProjectKey.toUpperCase()
+    issueKey.split("-")[0]?.toUpperCase() !== contextProjectKey.toUpperCase()
   ) {
     throw new Error(
       `Cross-project issue access denied: issue "${issueKey}" does not belong to project "${contextProjectKey}".`,
     );
   }
 
-  const accountId = req.context?.accountId?.trim() || '';
+  const accountId = req.context?.accountId?.trim() || "";
   return { issueKey, projectKey, accountId };
 }
 
-resolver.define('getIssuePermitState', async (req) => {
+resolver.define("getIssuePermitState", async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey) {
-    throw new Error('Missing Jira issue key in context.');
+    throw new Error("Missing Jira issue key in context.");
   }
-  return getIssuePermitState({ issueKey, projectKey, actorAccountId: accountId || undefined });
+  return getIssuePermitState({
+    issueKey,
+    projectKey,
+    actorAccountId: accountId || undefined,
+  });
 });
 
 export function buildSavePermitInput(req: {
@@ -73,10 +78,12 @@ export function buildSavePermitInput(req: {
 }) {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
-    throw new Error('Missing Jira issueKey or projectKey.');
+    throw new Error("Missing Jira issueKey or projectKey.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to save permit parameters.');
+    throw new Error(
+      "Authenticated Jira account context is required to save permit parameters.",
+    );
   }
 
   const p = (req.payload ?? {}) as {
@@ -99,22 +106,32 @@ export function buildSavePermitInput(req: {
   return {
     issueKey,
     projectKey,
-    title: typeof p.title === 'string' ? boundedString(p.title, 200) : undefined,
+    title:
+      typeof p.title === "string" ? boundedString(p.title, 200) : undefined,
     zoneId: boundedString(p.zoneId, 64),
     hazards: Array.isArray(p.hazards) ? (p.hazards as HazardClass[]) : [],
     startTime: boundedString(p.startTime, 64),
     endTime: boundedString(p.endTime, 64),
-    team: typeof p.team === 'string' ? boundedString(p.team, 100) : undefined,
+    team: typeof p.team === "string" ? boundedString(p.team, 100) : undefined,
     completedChecklistIds: Array.isArray(p.completedChecklistIds)
-      ? p.completedChecklistIds.filter((id): id is string => typeof id === 'string')
+      ? p.completedChecklistIds.filter(
+          (id): id is string => typeof id === "string",
+        )
       : undefined,
-    supervisorSignOff: typeof p.supervisorSignOff === 'boolean' ? p.supervisorSignOff : undefined,
+    supervisorSignOff:
+      typeof p.supervisorSignOff === "boolean"
+        ? p.supervisorSignOff
+        : undefined,
     supervisorName:
-      typeof p.supervisorName === 'string' ? boundedString(p.supervisorName, 120) : undefined,
+      typeof p.supervisorName === "string"
+        ? boundedString(p.supervisorName, 120)
+        : undefined,
     mitigationNotes:
-      typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
+      typeof p.mitigationNotes === "string"
+        ? boundedString(p.mitigationNotes, 2000)
+        : undefined,
     isolationReference:
-      typeof p.isolationReference === 'string'
+      typeof p.isolationReference === "string"
         ? boundedString(p.isolationReference, 300)
         : undefined,
     baseScope: parseBaseScope(p.baseScope),
@@ -125,15 +142,22 @@ export function buildSavePermitInput(req: {
 /** Scope the panel showed when Save was clicked (E2E 7 Dec, E1). Malformed values are dropped. */
 function parseBaseScope(
   raw: unknown,
-): { zoneId: string; startTime: string; endTime: string; hazards: HazardClass[] } | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
+):
+  | {
+      zoneId: string;
+      startTime: string;
+      endTime: string;
+      hazards: HazardClass[];
+    }
+  | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
   const b = raw as Record<string, unknown>;
   if (
-    typeof b.zoneId !== 'string' ||
-    typeof b.startTime !== 'string' ||
-    typeof b.endTime !== 'string' ||
+    typeof b.zoneId !== "string" ||
+    typeof b.startTime !== "string" ||
+    typeof b.endTime !== "string" ||
     !Array.isArray(b.hazards) ||
-    !b.hazards.every((h) => typeof h === 'string')
+    !b.hazards.every((h) => typeof h === "string")
   ) {
     return undefined;
   }
@@ -145,21 +169,25 @@ function parseBaseScope(
   };
 }
 
-resolver.define('savePermitParameters', async (req) => {
+resolver.define("savePermitParameters", async (req) => {
   return savePermitParameters(buildSavePermitInput(req));
 });
 
-resolver.define('saveChecklistProgress', async (req) => {
+resolver.define("saveChecklistProgress", async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
-    throw new Error('Missing Jira issueKey or projectKey.');
+    throw new Error("Missing Jira issueKey or projectKey.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to update checklist progress.');
+    throw new Error(
+      "Authenticated Jira account context is required to update checklist progress.",
+    );
   }
   const p = (req.payload ?? {}) as { completedChecklistIds?: unknown };
   const completedChecklistIds = Array.isArray(p.completedChecklistIds)
-    ? p.completedChecklistIds.filter((id): id is string => typeof id === 'string')
+    ? p.completedChecklistIds.filter(
+        (id): id is string => typeof id === "string",
+      )
     : [];
   return saveChecklistProgress({
     issueKey,
@@ -169,13 +197,15 @@ resolver.define('saveChecklistProgress', async (req) => {
   });
 });
 
-resolver.define('approveAndIssuePermit', async (req) => {
+resolver.define("approveAndIssuePermit", async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
-    throw new Error('Missing Jira issueKey or projectKey.');
+    throw new Error("Missing Jira issueKey or projectKey.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to issue a permit.');
+    throw new Error(
+      "Authenticated Jira account context is required to issue a permit.",
+    );
   }
 
   const p = (req.payload ?? {}) as {
@@ -192,15 +222,21 @@ resolver.define('approveAndIssuePermit', async (req) => {
     issueKey,
     projectKey,
     completedChecklistIds: Array.isArray(p.completedChecklistIds)
-      ? p.completedChecklistIds.filter((id): id is string => typeof id === 'string')
+      ? p.completedChecklistIds.filter(
+          (id): id is string => typeof id === "string",
+        )
       : [],
     supervisorSignOff: Boolean(p.supervisorSignOff),
     supervisorName:
-      typeof p.supervisorName === 'string' ? boundedString(p.supervisorName, 120) : undefined,
+      typeof p.supervisorName === "string"
+        ? boundedString(p.supervisorName, 120)
+        : undefined,
     mitigationNotes:
-      typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
+      typeof p.mitigationNotes === "string"
+        ? boundedString(p.mitigationNotes, 2000)
+        : undefined,
     isolationReference:
-      typeof p.isolationReference === 'string'
+      typeof p.isolationReference === "string"
         ? boundedString(p.isolationReference, 300)
         : undefined,
     actorAccountId: accountId,
@@ -208,13 +244,15 @@ resolver.define('approveAndIssuePermit', async (req) => {
   });
 });
 
-resolver.define('applySafeWindow', async (req) => {
+resolver.define("applySafeWindow", async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
-    throw new Error('Missing Jira issueKey or projectKey.');
+    throw new Error("Missing Jira issueKey or projectKey.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to reschedule a permit.');
+    throw new Error(
+      "Authenticated Jira account context is required to reschedule a permit.",
+    );
   }
 
   const p = (req.payload ?? {}) as {
@@ -225,7 +263,9 @@ resolver.define('applySafeWindow', async (req) => {
   const startTime = boundedString(p.startTime, 64);
   const endTime = boundedString(p.endTime, 64);
   if (!startTime || !endTime) {
-    throw new Error('Both startTime and endTime are required to apply a safe window.');
+    throw new Error(
+      "Both startTime and endTime are required to apply a safe window.",
+    );
   }
 
   return applySafeWindow({
@@ -237,57 +277,84 @@ resolver.define('applySafeWindow', async (req) => {
   });
 });
 
-resolver.define('cancelPermit', async (req) => {
+resolver.define("cancelPermit", async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
-    throw new Error('Missing Jira issueKey or projectKey.');
+    throw new Error("Missing Jira issueKey or projectKey.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to cancel a permit.');
+    throw new Error(
+      "Authenticated Jira account context is required to cancel a permit.",
+    );
   }
 
   const p = (req.payload ?? {}) as { reason?: unknown };
   return cancelPermit({
     issueKey,
     projectKey,
-    reason: typeof p.reason === 'string' ? boundedString(p.reason, 500) : undefined,
+    reason:
+      typeof p.reason === "string" ? boundedString(p.reason, 500) : undefined,
     actorAccountId: accountId,
   });
 });
 
-resolver.define('recordGasReading', async (req) => {
+resolver.define("recordGasReading", async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
-    throw new Error('Missing Jira issueKey or projectKey.');
+    throw new Error("Missing Jira issueKey or projectKey.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to record a gas reading.');
+    throw new Error(
+      "Authenticated Jira account context is required to record a gas reading.",
+    );
   }
   const p = (req.payload ?? {}) as { reading?: Record<string, unknown> };
   const r = p.reading ?? {};
-  return recordGasReading({
-    issueKey,
-    projectKey,
-    actorAccountId: accountId,
-    reading: {
-      takenAt: typeof r.takenAt === 'string' ? boundedString(r.takenAt, 64) : undefined,
-      o2Pct: r.o2Pct,
-      lelPct: r.lelPct,
-      h2sPpm: r.h2sPpm,
-      coPpm: r.coPpm,
-      detectorId: typeof r.detectorId === 'string' ? boundedString(r.detectorId, 60) : '',
-      testerName: typeof r.testerName === 'string' ? boundedString(r.testerName, 80) : '',
-    },
-  });
+  // Forge truncates long thrown error messages; validation failures travel as data.
+  try {
+    return await recordGasReading({
+      issueKey,
+      projectKey,
+      actorAccountId: accountId,
+      reading: {
+        takenAt:
+          typeof r.takenAt === "string"
+            ? boundedString(r.takenAt, 64)
+            : undefined,
+        o2Pct: r.o2Pct,
+        lelPct: r.lelPct,
+        h2sPpm: r.h2sPpm,
+        coPpm: r.coPpm,
+        detectorId:
+          typeof r.detectorId === "string"
+            ? boundedString(r.detectorId, 60)
+            : "",
+        testerName:
+          typeof r.testerName === "string"
+            ? boundedString(r.testerName, 80)
+            : "",
+      },
+    });
+  } catch (err) {
+    return {
+      rejected: true,
+      message:
+        err instanceof Error
+          ? err.message
+          : "Failed to record the atmospheric test.",
+    };
+  }
 });
 
-resolver.define('notifyIssuingAuthority', async (req) => {
+resolver.define("notifyIssuingAuthority", async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
-    throw new Error('Missing Jira issueKey or projectKey.');
+    throw new Error("Missing Jira issueKey or projectKey.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to notify an Issuing Authority.');
+    throw new Error(
+      "Authenticated Jira account context is required to notify an Issuing Authority.",
+    );
   }
   const p = (req.payload ?? {}) as { issuingAuthorityAccountId?: unknown };
   return notifyIssuingAuthority({
@@ -295,43 +362,47 @@ resolver.define('notifyIssuingAuthority', async (req) => {
     projectKey,
     actorAccountId: accountId,
     issuingAuthorityAccountId:
-      typeof p.issuingAuthorityAccountId === 'string'
+      typeof p.issuingAuthorityAccountId === "string"
         ? boundedString(p.issuingAuthorityAccountId, 128)
-        : '',
+        : "",
   });
 });
 
-resolver.define('closePermit', async (req) => {
+resolver.define("closePermit", async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
-    throw new Error('Missing Jira issueKey or projectKey.');
+    throw new Error("Missing Jira issueKey or projectKey.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to close a permit.');
+    throw new Error(
+      "Authenticated Jira account context is required to close a permit.",
+    );
   }
   const p = (req.payload ?? {}) as { note?: unknown };
   return closePermit({
     issueKey,
     projectKey,
     actorAccountId: accountId,
-    note: typeof p.note === 'string' ? boundedString(p.note, 500) : undefined,
+    note: typeof p.note === "string" ? boundedString(p.note, 500) : undefined,
   });
 });
 
-resolver.define('updateParameterProfile', async (req) => {
+resolver.define("updateParameterProfile", async (req) => {
   const { projectKey, accountId } = resolveIssueContext(req);
   if (!projectKey) {
-    throw new Error('Missing Jira projectKey in context.');
+    throw new Error("Missing Jira projectKey in context.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to change the parameter profile.');
+    throw new Error(
+      "Authenticated Jira account context is required to change the parameter profile.",
+    );
   }
   const p = (req.payload ?? {}) as { parameterId?: unknown; value?: unknown };
-  if (typeof p.parameterId !== 'string') {
-    throw new Error('parameterId is required.');
+  if (typeof p.parameterId !== "string") {
+    throw new Error("parameterId is required.");
   }
-  if (p.value !== null && typeof p.value !== 'number') {
-    throw new Error('value must be a number, or null to reset to the default.');
+  if (p.value !== null && typeof p.value !== "number") {
+    throw new Error("value must be a number, or null to reset to the default.");
   }
   return updateParameterProfile({
     projectKey,
@@ -341,29 +412,31 @@ resolver.define('updateParameterProfile', async (req) => {
   });
 });
 
-resolver.define('getConfigAuditExport', async (req) => {
+resolver.define("getConfigAuditExport", async (req) => {
   const { projectKey } = resolveIssueContext(req);
   if (!projectKey) {
-    throw new Error('Missing Jira projectKey in context.');
+    throw new Error("Missing Jira projectKey in context.");
   }
   return getConfigAuditExport({ projectKey });
 });
 
-resolver.define('getControlRoomState', async (req) => {
+resolver.define("getControlRoomState", async (req) => {
   const { projectKey } = resolveIssueContext(req);
   if (!projectKey) {
-    throw new Error('Missing Jira projectKey in context.');
+    throw new Error("Missing Jira projectKey in context.");
   }
   return getControlRoomState({ projectKey });
 });
 
-resolver.define('updateFacilityConfig', async (req) => {
+resolver.define("updateFacilityConfig", async (req) => {
   const { projectKey, accountId } = resolveIssueContext(req);
   if (!projectKey) {
-    throw new Error('Missing Jira projectKey in context.');
+    throw new Error("Missing Jira projectKey in context.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to update facility config.');
+    throw new Error(
+      "Authenticated Jira account context is required to update facility config.",
+    );
   }
 
   const p = (req.payload ?? {}) as {
@@ -373,40 +446,49 @@ resolver.define('updateFacilityConfig', async (req) => {
     startWindowPolicy?: unknown;
     overrideReason?: unknown;
   };
-  if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER' && p.presetId !== 'CUSTOM') {
+  if (
+    p.presetId !== "ENERGY_PLANT" &&
+    p.presetId !== "DATA_CENTER" &&
+    p.presetId !== "CUSTOM"
+  ) {
     throw new Error(
-      `Invalid facility presetId "${String(p.presetId ?? '')}". Expected ENERGY_PLANT, DATA_CENTER, or CUSTOM.`,
+      `Invalid facility presetId "${String(p.presetId ?? "")}". Expected ENERGY_PLANT, DATA_CENTER, or CUSTOM.`,
     );
   }
   const startWindowPolicy =
-    p.startWindowPolicy === 'FLEXIBLE' ||
-    p.startWindowPolicy === 'STRICT_15M' ||
-    p.startWindowPolicy === 'STRICT_30M'
+    p.startWindowPolicy === "FLEXIBLE" ||
+    p.startWindowPolicy === "STRICT_15M" ||
+    p.startWindowPolicy === "STRICT_30M"
       ? p.startWindowPolicy
       : undefined;
 
   return updateFacilityConfig({
     projectKey,
     presetId: p.presetId,
-    bufferMinutes: typeof p.bufferMinutes === 'number' ? p.bufferMinutes : undefined,
+    bufferMinutes:
+      typeof p.bufferMinutes === "number" ? p.bufferMinutes : undefined,
     allowSingleUserAdminOverride:
-      typeof p.allowSingleUserAdminOverride === 'boolean'
+      typeof p.allowSingleUserAdminOverride === "boolean"
         ? p.allowSingleUserAdminOverride
         : undefined,
     startWindowPolicy,
     overrideReason:
-      typeof p.overrideReason === 'string' ? boundedString(p.overrideReason, 300) : undefined,
+      typeof p.overrideReason === "string"
+        ? boundedString(p.overrideReason, 300)
+        : undefined,
     actorAccountId: accountId,
   });
 });
 
-resolver.define('updateCustomFacility', async (req) => {
+resolver.define("updateCustomFacility", async (req) => {
   const { projectKey, accountId } = resolveIssueContext(req);
   if (!projectKey) {
-    throw new Error('Missing Jira projectKey in context.');
+    throw new Error("Missing Jira projectKey in context.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to customize facility zones.');
+    throw new Error(
+      "Authenticated Jira account context is required to customize facility zones.",
+    );
   }
 
   const p = (req.payload ?? {}) as {
@@ -430,12 +512,13 @@ resolver.define('updateCustomFacility', async (req) => {
     confirmRemovedRestrictions?: unknown;
   };
 
-  if (!p.facility || typeof p.facility !== 'object') {
-    throw new Error('Custom facility payload is required.');
+  if (!p.facility || typeof p.facility !== "object") {
+    throw new Error("Custom facility payload is required.");
   }
 
   const clonedFromPresetId =
-    p.clonedFromPresetId === 'ENERGY_PLANT' || p.clonedFromPresetId === 'DATA_CENTER'
+    p.clonedFromPresetId === "ENERGY_PLANT" ||
+    p.clonedFromPresetId === "DATA_CENTER"
       ? p.clonedFromPresetId
       : undefined;
 
@@ -448,19 +531,24 @@ resolver.define('updateCustomFacility', async (req) => {
   });
 });
 
-resolver.define('seedDemoFacility', async (req) => {
+resolver.define("seedDemoFacility", async (req) => {
   const { projectKey, accountId } = resolveIssueContext(req);
   if (!projectKey) {
-    throw new Error('Missing Jira projectKey in context.');
+    throw new Error("Missing Jira projectKey in context.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to seed a demo facility.');
+    throw new Error(
+      "Authenticated Jira account context is required to seed a demo facility.",
+    );
   }
 
-  const p = (req.payload ?? {}) as { presetId?: unknown; confirmReplace?: unknown };
-  if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER') {
+  const p = (req.payload ?? {}) as {
+    presetId?: unknown;
+    confirmReplace?: unknown;
+  };
+  if (p.presetId !== "ENERGY_PLANT" && p.presetId !== "DATA_CENTER") {
     throw new Error(
-      `Invalid facility presetId "${String(p.presetId ?? '')}". Expected ENERGY_PLANT or DATA_CENTER.`,
+      `Invalid facility presetId "${String(p.presetId ?? "")}". Expected ENERGY_PLANT or DATA_CENTER.`,
     );
   }
 
@@ -471,30 +559,32 @@ resolver.define('seedDemoFacility', async (req) => {
   });
 });
 
-resolver.define('triggerEmergencyStop', async (req) => {
+resolver.define("triggerEmergencyStop", async (req) => {
   const { projectKey, accountId } = resolveIssueContext(req);
   if (!projectKey) {
-    throw new Error('Missing Jira projectKey in context.');
+    throw new Error("Missing Jira projectKey in context.");
   }
   if (!accountId) {
-    throw new Error('Authenticated Jira account context is required to trigger an Emergency Stop.');
+    throw new Error(
+      "Authenticated Jira account context is required to trigger an Emergency Stop.",
+    );
   }
   const p = (req.payload ?? {}) as { reason?: unknown };
   return triggerEmergencyStop({
     projectKey,
-    reason: typeof p.reason === 'string' ? boundedString(p.reason, 300) : '',
+    reason: typeof p.reason === "string" ? boundedString(p.reason, 300) : "",
     actorAccountId: accountId,
   });
 });
 
-resolver.define('acknowledgeEmergencyStop', async (req) => {
+resolver.define("acknowledgeEmergencyStop", async (req) => {
   const { projectKey, accountId } = resolveIssueContext(req);
   if (!projectKey) {
-    throw new Error('Missing Jira projectKey in context.');
+    throw new Error("Missing Jira projectKey in context.");
   }
   if (!accountId) {
     throw new Error(
-      'Authenticated Jira account context is required to acknowledge an Emergency Stop.',
+      "Authenticated Jira account context is required to acknowledge an Emergency Stop.",
     );
   }
   return acknowledgeEmergencyStop({
