@@ -78,12 +78,7 @@ export function classifyGovernanceWarning(
     }
     if (permit.status === 'PENDING') {
       if (workActiveOrDone) {
-        if (hasInvalidatedLabel) {
-          return {
-            category: 'REVOKED_IN_PROGRESS',
-            message: `Governance alert: the SafeGate permit for this ticket was REVOKED (PTW status: PENDING, window expired at ${permit.endTime} UTC) while Jira status is "${jiraIssue.statusName}" in ${zoneLabel}. Halt work immediately and have a new permit issued with a valid future window.`,
-          };
-        }
+        // A PENDING permit was never issued, so it cannot have been revoked.
         return {
           category: 'NO_ISSUED_PERMIT',
           message: `Governance alert: Jira issue status is "${jiraIssue.statusName}" in ${zoneLabel} before SafeGate Permit-to-Work authorization (PTW status: PENDING, window expired at ${permit.endTime} UTC). Complete pre-work gates with a valid future window and issue the permit.`,

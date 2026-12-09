@@ -193,3 +193,39 @@ describe('E17: texts in Jira comments and overdue list', () => {
     expect(text).toContain('Rescheduled by: Ana');
   });
 });
+
+// Round 2, 9 Dec 2026 (N1): an expired PENDING permit with the simops-invalidated label on an
+// In Progress ticket was reported as "REVOKED" although it was never issued.
+describe('N1: expired never-issued permit is not called revoked', () => {
+  it('classifies expired PENDING + invalidated label as NO_ISSUED_PERMIT without the word revoked', async () => {
+    const { classifyGovernanceWarning } = await import('./governance');
+    const { DATA_CENTER_FACILITY, evaluatePermit } = await import('../core');
+    const p = {
+      id: 'X-1',
+      issueKey: 'X-1',
+      title: 't',
+      zoneId: 'HALL_A',
+      hazards: [],
+      startTime: '2026-12-04T20:00:00.000Z',
+      endTime: '2026-12-04T23:00:00.000Z',
+      status: 'PENDING' as const,
+      completedChecklistIds: [],
+    };
+    const warning = classifyGovernanceWarning(
+      p,
+      evaluatePermit(p, [p], DATA_CENTER_FACILITY),
+      {
+        issueKey: 'X-1',
+        projectKey: 'X',
+        summary: 't',
+        statusName: 'Work in progress',
+        statusCategoryKey: 'indeterminate',
+        labels: ['simops-invalidated'],
+        assigneeDisplayName: null,
+      },
+      new Date('2026-12-09T10:00:00.000Z'),
+    );
+    expect(warning?.category).toBe('NO_ISSUED_PERMIT');
+    expect(warning?.message).not.toMatch(/revoked/i);
+  });
+});
