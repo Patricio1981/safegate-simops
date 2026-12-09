@@ -279,3 +279,22 @@ export async function getConfigAuditExport(
   const entries = await listConfigAuditEntries(projectKey, storage);
   return { entries: entries.map(toPublicAuditEntry), retentionLimit: CONFIG_AUDIT_RETENTION };
 }
+
+export type GasReadingRejection = { rejected: true; message: string };
+
+/**
+ * Same as recordGasReading, but a validation failure is returned as data. Forge truncates long
+ * thrown error messages ("... (truncated)"), which hid the reason in the panel (9 Dec 2026).
+ */
+export async function recordGasReadingOrReject(
+  ...args: Parameters<typeof recordGasReading>
+): Promise<Awaited<ReturnType<typeof recordGasReading>> | GasReadingRejection> {
+  try {
+    return await recordGasReading(...args);
+  } catch (err) {
+    return {
+      rejected: true,
+      message: err instanceof Error ? err.message : 'Failed to record the atmospheric test.',
+    };
+  }
+}

@@ -318,7 +318,14 @@ export function useIssuePermitController() {
       setError(null);
       setGasError(null);
       try {
-        const next = (await invoke('recordGasReading', { reading })) as IssuePermitState;
+        const res = (await invoke('recordGasReading', { reading })) as
+          | IssuePermitState
+          | { rejected: true; message: string };
+        if ('rejected' in res && res.rejected) {
+          setGasError(res.message);
+          return false;
+        }
+        const next = res as IssuePermitState;
         setState(next);
         setFeedback(gasRecordFeedback(next.gasEvaluation));
         return true;

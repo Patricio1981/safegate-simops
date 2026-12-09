@@ -11,7 +11,7 @@ import {
   getControlRoomState,
   getIssuePermitState,
   notifyIssuingAuthority,
-  recordGasReading,
+  recordGasReadingOrReject,
   saveChecklistProgress,
   savePermitParameters,
   seedDemoFacility,
@@ -265,7 +265,8 @@ resolver.define('recordGasReading', async (req) => {
   }
   const p = (req.payload ?? {}) as { reading?: Record<string, unknown> };
   const r = p.reading ?? {};
-  return recordGasReading({
+  // Validation failures are returned as data: Forge truncates long thrown messages.
+  return recordGasReadingOrReject({
     issueKey,
     projectKey,
     actorAccountId: accountId,

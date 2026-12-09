@@ -3,7 +3,7 @@ import { getEffectiveFacility } from './facilityService';
 import { sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
 import { buildIssueState, resyncAffectedNeighbors } from './issueState';
-import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
+import { forgeJiraSyncAdapter, formatCommentWindow, resolveActorDisplayLabel } from './jiraSync';
 import { assertIssueEditAccess } from './permissions';
 import { ApplySafeWindowInput, IssuePermitState, ServiceDeps } from './serviceTypes';
 import {
@@ -178,7 +178,7 @@ export async function applySafeWindow(
       auditEvent: 'RESCHEDULED',
       actorName: resolvedActor,
       zoneName,
-      note: `Previous window ${existing.startTime}–${existing.endTime} moved to ${slotStatusLabel}: ${proposed.startTime}–${proposed.endTime}.`,
+      note: `Previous window ${formatCommentWindow(existing.startTime, existing.endTime)} moved to ${slotStatusLabel}: ${formatCommentWindow(proposed.startTime, proposed.endTime)}.`,
     }),
     resyncAffectedNeighbors(
       normalizedIssueKey,
