@@ -52,6 +52,7 @@ function makeDeps(comments: string[] = []) {
     }),
     async syncPermitState(issueKey, permit, evaluation, options) {
       if (options?.auditEvent) comments.push(options.auditEvent);
+      if (options?.note) comments.push(options.note);
       return noop.syncPermitState(issueKey, permit, evaluation, options);
     },
   };
@@ -126,6 +127,8 @@ describe('v3.8.3 E11: applying the same safe window twice posts one comment', ()
     expect(first.rescheduled).toBe(true);
     const afterFirst = comments.length;
     expect(afterFirst).toBeGreaterThan(0);
+    // N2 (live, 9 Dec): the Notes line showed raw ISO timestamps ("2026-12-07T16:00:00.000Z").
+    expect(comments.join(' ')).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/);
     const second = await applySafeWindow(request, deps);
     expect(second.rescheduled).toBe(true);
     expect(second.rejectionReason).toBeUndefined();
