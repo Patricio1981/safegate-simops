@@ -42,6 +42,7 @@ export {
   closePermit,
   getConfigAuditExport,
   recordGasReading,
+  recordGasReadingOrReject,
   updateParameterProfile,
 } from './evidence';
 

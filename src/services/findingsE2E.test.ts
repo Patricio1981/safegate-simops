@@ -194,38 +194,58 @@ describe('E17: texts in Jira comments and overdue list', () => {
   });
 });
 
-// Round 2, 9 Dec 2026 (N1): an expired PENDING permit with the simops-invalidated label on an
-// In Progress ticket was reported as "REVOKED" although it was never issued.
-describe('N1: expired never-issued permit is not called revoked', () => {
-  it('classifies expired PENDING + invalidated label as NO_ISSUED_PERMIT without the word revoked', async () => {
+// N1 regression pair (9 Dec 2026). The discriminator is the permit history (revokedAt), not the
+// Jira label: simops-invalidated is also set on permits that were never issued.
+describe('N1: REVOKED only for a permit that was really revoked', () => {
+  const issue = {
+    issueKey: 'X-1',
+    projectKey: 'X',
+    summary: 't',
+    statusName: 'Work in progress',
+    statusCategoryKey: 'indeterminate',
+    labels: ['simops-invalidated'],
+    assigneeDisplayName: null,
+  };
+  const base = {
+    id: 'X-1',
+    issueKey: 'X-1',
+    title: 't',
+    zoneId: 'HALL_A',
+    hazards: [],
+    startTime: '2026-12-04T20:00:00.000Z',
+    endTime: '2026-12-04T23:00:00.000Z',
+    status: 'PENDING' as const,
+    completedChecklistIds: [],
+  };
+  const now = new Date('2026-12-09T10:00:00.000Z');
+
+  it('never issued + expired + label: NO_ISSUED_PERMIT, never "revoked"', async () => {
     const { classifyGovernanceWarning } = await import('./governance');
     const { DATA_CENTER_FACILITY, evaluatePermit } = await import('../core');
-    const p = {
-      id: 'X-1',
-      issueKey: 'X-1',
-      title: 't',
-      zoneId: 'HALL_A',
-      hazards: [],
-      startTime: '2026-12-04T20:00:00.000Z',
-      endTime: '2026-12-04T23:00:00.000Z',
-      status: 'PENDING' as const,
-      completedChecklistIds: [],
-    };
-    const warning = classifyGovernanceWarning(
-      p,
-      evaluatePermit(p, [p], DATA_CENTER_FACILITY),
-      {
-        issueKey: 'X-1',
-        projectKey: 'X',
-        summary: 't',
-        statusName: 'Work in progress',
-        statusCategoryKey: 'indeterminate',
-        labels: ['simops-invalidated'],
-        assigneeDisplayName: null,
-      },
-      new Date('2026-12-09T10:00:00.000Z'),
+    const w = classifyGovernanceWarning(base, evaluatePermit(base, [base], DATA_CENTER_FACILITY), issue, now);
+    expect(w?.category).toBe('NO_ISSUED_PERMIT');
+    expect(w?.message).not.toMatch(/revoked/i);
+  });
+
+  it('issued, then revoked (revokedAt), then expired in progress: REVOKED_IN_PROGRESS', async () => {
+    const { classifyGovernanceWarning } = await import('./governance');
+    const { DATA_CENTER_FACILITY, evaluatePermit } = await import('../core');
+    const p = { ...base, revokedAt: '2026-12-04T21:00:00.000Z' };
+    const w = classifyGovernanceWarning(p, evaluatePermit(p, [p], DATA_CENTER_FACILITY), issue, now);
+    expect(w?.category).toBe('REVOKED_IN_PROGRESS');
+  });
+});
+
+// The gas-test rejection travels as data (Forge truncates long thrown messages).
+describe('recordGasReadingOrReject envelope', () => {
+  it('returns { rejected: true, message } with the full validation text', async () => {
+    const { recordGasReadingOrReject } = await import('./evidence');
+    const { createMemoryStorageAdapter } = await import('./index');
+    const res = await recordGasReadingOrReject(
+      { issueKey: 'X-9', projectKey: 'X', actorAccountId: 'u1', reading: {} as never },
+      { storage: createMemoryStorageAdapter() },
     );
-    expect(warning?.category).toBe('NO_ISSUED_PERMIT');
-    expect(warning?.message).not.toMatch(/revoked/i);
+    expect(res).toMatchObject({ rejected: true });
+    expect((res as { message: string }).message.length).toBeGreaterThan(10);
   });
 });
