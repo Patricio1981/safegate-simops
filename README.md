@@ -23,7 +23,7 @@ Every Jira ticket looks completely valid in isolation. Together, they create a s
 | Capability | Native Jira / JSM Change Calendar | Standalone Enterprise PTW | **SafeGate SIMOPS (Forge v3.9.0)** |
 |---|---|---|---|
 | **3D Spatial Topology (`SAME` / `ADJACENT` / `VERTICAL`)** | None (flat date/service calendar) | Yes (external silo) | **Yes — built-in 3D elevation & adjacency graph (`ROOF → GROUND → ISOLATED`)** |
-| **Deterministic 6×6 Hazard Matrix & Separation Buffer** | None | Yes | **Yes — 30-min floor (OSHA 1910.252(a)(2)(iii)(B) fire watch) + intrinsic zone rules** |
+| **Deterministic 6×6 Hazard Matrix & Separation Buffer** | None | Yes | **Yes — SafeGate 30-min default buffer, informed by the OSHA 1910.252(a)(2)(iii)(B) fire watch + intrinsic zone rules** |
 | **1-Click Safe-Window Solver (`findNextSafeWindow`)** | Manual rescheduling | Rare / add-on | **Yes — deterministic interval sweep across target, adjacent & vertical zones** |
 | **Server-Side Jira Gate & Four-Eyes Governance** | None | External to Jira | **Yes — KVS-backed `jira:workflowValidator` + Four-Eyes (`requester/editor ≠ issuer`)** |
 | **Read-Only External Atlassian MCP (`rovo:mcp`)** | Generic Jira CRUD only | None | **Yes — 3 deterministic read-only pre-flight tools + `SKILL.md`** |

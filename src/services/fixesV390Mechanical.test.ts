@@ -396,6 +396,25 @@ describe('v3.9.0 review fixes (PR #14)', () => {
     expect(stored?.completedChecklistIds).toEqual([]);
   });
 
+  it('R1: a checklist save without the panel scope is refused', async () => {
+    const storage = createMemoryStorageAdapter();
+    await saveProjectSettings('ASPC', 'DATA_CENTER', 30, storage);
+    const deps = { storage, jira: createNoopJiraSyncAdapter(), now };
+    const scope = { zoneId: 'DC_HALL_A', hazards: ['ELECTRICAL_LOTO'] as PermitRecord['hazards'], startTime: '2026-12-10T10:00:00.000Z', endTime: '2026-12-10T12:00:00.000Z' };
+    await savePermitParameters({ issueKey: 'ASPC-2', projectKey: 'ASPC', ...scope }, deps);
+    const ids = getRequiredChecklist(['ELECTRICAL_LOTO']).map((c) => c.id);
+    await expect(
+      saveChecklistProgress({ issueKey: 'ASPC-2', projectKey: 'ASPC', completedChecklistIds: ids }, deps),
+    ).rejects.toThrow(/Reload the SafeGate panel/);
+    const ok = await saveChecklistProgress({ issueKey: 'ASPC-2', projectKey: 'ASPC', completedChecklistIds: ids, baseScope: scope }, deps);
+    expect(ok.permit?.completedChecklistIds.length).toBeGreaterThan(0);
+  });
+
+  it('R1: the demo seed buttons are disabled while an Emergency Stop is active', () => {
+    expect(demoSeedBlockReason([], true)).toMatch(/Emergency Stop is active/);
+    expect(demoSeedBlockReason([], false)).toBeNull();
+  });
+
   it('R1: the saver can drop a queued value and ignore the in-flight answer', async () => {
     const applied: number[] = [];
     let release: () => void = () => undefined;

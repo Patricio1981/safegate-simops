@@ -5,7 +5,14 @@ import type { PermitRecord } from './types';
  * Control Room must not offer the seeder, or a "will replace N records" confirmation, in that
  * case. Returns the visible reason, or null when seeding is allowed.
  */
-export function demoSeedBlockReason(permits: Pick<PermitRecord, 'issueKey' | 'status' | 'isDemo'>[]): string | null {
+export function demoSeedBlockReason(
+  permits: Pick<PermitRecord, 'issueKey' | 'status' | 'isDemo'>[],
+  emergencyStopActive = false,
+): string | null {
+  // The server also refuses to seed (it would create ISSUED permits) during an Emergency Stop.
+  if (emergencyStopActive) {
+    return 'Demo disabled: Emergency Stop is active. Acknowledge it before loading demo data.';
+  }
   const realActive = permits.filter(
     (p) => p.status !== 'CANCELLED' && p.status !== 'EXPIRED' && !p.isDemo,
   );

@@ -145,7 +145,7 @@ describe('v3.8.3 E13: the gas-test checklist item needs a recorded test', () => 
     const deps = makeDeps();
     await upsertProjectPermit('E2E', base(), deps.storage);
     const state = await saveChecklistProgress(
-      { issueKey: 'E2E-1', projectKey: 'E2E', completedChecklistIds: hot, actorAccountId: 'u1' },
+      { issueKey: 'E2E-1', projectKey: 'E2E', completedChecklistIds: hot, actorAccountId: 'u1', baseScope: base() },
       deps,
     );
     expect(state.permit?.completedChecklistIds).not.toContain('hw_gas_test');
@@ -174,7 +174,7 @@ describe('v3.8.3 E13: the gas-test checklist item needs a recorded test', () => 
       deps.storage,
     );
     const state = await saveChecklistProgress(
-      { issueKey: 'E2E-1', projectKey: 'E2E', completedChecklistIds: hot, actorAccountId: 'u1' },
+      { issueKey: 'E2E-1', projectKey: 'E2E', completedChecklistIds: hot, actorAccountId: 'u1', baseScope: base() },
       deps,
     );
     expect(state.permit?.completedChecklistIds).toContain('hw_gas_test');

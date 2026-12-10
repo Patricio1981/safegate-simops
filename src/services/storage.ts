@@ -205,7 +205,8 @@ export async function saveProjectSettings(
       : previous?.parameterOverrides,
   );
   const rawBuffer = Number(bufferMinutes);
-  // Enforce conservative 30-min default floor (policy informed by OSHA 29 CFR 1910.252(a)(2)(iii)(B))
+  // SafeGate 30-min default buffer floor, informed by the OSHA 29 CFR 1910.252(a)(2)(iii)(B) fire watch
+  // (OSHA does not require a buffer between permits)
   const safeBuffer = Math.max(
     DEFAULT_BUFFER_MINUTES,
     Math.min(180, Number.isFinite(rawBuffer) ? Math.round(rawBuffer) : DEFAULT_BUFFER_MINUTES),

@@ -334,7 +334,7 @@ export async function saveChecklistProgress(
     projectKey: string;
     completedChecklistIds: string[];
     actorAccountId?: string;
-    /** Scope the panel was showing when the ticks were made (review R1). */
+    /** Scope the panel was showing when the ticks were made (review R1). Required. */
     baseScope?: SavePermitParamsInput['baseScope'];
   },
   deps: ServiceDeps = {},
@@ -369,7 +369,11 @@ export async function saveChecklistProgress(
 
   // Review R1: a tick request queued before a scope change still carries the old scope. Those
   // ticks belong to the old scope and must not undo the checklist reset of the scope change.
-  if (input.baseScope && permitScopeKey(input.baseScope) !== permitScopeKey(existing)) {
+  // A request without the scope (e.g. an old cached panel) cannot be checked, so it is refused.
+  if (!input.baseScope) {
+    throw new Error('Checklist progress could not be saved. Reload the SafeGate panel and try again.');
+  }
+  if (permitScopeKey(input.baseScope) !== permitScopeKey(existing)) {
     return buildIssueState({
       issueKey: normalizedIssueKey,
       projectKey: normalizedProjectKey,
@@ -392,8 +396,16 @@ export async function saveChecklistProgress(
     ),
     existing,
   );
+  // Review round 2: a scope save may have landed while this request was running; re-read the
+  // permit just before writing so old ticks never write back an old scope.
+  const latest = (await listProjectPermits(normalizedProjectKey, storage)).find(
+    (p) => p.issueKey === normalizedIssueKey,
+  );
+  if (!latest || permitScopeKey(latest) !== permitScopeKey(existing) || latest.status !== existing.status) {
+    throw new Error('The permit changed while saving the checklist. Reload the SafeGate panel and try again.');
+  }
   const updated: PermitRecord = {
-    ...existing,
+    ...latest,
     completedChecklistIds: filteredCompleted,
   };
   const allPermits = await upsertProjectPermit(normalizedProjectKey, updated, storage);

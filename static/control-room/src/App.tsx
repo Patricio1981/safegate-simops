@@ -362,7 +362,7 @@ export const App: React.FC = () => {
   const handleSeedDemo = useCallback(
     (presetId: FacilityPresetId) => {
       // F-22: never show a "will replace" confirmation that the server is going to refuse.
-      const blocked = state ? demoSeedBlockReason(state.permits) : null;
+      const blocked = state ? demoSeedBlockReason(state.permits, Boolean(state.emergencyStop?.active)) : null;
       if (blocked) {
         setError(blocked);
         return;
@@ -461,7 +461,7 @@ export const App: React.FC = () => {
         isUpdatingConfig={isUpdatingConfig}
         seedingPreset={seedingPreset}
         permitCount={state.permits.length}
-        demoBlockedReason={demoSeedBlockReason(state.permits)}
+        demoBlockedReason={demoSeedBlockReason(state.permits, Boolean(state.emergencyStop?.active))}
         onRefresh={loadControlRoom}
         onOpenCustomizeZones={() => {
           setCustomModalError(null);

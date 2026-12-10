@@ -127,7 +127,7 @@ const App = () => {
       {hasHotWorkWithShortBuffer && (
         <SectionMessage appearance="information" title="Post-hot-work fire watch">
           <Text size="small">
-            {`Active site buffer is ${state.settings.bufferMinutes} min, the OSHA 29 CFR 1910.252(a)(2)(iii)(B) minimum ("at least a half hour"). If your site follows NFPA 51B, a Project Admin can set the buffer to 60 min in the Control Room (NFPA 51B reference, text not verified by SafeGate).`}
+            {`Active site buffer is ${state.settings.bufferMinutes} min: the SafeGate default buffer, informed by the OSHA 29 CFR 1910.252(a)(2)(iii)(B) 30-min fire watch (OSHA does not require a buffer between permits). If your site follows NFPA 51B, a Project Admin can set the buffer to 60 min in the Control Room (NFPA 51B reference, text not verified by SafeGate).`}
           </Text>
         </SectionMessage>
       )}
