@@ -154,7 +154,7 @@ export const US_REFERENCE_FIXED_VALUES: Array<{ label: string; value: string; so
     label: 'Post-hot-work fire watch / site safety buffer floor',
     value: '30 min (60 min option available)',
     source:
-      'OSHA 29 CFR 1910.252(a)(2)(iii)(B) (at least a half hour). 60-min option: NFPA 51B reference, text not verified by SafeGate',
+      'SafeGate default buffer, informed by OSHA 1910.252(a)(2)(iii)(B) 30-min fire watch; OSHA does not require a buffer between permits. 60-min option: NFPA 51B reference, text not verified by SafeGate',
   },
   {
     label: 'Combustibles clearance (checklist text)',
