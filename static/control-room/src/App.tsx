@@ -26,6 +26,15 @@ import type {
 import { PRODUCT_DISCLAIMER, SELF_APPROVAL_DEVIATES_DISCLOSURE } from '../../../src/core/display';
 import { cleanBridgeErrorMessage, isSyntheticDemoKey, openJiraIssue } from './utils';
 
+/** One-click Emergency Stop reasons (F-03): stopping must never wait on typing. */
+const EMERGENCY_QUICK_REASONS = [
+  'Gas / LEL alarm',
+  'Fire or smoke',
+  'Injury or medical emergency',
+  'Site evacuation alarm',
+  'Loss of containment / spill',
+] as const;
+
 interface SeedConfirmation {
   presetId: FacilityPresetId;
   createdIssueKeys: string[];
@@ -63,6 +72,11 @@ export const App: React.FC = () => {
   const [showEmergencyStopModal, setShowEmergencyStopModal] = useState<boolean>(false);
   const [emergencyStopReason, setEmergencyStopReason] = useState<string>('');
   const [isTriggeringEmergencyStop, setIsTriggeringEmergencyStop] = useState<boolean>(false);
+  const [showResumeModal, setShowResumeModal] = useState<boolean>(false);
+  const [allClearNote, setAllClearNote] = useState<string>('');
+  const [showPermitOptionalModal, setShowPermitOptionalModal] = useState<boolean>(false);
+  const [permitOptionalReason, setPermitOptionalReason] = useState<string>('');
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
   const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -95,6 +109,7 @@ export const App: React.FC = () => {
     try {
       const data = await callResolver<ControlRoomState>('getControlRoomState');
       setState(data);
+      setLastRefreshedAt(new Date());
     } catch (err) {
       setError(cleanBridgeErrorMessage(err, 'Unable to load SafeGate Control Room state.'));
     } finally {
@@ -106,6 +121,41 @@ export const App: React.FC = () => {
     void loadControlRoom();
   }, [loadControlRoom]);
 
+  // F-08: a control room must not show a stale picture. Refresh quietly every 30 s, but never
+  // while the tab is hidden, a dialog is open or an action is running (it would reset the form).
+  const quietRefreshBlocked =
+    isLoading ||
+    isUpdatingConfig ||
+    isTriggeringEmergencyStop ||
+    isSavingProfile ||
+    isSavingCustom ||
+    seedingPreset !== null ||
+    showCustomizeModal ||
+    showOverrideModal ||
+    showEmergencyStopModal ||
+    showResumeModal ||
+    showPermitOptionalModal ||
+    pendingSeedPreset !== null ||
+    printIssueKey !== null;
+  const quietRefreshBlockedRef = useRef(quietRefreshBlocked);
+  quietRefreshBlockedRef.current = quietRefreshBlocked;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.hidden || quietRefreshBlockedRef.current) return;
+      callResolver<ControlRoomState>('getControlRoomState')
+        .then((data) => {
+          if (quietRefreshBlockedRef.current) return;
+          setState(data);
+          setLastRefreshedAt(new Date());
+        })
+        .catch(() => {
+          // A failed background refresh keeps the last picture; the timestamp shows its age.
+        });
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const handleUpdateConfig = useCallback(
     async (
       presetId: FacilityPresetId,
@@ -113,6 +163,7 @@ export const App: React.FC = () => {
       options: {
         allowSingleUserAdminOverride?: boolean;
         startWindowPolicy?: StartWindowPolicy;
+        permitRequired?: boolean;
         overrideReason?: string;
       } = {},
     ) => {
@@ -128,12 +179,17 @@ export const App: React.FC = () => {
           ...(options.startWindowPolicy !== undefined
             ? { startWindowPolicy: options.startWindowPolicy }
             : {}),
+          ...(options.permitRequired !== undefined
+            ? { permitRequired: options.permitRequired }
+            : {}),
           ...(options.overrideReason ? { overrideReason: options.overrideReason } : {}),
         });
         setState(updated);
         setSelectedZoneId(null);
         setShowOverrideModal(false);
         setOverrideReason('');
+        setShowPermitOptionalModal(false);
+        setPermitOptionalReason('');
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to update facility configuration.'));
       } finally {
@@ -144,13 +200,14 @@ export const App: React.FC = () => {
   );
 
   const handleSaveParameter = useCallback(
-    async (parameterId: string, value: number | null): Promise<boolean> => {
+    async (parameterId: string, value: number | null, justification?: string): Promise<boolean> => {
       setIsSavingProfile(true);
       setError(null);
       try {
         const updated = await callResolver<ControlRoomState>('updateParameterProfile', {
           parameterId,
           value,
+          ...(justification ? { justification } : {}),
         });
         setState(updated);
         return true;
@@ -240,19 +297,46 @@ export const App: React.FC = () => {
     [state, handleUpdateConfig],
   );
 
-  const handleConfirmEmergencyStop = useCallback(
-    async (e: React.FormEvent) => {
+  const handleTogglePermitRequired = useCallback(
+    (required: boolean) => {
+      if (!required) {
+        setPermitOptionalReason('');
+        setShowPermitOptionalModal(true);
+        return;
+      }
+      const currentPreset = state?.settings.presetId ?? 'DATA_CENTER';
+      const currentBuffer = state?.settings.bufferMinutes ?? 30;
+      void handleUpdateConfig(currentPreset, currentBuffer, { permitRequired: true });
+    },
+    [state, handleUpdateConfig],
+  );
+
+  const handleConfirmPermitOptional = useCallback(
+    (e: React.FormEvent) => {
       e.preventDefault();
-      const trimmed = emergencyStopReason.trim();
-      if (trimmed.length < 3) return;
-      setIsTriggeringEmergencyStop(true);
+      const trimmed = permitOptionalReason.trim();
+      if (trimmed.length < 10) return;
+      const currentPreset = state?.settings.presetId ?? 'DATA_CENTER';
+      const currentBuffer = state?.settings.bufferMinutes ?? 30;
+      void handleUpdateConfig(currentPreset, currentBuffer, {
+        permitRequired: false,
+        overrideReason: trimmed,
+      });
+    },
+    [state, permitOptionalReason, handleUpdateConfig],
+  );
+
+  // F-03: stopping must take one click. The reason is optional; quick reasons fill it in.
+  const triggerEmergencyStop = useCallback(async (reason: string) => {
+    setIsTriggeringEmergencyStop(true);
       setError(null);
       try {
         const result = await callResolver<{ controlRoom: ControlRoomState }>(
           'triggerEmergencyStop',
-          { reason: trimmed },
+          { reason },
         );
         setState(result.controlRoom);
+        setLastRefreshedAt(new Date());
         setShowEmergencyStopModal(false);
         setEmergencyStopReason('');
       } catch (err) {
@@ -260,24 +344,40 @@ export const App: React.FC = () => {
       } finally {
         setIsTriggeringEmergencyStop(false);
       }
+  }, []);
+
+  const handleConfirmEmergencyStop = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      void triggerEmergencyStop(emergencyStopReason.trim());
     },
-    [emergencyStopReason],
+    [emergencyStopReason, triggerEmergencyStop],
   );
 
-  const handleAcknowledgeEmergencyStop = useCallback(async () => {
-    setIsTriggeringEmergencyStop(true);
-    setError(null);
-    try {
-      const result = await callResolver<{ controlRoom: ControlRoomState }>(
-        'acknowledgeEmergencyStop',
-      );
-      setState(result.controlRoom);
-    } catch (err) {
-      setError(cleanBridgeErrorMessage(err, 'Failed to acknowledge Emergency Stop.'));
-    } finally {
-      setIsTriggeringEmergencyStop(false);
-    }
-  }, []);
+  const handleAcknowledgeEmergencyStop = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const note = allClearNote.trim();
+      if (note.length < 10) return;
+      setIsTriggeringEmergencyStop(true);
+      setError(null);
+      try {
+        const result = await callResolver<{ controlRoom: ControlRoomState }>(
+          'acknowledgeEmergencyStop',
+          { allClearNote: note },
+        );
+        setState(result.controlRoom);
+        setLastRefreshedAt(new Date());
+        setShowResumeModal(false);
+        setAllClearNote('');
+      } catch (err) {
+        setError(cleanBridgeErrorMessage(err, 'Failed to acknowledge Emergency Stop.'));
+      } finally {
+        setIsTriggeringEmergencyStop(false);
+      }
+    },
+    [allClearNote],
+  );
 
   const handleConfirmEnableOverride = useCallback(
     (e: React.FormEvent) => {
@@ -463,12 +563,45 @@ export const App: React.FC = () => {
         onChangeBuffer={handleChangeBuffer}
         onChangeStartWindowPolicy={handleChangeStartWindowPolicy}
         onToggleAdminOverride={handleToggleAdminOverride}
+        onTogglePermitRequired={handleTogglePermitRequired}
         onSeedDemo={handleSeedDemo}
         onOpenEmergencyStop={() => {
           setEmergencyStopReason('');
           setShowEmergencyStopModal(true);
         }}
       />
+
+      <div className="sg-refresh-note" aria-live="polite">
+        {lastRefreshedAt
+          ? `Last refreshed ${lastRefreshedAt.toISOString().slice(11, 19)} UTC · refreshes every 30 s while this tab is open and no dialog is open.`
+          : 'Loading…'}
+      </div>
+
+      {(state.atmosphereAlarms ?? []).length > 0 && (
+        <div className="sg-banner sg-banner-error" role="alert">
+          <div className="sg-banner-content">
+            <strong>Atmosphere outside limits.</strong> The latest gas test on these permits is
+            outside the profile limits. SafeGate revokes an ISSUED permit when such a reading is
+            recorded; keep people out until a new test is within limits.
+            <ul className="sg-alarm-list">
+              {(state.atmosphereAlarms ?? []).map((alarm) => (
+                <li key={alarm.issueKey}>
+                  <button
+                    type="button"
+                    className="sg-link-btn"
+                    onClick={() => setSelectedIssueKey(alarm.issueKey)}
+                  >
+                    {alarm.issueKey}
+                  </button>{' '}
+                  · {alarm.zoneName ?? alarm.zoneId} · {alarm.permitStatus} · tested{' '}
+                  <span className="sg-mono">{alarm.takenAt.slice(0, 16).replace('T', ' ')} UTC</span>
+                  : {alarm.summary}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
 
       {!state.canAdministerProject && (
         // One notice above the controls says how to unlock them (E3). Wording deliberately names
@@ -491,7 +624,8 @@ export const App: React.FC = () => {
             <span className="sg-mono">
               {state.emergencyStop.triggeredAt.slice(0, 19).replace('T', ' ')} UTC
             </span>
-            . Reason: <em>{state.emergencyStop.reason}</em>.{' '}
+            . Reason: <em>{state.emergencyStop.reason}</em>. Gas tests taken before the stop no
+            longer count: every permit needs a new atmospheric test.{' '}
             {state.emergencyStop.revokedIssueKeys.length > 0
               ? `Revoked ${state.emergencyStop.revokedIssueKeys.length} permit(s) to PENDING (${state.emergencyStop.revokedIssueKeys.join(', ')}) — each requires a fresh checklist and Four-Eyes re-approval before resuming.`
               : 'No active ISSUED permits were open at the time of the stop.'}
@@ -502,7 +636,10 @@ export const App: React.FC = () => {
                 type="button"
                 className="sg-btn sg-btn-xs sg-btn-secondary"
                 disabled={isTriggeringEmergencyStop}
-                onClick={() => void handleAcknowledgeEmergencyStop()}
+                onClick={() => {
+                  setAllClearNote('');
+                  setShowResumeModal(true);
+                }}
               >
                 {isTriggeringEmergencyStop ? 'Resuming…' : 'Acknowledge / resume'}
               </button>
@@ -896,15 +1033,29 @@ export const App: React.FC = () => {
             </div>
             <form onSubmit={handleConfirmEmergencyStop} className="sg-modal-body">
               <div className="sg-control-group">
+                <span className="sg-control-label">Stop now with one click:</span>
+                <div className="sg-quick-reasons">
+                  {EMERGENCY_QUICK_REASONS.map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      className="sg-btn sg-btn-danger sg-btn-xs"
+                      disabled={isTriggeringEmergencyStop}
+                      onClick={() => void triggerEmergencyStop(reason)}
+                    >
+                      {reason}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="sg-control-group">
                 <label className="sg-control-label" htmlFor="sg-emergency-stop-reason">
-                  Emergency Reason (required, recorded in ticket comments &amp; Audit Log)
+                  Or type a reason (optional, recorded in ticket comments &amp; Audit Log)
                 </label>
                 <input
                   id="sg-emergency-stop-reason"
                   type="text"
                   className="sg-input"
-                  required
-                  minLength={3}
                   maxLength={300}
                   value={emergencyStopReason}
                   onChange={(e) => setEmergencyStopReason(e.target.value)}
@@ -935,9 +1086,136 @@ export const App: React.FC = () => {
                   <button
                     type="submit"
                     className="sg-btn sg-btn-danger"
-                    disabled={isTriggeringEmergencyStop || emergencyStopReason.trim().length < 3}
+                    disabled={isTriggeringEmergencyStop}
                   >
                     {isTriggeringEmergencyStop ? 'Revoking…' : 'Confirm Emergency Stop'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showResumeModal && state.emergencyStop?.active && (
+        <div className="sg-modal-backdrop" role="dialog" aria-modal="true" aria-label="Resume after Emergency Stop">
+          <div className="sg-modal-card sg-modal-card-sm">
+            <div className="sg-modal-header">
+              <div>
+                <h2 className="sg-modal-title">Resume after Emergency Stop</h2>
+                <p className="sg-modal-subtitle">
+                  Resuming does not re-issue any permit. Each revoked permit needs a new gas test,
+                  checklist and Four-Eyes issue. SafeGate rule: say who checked the area and what
+                  was found before the stop is lifted.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="sg-btn sg-btn-subtle sg-btn-xs"
+                onClick={() => setShowResumeModal(false)}
+                disabled={isTriggeringEmergencyStop}
+              >
+                ✕ Close
+              </button>
+            </div>
+            <form onSubmit={handleAcknowledgeEmergencyStop} className="sg-modal-body">
+              <div className="sg-control-group">
+                <label className="sg-control-label" htmlFor="sg-all-clear-note">
+                  All-clear note (required, at least 10 characters, recorded in the Audit Log)
+                </label>
+                <input
+                  id="sg-all-clear-note"
+                  type="text"
+                  className="sg-input"
+                  required
+                  minLength={10}
+                  maxLength={500}
+                  value={allClearNote}
+                  onChange={(e) => setAllClearNote(e.target.value)}
+                  placeholder="e.g., Area checked by J. Pérez, detector re-zeroed, readings normal"
+                />
+              </div>
+              <div className="sg-modal-footer">
+                <span className="sg-modal-hint">Recorded with your name and the time.</span>
+                <div className="sg-modal-actions">
+                  <button
+                    type="button"
+                    className="sg-btn sg-btn-secondary"
+                    onClick={() => setShowResumeModal(false)}
+                    disabled={isTriggeringEmergencyStop}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="sg-btn sg-btn-primary"
+                    disabled={isTriggeringEmergencyStop || allClearNote.trim().length < 10}
+                  >
+                    {isTriggeringEmergencyStop ? 'Resuming…' : 'Record all clear & resume'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showPermitOptionalModal && (
+        <div className="sg-modal-backdrop" role="dialog" aria-modal="true" aria-label="Make permit optional">
+          <div className="sg-modal-card sg-modal-card-sm">
+            <div className="sg-modal-header">
+              <div>
+                <h2 className="sg-modal-title">Let work start without a permit?</h2>
+                <p className="sg-modal-subtitle">
+                  With this off, the workflow validator lets an issue move to In Progress when it
+                  has no SafeGate permit at all. Issues that do have a permit are still checked.
+                  SafeGate rule: a permit is required by default; turning it off is recorded in the
+                  Audit Log with your reason.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="sg-btn sg-btn-subtle sg-btn-xs"
+                onClick={() => setShowPermitOptionalModal(false)}
+                disabled={isUpdatingConfig}
+              >
+                ✕ Close
+              </button>
+            </div>
+            <form onSubmit={handleConfirmPermitOptional} className="sg-modal-body">
+              <div className="sg-control-group">
+                <label className="sg-control-label" htmlFor="sg-permit-optional-reason">
+                  Reason (required, at least 10 characters)
+                </label>
+                <input
+                  id="sg-permit-optional-reason"
+                  type="text"
+                  className="sg-input"
+                  required
+                  minLength={10}
+                  maxLength={300}
+                  value={permitOptionalReason}
+                  onChange={(e) => setPermitOptionalReason(e.target.value)}
+                  placeholder="e.g., Office-only project, no field work tracked here"
+                />
+              </div>
+              <div className="sg-modal-footer">
+                <span className="sg-modal-hint">Recorded with your name and the time.</span>
+                <div className="sg-modal-actions">
+                  <button
+                    type="button"
+                    className="sg-btn sg-btn-secondary"
+                    onClick={() => setShowPermitOptionalModal(false)}
+                    disabled={isUpdatingConfig}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="sg-btn sg-btn-danger"
+                    disabled={isUpdatingConfig || permitOptionalReason.trim().length < 10}
+                  >
+                    {isUpdatingConfig ? 'Saving…' : 'Make permit optional'}
                   </button>
                 </div>
               </div>

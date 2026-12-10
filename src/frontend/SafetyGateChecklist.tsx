@@ -26,8 +26,6 @@ interface SafetyGateChecklistProps {
   permit: PermitRecord;
   fourEyes?: FourEyesStatus;
   completedChecklistIds: string[];
-  supervisorSignOff: boolean;
-  supervisorName: string;
   mitigationNotes: string;
   allowSelfApprovalOverride: boolean;
   isolationReference: string;
@@ -38,8 +36,8 @@ interface SafetyGateChecklistProps {
   isEmergencyStopActive?: boolean;
   busyAction: string | null;
   onToggleChecklistItem: (id: string) => void;
-  onSupervisorSignOffChange: (value: boolean) => void;
-  onSupervisorNameChange: (value: string) => void;
+  /** F-08: the signed-in user signs off as Shift Supervisor (checked server-side). */
+  onSupervisorSignOff: () => void;
   onMitigationNotesChange: (value: string) => void;
   onAllowSelfApprovalOverrideChange: (value: boolean) => void;
   onIsolationReferenceChange: (value: string) => void;
@@ -53,8 +51,6 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
   permit,
   fourEyes,
   completedChecklistIds,
-  supervisorSignOff,
-  supervisorName,
   mitigationNotes,
   allowSelfApprovalOverride,
   isolationReference,
@@ -63,8 +59,7 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
   isEmergencyStopActive = false,
   busyAction,
   onToggleChecklistItem,
-  onSupervisorSignOffChange,
-  onSupervisorNameChange,
+  onSupervisorSignOff,
   onMitigationNotesChange,
   onAllowSelfApprovalOverrideChange,
   onIsolationReferenceChange,
@@ -79,13 +74,19 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
   const [closeNote, setCloseNote] = useState('');
   const [handBackConfirmed, setHandBackConfirmed] = useState(false);
   const isolationReady = !isolationRequired || isolationReference.trim().length >= 3;
+  // F-02 (v3.9.0): work that has not started cannot be closed as completed (server enforces it).
+  const startMs = Date.parse(permit.startTime);
+  const workNotStarted = Number.isNaN(startMs) || Date.now() < startMs;
 
   const allChecklistDone =
     requiredChecklist.length > 0 &&
     requiredChecklist.every((item) => completedChecklistIds.includes(item.id));
+  const supervisorSigned = Boolean(permit.supervisorSignOff && permit.supervisorAccountId);
+  const mitigationMatchesSignOff =
+    mitigationNotes.trim() === (permit.mitigationNotes ?? '').trim();
   const restrictedReady =
     evaluation.simopsStatus !== 'RESTRICTED' ||
-    (supervisorSignOff && supervisorName.trim().length > 0 && mitigationNotes.trim().length > 0);
+    (supervisorSigned && mitigationMatchesSignOff && mitigationNotes.trim().length > 0);
   const isPermitExpired =
     permit.status === 'EXPIRED' || isIssuedPermitExpired(permit, new Date());
   const isFourEyesBlocked = Boolean(
@@ -184,26 +185,42 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
               placeholder="Document barriers, continuous gas monitoring, spotters, or group LOTO lockbox ID..."
               onChange={(event) => onMitigationNotesChange(event.target.value)}
             />
-            <Stack space="space.050">
-              <Label labelFor="sg-supervisor-name">
-                Authorizing Shift Supervisor (Full Name & Role / ID)
-              </Label>
-              <Textfield
-                id="sg-supervisor-name"
-                key={savedTextFieldKey('sup', permit)}
-                defaultValue={supervisorName}
-                isDisabled={permit.status === 'ISSUED' || busyAction !== null}
-                placeholder="e.g., M. Alvarez — On-Duty Shift Superintendent"
-                onChange={(event) => onSupervisorNameChange(event.target.value)}
-              />
+            <Stack space="space.075">
+              <Text weight="medium">Shift Supervisor sign-off</Text>
+              {supervisorSigned ? (
+                <Inline space="space.100" alignBlock="center" shouldWrap>
+                  <Lozenge appearance="success">Signed off in Jira</Lozenge>
+                  <Text size="small">
+                    {`${permit.supervisorName ?? 'Jira user'}${permit.supervisorSignedAt ? ` · ${permit.supervisorSignedAt.slice(0, 16).replace('T', ' ')} UTC` : ''}${permit.supervisorSelfOverride ? ' · single-user admin override' : ''}`}
+                  </Text>
+                </Inline>
+              ) : (
+                <Lozenge appearance="removed">Not signed off</Lozenge>
+              )}
+              {supervisorSigned && !mitigationMatchesSignOff && (
+                <Text size="small" color="color.text.warning">
+                  The mitigation controls changed after the sign-off. Saving or issuing with the new
+                  text voids the sign-off; the supervisor signs off again.
+                </Text>
+              )}
+              <Text size="small" color="color.text.subtlest">
+                SafeGate rule: a Shift Supervisor who is a different Jira user from the requester
+                and the issuer opens this ticket in their own Jira session and signs off on the
+                controls above. A typed name is not accepted.
+              </Text>
+              {permit.status === 'PENDING' && (
+                <Inline space="space.100">
+                  <LoadingButton
+                    appearance="default"
+                    isLoading={busyAction === 'supervisor'}
+                    isDisabled={busyAction !== null || mitigationNotes.trim().length === 0}
+                    onClick={onSupervisorSignOff}
+                  >
+                    Sign off as Shift Supervisor
+                  </LoadingButton>
+                </Inline>
+              )}
             </Stack>
-            <Checkbox
-              name="sg-supervisor-signoff"
-              label="Shift Supervisor sign-off confirmed for RESTRICTED simultaneous operations"
-              isChecked={supervisorSignOff}
-              isDisabled={permit.status === 'ISSUED' || busyAction !== null}
-              onChange={() => onSupervisorSignOffChange(!supervisorSignOff)}
-            />
           </Stack>
         )}
 
@@ -249,7 +266,7 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
             <LoadingButton
               appearance="default"
               isLoading={busyAction === 'close'}
-              isDisabled={busyAction !== null}
+              isDisabled={busyAction !== null || workNotStarted}
               onClick={() => {
                 setCloseNote('');
                 setHandBackConfirmed(false);
@@ -275,13 +292,20 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
           )}
         </Inline>
 
+        {permit.status === 'ISSUED' && workNotStarted && (
+          <Text size="small" color="color.text.subtlest">
+            {`Work has not started (window opens ${permit.startTime.slice(0, 16).replace('T', ' ')} UTC), so it cannot be closed as completed. Use Revoke / Cancel if the work will not happen.`}
+          </Text>
+        )}
+
         {showCloseConfirm && (
           <SectionMessage appearance="information" title="Close permit and hand the area back">
             <Stack space="space.100">
               <Text size="small">
                 Closing records that the work is finished and the area is returned to operations
                 (UK HSE HSG250: cancellation certifies the work is done and the plant is safe to
-                return to service). The zone and time window are released.
+                return to service). The zone is released; after hot work it stays blocked for the
+                site safety buffer as a fire watch (SafeGate rule).
               </Text>
               <Stack space="space.050">
                 <Label labelFor="sg-close-note">Hand-back note (optional)</Label>
@@ -383,7 +407,7 @@ export const SafetyGateChecklist: React.FC<SafetyGateChecklistProps> = ({
                       : !isolationReady
                         ? 'Enter the isolation / LOTO reference to enable issuance.'
                         : !restrictedReady
-                      ? 'Document mitigation controls, enter the authorizing Shift Supervisor name, and confirm sign-off to enable issuance.'
+                      ? 'Document mitigation controls and have a Shift Supervisor sign off from their own Jira account to enable issuance.'
                       : canAdminOverrideSelf
                         ? 'Confirm the Project Admin Single-User Override above (or have a second Jira user approve) to enable permit issuance.'
                         : 'A different Jira user (Issuing Authority) must approve and issue this permit under Four-Eyes Separation of Duties.'}

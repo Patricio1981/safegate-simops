@@ -15,6 +15,7 @@ import {
   saveChecklistProgress,
   savePermitParameters,
   seedDemoFacility,
+  signOffAsSupervisor,
   triggerEmergencyStop,
   updateCustomFacility,
   updateFacilityConfig,
@@ -255,6 +256,26 @@ resolver.define('cancelPermit', async (req) => {
   });
 });
 
+// F-08 (v3.9.0): the Shift Supervisor is the signed-in user from the Forge context, never a
+// value from the payload.
+resolver.define('signOffAsSupervisor', async (req) => {
+  const { issueKey, projectKey, accountId } = resolveIssueContext(req);
+  if (!issueKey || !projectKey) {
+    throw new Error('Missing Jira issueKey or projectKey.');
+  }
+  if (!accountId) {
+    throw new Error('Authenticated Jira account context is required to sign off as Shift Supervisor.');
+  }
+  const p = (req.payload ?? {}) as { mitigationNotes?: unknown };
+  return signOffAsSupervisor({
+    issueKey,
+    projectKey,
+    actorAccountId: accountId,
+    mitigationNotes:
+      typeof p.mitigationNotes === 'string' ? boundedString(p.mitigationNotes, 2000) : undefined,
+  });
+});
+
 resolver.define('recordGasReading', async (req) => {
   const { issueKey, projectKey, accountId } = resolveIssueContext(req);
   if (!issueKey || !projectKey) {
@@ -327,7 +348,7 @@ resolver.define('updateParameterProfile', async (req) => {
   if (!accountId) {
     throw new Error('Authenticated Jira account context is required to change the parameter profile.');
   }
-  const p = (req.payload ?? {}) as { parameterId?: unknown; value?: unknown };
+  const p = (req.payload ?? {}) as { parameterId?: unknown; value?: unknown; justification?: unknown };
   if (typeof p.parameterId !== 'string') {
     throw new Error('parameterId is required.');
   }
@@ -338,6 +359,8 @@ resolver.define('updateParameterProfile', async (req) => {
     projectKey,
     parameterId: boundedString(p.parameterId, 40),
     value: p.value as number | null,
+    justification:
+      typeof p.justification === 'string' ? boundedString(p.justification, 300) : undefined,
     actorAccountId: accountId,
   });
 });
@@ -372,6 +395,7 @@ resolver.define('updateFacilityConfig', async (req) => {
     bufferMinutes?: unknown;
     allowSingleUserAdminOverride?: unknown;
     startWindowPolicy?: unknown;
+    permitRequired?: unknown;
     overrideReason?: unknown;
   };
   if (p.presetId !== 'ENERGY_PLANT' && p.presetId !== 'DATA_CENTER' && p.presetId !== 'CUSTOM') {
@@ -395,6 +419,7 @@ resolver.define('updateFacilityConfig', async (req) => {
         ? p.allowSingleUserAdminOverride
         : undefined,
     startWindowPolicy,
+    permitRequired: typeof p.permitRequired === 'boolean' ? p.permitRequired : undefined,
     overrideReason:
       typeof p.overrideReason === 'string' ? boundedString(p.overrideReason, 300) : undefined,
     actorAccountId: accountId,
@@ -498,9 +523,11 @@ resolver.define('acknowledgeEmergencyStop', async (req) => {
       'Authenticated Jira account context is required to acknowledge an Emergency Stop.',
     );
   }
+  const p = (req.payload ?? {}) as { allClearNote?: unknown };
   return acknowledgeEmergencyStop({
     projectKey,
     actorAccountId: accountId,
+    allClearNote: typeof p.allClearNote === 'string' ? boundedString(p.allClearNote, 500) : '',
   });
 });
 

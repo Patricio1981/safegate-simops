@@ -19,7 +19,7 @@ modules:
   jira:workflowValidator:
     - key: safegate-simops-validator
       name: SafeGate SIMOPS Safety Gate
-      description: Optional live server-side Jira workflow validator that reads Forge KVS and blocks transitions on SafeGate-configured permits that are pending, blocked, incomplete, or expired (unconfigured non-PTW issues pass by default).
+      description: Server-side Jira workflow validator that reads Forge KVS at the transition and blocks work without a SafeGate permit (unless a Project Admin turns that off, audited), or with a permit that is pending, blocked, expired, missing a valid atmospheric test, isolation reference or Shift Supervisor sign-off.
       function: fn-workflow-validator
 
   rovo:mcp:

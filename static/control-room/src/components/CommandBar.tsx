@@ -26,6 +26,8 @@ interface CommandBarProps {
   onChangeBuffer: (bufferMinutes: number) => void;
   onChangeStartWindowPolicy: (policy: StartWindowPolicy) => void;
   onToggleAdminOverride: (enabled: boolean) => void;
+  /** F-04 (v3.9.0): turn "permit required before work starts" on or off (off asks a reason). */
+  onTogglePermitRequired: (required: boolean) => void;
   onSeedDemo: (presetId: FacilityPresetId) => void;
   onOpenEmergencyStop: () => void;
 }
@@ -47,6 +49,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   onChangeBuffer,
   onChangeStartWindowPolicy,
   onToggleAdminOverride,
+  onTogglePermitRequired,
   onSeedDemo,
   onOpenEmergencyStop,
 }) => {
@@ -81,6 +84,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     `${settings.bufferMinutes} min buffer`,
     startPolicyLabel,
     settings.allowSingleUserAdminOverride ? 'Single-user override ON' : 'Four-Eyes strict',
+    settings.permitRequired === false ? 'Permit optional' : 'Permit required',
   ].join(' · ');
 
   const seeder = (
@@ -259,6 +263,27 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           <span className="sg-control-hint">{SELF_APPROVAL_DEVIATES_DISCLOSURE}</span>
         </div>
 
+        <div className="sg-control-group">
+          <span className="sg-control-label">Workflow validator</span>
+          <label
+            className={`sg-toggle-label${adminDisabled ? ' sg-toggle-disabled' : ''}`}
+            htmlFor="sg-permit-required-toggle"
+          >
+            <input
+              id="sg-permit-required-toggle"
+              type="checkbox"
+              checked={settings.permitRequired !== false}
+              disabled={busy || !canAdministerProject}
+              onChange={(e) => onTogglePermitRequired(e.target.checked)}
+            />
+            <span>Permit required before work starts</span>
+          </label>
+          <span className="sg-control-hint">
+            Where the SafeGate validator is on a transition, a ticket without an issued SafeGate
+            permit cannot pass. Turning this off needs a justification and is audited.
+          </span>
+        </div>
+
           {seeder}
         </div>
       </details>
@@ -272,7 +297,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             disabled={adminDisabled}
             title={
               adminTooltip ??
-              'Immediately revoke all ISSUED permits in this project to PENDING (requires justification reason)'
+              'Immediately revoke all ISSUED permits in this project to PENDING (one click on a reason)'
             }
             onClick={onOpenEmergencyStop}
           >

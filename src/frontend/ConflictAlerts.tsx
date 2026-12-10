@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Inline, Link, Lozenge, SectionMessage, Stack, Text } from '@forge/react';
 import { isSyntheticDemoKey } from '../core';
-import type { PermitEvaluationResult, PermitRecord } from '../core';
+import type { ConflictDetail, PermitEvaluationResult, PermitRecord } from '../core';
 import { isIssuedPermitExpired } from '../services/governance';
 import { conflictItemStyle, RELATION_LABELS, restrictedItemStyle } from './constants';
 import { formatUtcWindow } from './timeUtils';
@@ -19,7 +19,7 @@ function ConflictIssueKey({
 }: {
   issueKey: string;
   permitIssueKey: string;
-  source?: 'PAIRWISE' | 'INTRINSIC_ZONE' | 'INTRA_PERMIT';
+  source?: ConflictDetail['source'];
 }) {
   if (source === 'INTRINSIC_ZONE') {
     return <Lozenge appearance="default">Zone Safety Rule</Lozenge>;
@@ -29,6 +29,16 @@ function ConflictIssueKey({
   }
   if (isSyntheticDemoKey(issueKey)) {
     return <Lozenge appearance="default">{issueKey}</Lozenge>;
+  }
+  if (source === 'FIRE_WATCH_TAIL') {
+    return (
+      <Inline space="space.050" alignBlock="center">
+        <Lozenge appearance="moved">Fire watch</Lozenge>
+        <Link href={`/browse/${issueKey}`} openNewTab>
+          {issueKey}
+        </Link>
+      </Inline>
+    );
   }
   return (
     <Link href={`/browse/${issueKey}`} openNewTab>
@@ -200,6 +210,28 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({
             </Text>
           </SectionMessage>
         )}
+      {permit.status === 'PENDING' && (evaluation.advisories?.length ?? 0) > 0 && (
+        <SectionMessage
+          appearance="information"
+          title={`Overlapping requests (${evaluation.advisories!.length}), not issued yet`}
+        >
+          <Stack space="space.050">
+            <Text>
+              These requests overlap this one but are not issued, so they do not block it. Whichever
+              is issued first blocks the other.
+            </Text>
+            {evaluation.advisories!.map((a, index) => (
+              <Inline key={`${a.conflictingIssueKey}-${index}`} space="space.100" alignBlock="center" shouldWrap>
+                <ConflictIssueKey issueKey={a.conflictingIssueKey} permitIssueKey={permit.issueKey} />
+                <Lozenge appearance={a.severity === 'PROHIBITED' ? 'removed' : 'moved'}>
+                  {`${a.severity} if issued`}
+                </Lozenge>
+                <Text size="small">{a.reason}</Text>
+              </Inline>
+            ))}
+          </Stack>
+        </SectionMessage>
+      )}
     </Stack>
   );
 };

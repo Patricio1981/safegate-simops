@@ -24,7 +24,13 @@ import {
  * SafeGate enforces that a second, authenticated person signs and records who it was.
  */
 export async function signOffAsSupervisor(
-  input: { issueKey: string; projectKey: string; actorAccountId?: string },
+  input: {
+    issueKey: string;
+    projectKey: string;
+    actorAccountId?: string;
+    /** The mitigation controls as the supervisor sees them in the panel; stored with the sign-off. */
+    mitigationNotes?: string;
+  },
   deps: ServiceDeps = {},
 ): Promise<IssuePermitState> {
   const storage = deps.storage ?? forgeKvsAdapter;
@@ -52,8 +58,12 @@ export async function signOffAsSupervisor(
       `A Shift Supervisor signs off before the permit is issued (current status: ${existing.status}).`,
     );
   }
-  if ((existing.mitigationNotes ?? '').trim().length === 0) {
-    throw new Error('Write and save the mitigation controls first: the sign-off covers them.');
+  const mitigationNotes =
+    input.mitigationNotes !== undefined
+      ? boundedString(input.mitigationNotes, 2000)
+      : (existing.mitigationNotes ?? '');
+  if (mitigationNotes.trim().length === 0) {
+    throw new Error('Write the mitigation controls first: the sign-off covers them.');
   }
 
   const { blockedIds } = getFourEyesActors(existing);
@@ -74,6 +84,7 @@ export async function signOffAsSupervisor(
   const displayName = await resolveActorDisplayLabel({ actorAccountId: actorId, jira, jiraIssue });
   const updated: PermitRecord = {
     ...existing,
+    mitigationNotes,
     supervisorSignOff: true,
     supervisorAccountId: actorId,
     supervisorName: displayName,

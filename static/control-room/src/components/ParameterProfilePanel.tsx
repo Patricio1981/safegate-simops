@@ -15,7 +15,7 @@ interface ParameterProfilePanelProps {
   bufferMinutes: number;
   canEdit: boolean;
   isSaving: boolean;
-  onSave: (parameterId: string, value: number | null) => Promise<boolean>;
+  onSave: (parameterId: string, value: number | null, justification?: string) => Promise<boolean>;
 }
 
 function floorText(def: ProfileParameterDefinition): string {
@@ -37,6 +37,7 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
   const [expanded, setExpanded] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [justification, setJustification] = useState('');
   const comparisons = US_REFERENCE_PARAMETERS.map((d) => compareToReference(d.id, profile[d.id]));
   const stricterCount = comparisons.filter((c) => c === 'STRICTER').length;
   const looserCount = comparisons.filter((c) => c === 'LOOSER').length;
@@ -45,6 +46,14 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
     editingId && draft.trim() !== ''
       ? validateParameterValue(editingId, draftNumber, profile)
       : null;
+  // F-06: loosening a value past the reference default needs a written reason (audited).
+  const draftIsLooser =
+    editingId !== null &&
+    draft.trim() !== '' &&
+    !draftError &&
+    Number.isFinite(draftNumber) &&
+    compareToReference(editingId, draftNumber) === 'LOOSER';
+  const justificationMissing = draftIsLooser && justification.trim().length < 10;
 
   return (
     <section className="sg-panel sg-profile-panel" aria-label="Parameter profile">
@@ -122,6 +131,23 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
                         </>
                       )}
                       {isEditing && draftError && <div className="sg-error-inline">{draftError}</div>}
+                      {isEditing && draftIsLooser && (
+                        <div>
+                          <input
+                            className="sg-input"
+                            type="text"
+                            maxLength={300}
+                            value={justification}
+                            aria-label={`Reason for loosening ${def.label}`}
+                            placeholder="Reason (required, at least 10 characters)"
+                            onChange={(e) => setJustification(e.target.value)}
+                          />
+                          <div className="sg-muted sg-small">
+                            Looser than the reference default: the reason is recorded in the Audit
+                            Log, and ISSUED permits that no longer meet the new value are revoked.
+                          </div>
+                        </div>
+                      )}
                     </td>
                     <td className="sg-mono">
                       {def.defaultValue} {def.unit}
@@ -138,9 +164,18 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
                             <button
                               type="button"
                               className="sg-btn sg-btn-primary sg-btn-sm"
-                              disabled={isSaving || draft.trim() === '' || Boolean(draftError)}
+                              disabled={
+                                isSaving ||
+                                draft.trim() === '' ||
+                                Boolean(draftError) ||
+                                justificationMissing
+                              }
                               onClick={() => {
-                                void onSave(def.id, draftNumber).then((ok) => {
+                                void onSave(
+                                  def.id,
+                                  draftNumber,
+                                  draftIsLooser ? justification.trim() : undefined,
+                                ).then((ok) => {
                                   if (ok) setEditingId(null);
                                 });
                               }}
@@ -156,6 +191,8 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
                               Cancel
                             </button>
                           </>
+                        ) : def.fixed ? (
+                          <span className="sg-muted sg-small">Fixed (SafeGate rule)</span>
                         ) : (
                           <>
                             <button
@@ -165,6 +202,7 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
                               onClick={() => {
                                 setEditingId(def.id);
                                 setDraft(String(profile[def.id]));
+                                setJustification('');
                               }}
                             >
                               Adjust
