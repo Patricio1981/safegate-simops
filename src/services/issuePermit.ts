@@ -1,10 +1,9 @@
+import { evaluatePermit, isPermitEffectivelyExpired, PermitRecord } from '../core';
 import {
-  evaluateGasReadings,
-  evaluatePermit,
-  isPermitEffectivelyExpired,
-  PermitRecord,
-  resolveProfile,
-} from '../core';
+  AUTHENTICATED_SUPERVISOR_REASON,
+  evaluatePermitGas,
+  hasAuthenticatedSupervisor,
+} from './failSafe';
 import { SELF_APPROVAL_DEVIATES_DISCLOSURE } from '../core/display';
 import { getEffectiveFacility } from './facilityService';
 import { getFourEyesActors, sanitizeActorAccountId } from './fourEyes';
@@ -56,15 +55,27 @@ export async function approveAndIssuePermit(
     );
   }
 
+  // F-08 (v3.9.0): the supervisor sign-off is never taken from this request. Only the
+  // supervisor's own sign-off (signOffAsSupervisor) sets it, and a change to the mitigation notes
+  // here voids it, because the supervisor signed off on the notes as they were.
+  const nextMitigation =
+    input.mitigationNotes !== undefined
+      ? boundedString(input.mitigationNotes, 2000)
+      : (existing.mitigationNotes ?? '');
+  const mitigationChanged = nextMitigation.trim() !== (existing.mitigationNotes ?? '').trim();
   const candidate: PermitRecord = {
     ...existing,
     completedChecklistIds: Array.from(new Set(input.completedChecklistIds)),
-    supervisorSignOff: Boolean(input.supervisorSignOff),
-    supervisorName: boundedString(input.supervisorName, 120) || existing.supervisorName,
-    mitigationNotes:
-      input.mitigationNotes !== undefined
-        ? boundedString(input.mitigationNotes, 2000)
-        : (existing.mitigationNotes ?? ''),
+    ...(mitigationChanged
+      ? {
+          supervisorSignOff: false,
+          supervisorName: undefined,
+          supervisorAccountId: undefined,
+          supervisorSignedAt: undefined,
+          supervisorSelfOverride: undefined,
+        }
+      : {}),
+    mitigationNotes: nextMitigation,
     isolationReference:
       input.isolationReference !== undefined
         ? boundedString(input.isolationReference, 300) || undefined
@@ -94,22 +105,19 @@ export async function approveAndIssuePermit(
   }
 
   // Evidence gates (v3.7.0): a recent in-limit atmospheric test for hot work / confined space,
-  // and an isolation / LOTO reference where the work depends on isolation.
-  const gasEvaluation = evaluateGasReadings(
-    candidate,
-    resolveProfile(settings.parameterOverrides),
-    now.getTime(),
-  );
+  // and an isolation / LOTO reference where the work depends on isolation. v3.9.0: tests taken
+  // before the last Emergency Stop are void (F-03), and a permit issued ahead of its window needs
+  // a test that is still within the validity when the window opens (F-09).
+  const gasEvaluation = evaluatePermitGas(candidate, settings, now.getTime(), emergencyStop, {
+    measureAtStart: true,
+  });
   applyEvidenceGates(evaluation, candidate, gasEvaluation);
 
-  const missingSupervisorName =
-    evaluation.simopsStatus === 'RESTRICTED' &&
-    !(candidate.supervisorName && candidate.supervisorName.trim().length > 0);
-  if (missingSupervisorName) {
-    evaluation.canApprove = false;
-    evaluation.blockReasons.push(
-      'Named Shift Supervisor identification is required to authorize RESTRICTED SIMOPS operations.',
-    );
+  if (evaluation.simopsStatus === 'RESTRICTED') {
+    if (!hasAuthenticatedSupervisor(candidate)) {
+      evaluation.canApprove = false;
+      evaluation.blockReasons.push(AUTHENTICATED_SUPERVISOR_REASON);
+    }
   }
 
   // Four-Eyes Separation of Duties: the Issuing Authority must differ from BOTH the
@@ -133,6 +141,28 @@ export async function approveAndIssuePermit(
         !projectOverrideEnabled
           ? 'Four-Eyes Separation of Duties: the Permit Issuer must be a different Jira user from both the Permit Requester and the last Scope Editor. Enable "Allow single-user admin override" in Control Room (Project Admin only) if single-user override is required.'
           : 'Four-Eyes Separation of Duties: single-user self-approval override requires Jira ADMINISTER_PROJECTS permission and explicit confirmation.',
+      );
+    }
+  }
+
+  // F-08: requester, Shift Supervisor and issuer are three people. The supervisor may also
+  // issue only under the audited single-user admin override.
+  if (
+    evaluation.simopsStatus === 'RESTRICTED' &&
+    candidate.supervisorAccountId &&
+    normalizedActorAccountId &&
+    candidate.supervisorAccountId === normalizedActorAccountId
+  ) {
+    const overrideOn = Boolean(settings.allowSingleUserAdminOverride);
+    const isAdmin = overrideOn
+      ? await jira.checkProjectPermission(normalizedProjectKey, 'ADMINISTER_PROJECTS')
+      : false;
+    if (overrideOn && isAdmin && input.allowSelfApprovalOverride !== false) {
+      usedAdminSelfApprovalOverride = true;
+    } else {
+      evaluation.canApprove = false;
+      evaluation.blockReasons.push(
+        'The Shift Supervisor who signed off cannot also issue this permit: ask another Jira user to issue it.',
       );
     }
   }

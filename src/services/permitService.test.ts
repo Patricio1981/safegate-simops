@@ -18,6 +18,7 @@ import {
   savePermitParameters,
   saveProjectSettings,
   seedDemoFacility,
+  signOffAsSupervisor,
   StorageAdapter,
   updateFacilityConfig,
   upsertProjectPermit,
@@ -331,6 +332,23 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     );
     expect(unnamedSup.approved).toBe(false);
 
+    // v3.9.0 (F-08): a typed name is not enough; the supervisor signs off in their own session.
+    await signOffAsSupervisor({ issueKey: 'PLAT-52', projectKey: 'PLAT', actorAccountId: 'sup-9' }, deps).catch(
+      () => undefined,
+    );
+    await savePermitParameters(
+      {
+        issueKey: 'PLAT-52',
+        projectKey: 'PLAT',
+        zoneId: 'ZONE_C',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T10:30:00.000Z',
+        endTime: '2026-12-10T11:30:00.000Z',
+        mitigationNotes: 'Spark barrier installed',
+      },
+      deps,
+    );
+    await signOffAsSupervisor({ issueKey: 'PLAT-52', projectKey: 'PLAT', actorAccountId: 'sup-9' }, deps);
     const namedSup = await approveAndIssuePermit(
       {
         issueKey: 'PLAT-52',
@@ -344,7 +362,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
       deps,
     );
     expect(namedSup.approved).toBe(true);
-    expect(namedSup.permit?.supervisorName).toBe('M. Alvarez (Shift Superintendent)');
+    expect(namedSup.permit?.supervisorAccountId).toBe('sup-9');
 
     // AUD-08: Rescheduling resets checklist & sign-off
     const moved = await applySafeWindow(

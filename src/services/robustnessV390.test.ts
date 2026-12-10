@@ -1,0 +1,590 @@
+import { describe, expect, it } from 'vitest';
+import { getRequiredChecklist, PermitRecord } from '../core';
+import {
+  acknowledgeEmergencyStop,
+  approveAndIssuePermit,
+  closePermit,
+  createMemoryStorageAdapter,
+  createNoopJiraSyncAdapter,
+  getControlRoomState,
+  getIssuePermitState,
+  JiraSyncAdapter,
+  JiraSyncOptions,
+  listConfigAuditEntries,
+  listProjectPermits,
+  recordGasReading,
+  savePermitParameters,
+  saveProjectSettings,
+  signOffAsSupervisor,
+  triggerEmergencyStop,
+  updateFacilityConfig,
+  updateParameterProfile,
+  upsertProjectPermit,
+} from './index';
+import { evaluateWorkflowTransition } from './workflowValidator';
+
+/**
+ * v3.9.0 robustness round, services (external report 10 Dec 2026: F-01, F-02, F-03, F-04,
+ * F-07, F-08, F-09, plus the fail-safe sweep over every transition: issue, start, close,
+ * stop, resume, configuration change). On doubt, stale or missing data: block or revoke.
+ */
+
+const NOW = new Date('2026-12-10T14:00:00.000Z');
+const P = 'ROB';
+
+const GOOD = { o2Pct: 20.9, lelPct: 0, h2sPpm: 0, coPpm: 0, detectorId: 'BW-1', testerName: 'J. Perez' };
+const LETHAL = { o2Pct: 16, lelPct: 25, h2sPpm: 45, coPpm: 150, detectorId: 'BW-LETHAL', testerName: 'J. Perez' };
+
+function reading(takenAt: string, values = GOOD) {
+  return { id: `r-${takenAt}`, takenAt, recordedAt: takenAt, ...values };
+}
+
+function permit(over: Partial<PermitRecord> & Pick<PermitRecord, 'issueKey'>): PermitRecord {
+  const hazards = over.hazards ?? ['CONFINED_SPACE'];
+  return {
+    id: over.issueKey,
+    title: over.issueKey,
+    zoneId: 'DC_UPS_ROOM',
+    hazards,
+    startTime: '2026-12-10T13:30:00.000Z',
+    endTime: '2026-12-10T16:00:00.000Z',
+    status: 'ISSUED',
+    completedChecklistIds: getRequiredChecklist(hazards).map((c) => c.id),
+    isolationReference: 'LB-01',
+    gasReadings: [reading('2026-12-10T13:50:00.000Z')],
+    issuedBy: 'Issuer',
+    requestedByAccountId: 'u-req',
+    ...over,
+  };
+}
+
+interface Synced {
+  issueKey: string;
+  event?: JiraSyncOptions['auditEvent'];
+  inProgress?: boolean;
+  status: string;
+  note?: string;
+}
+
+function harness(opts: { inProgress?: string[]; admin?: boolean; now?: Date } = {}) {
+  const storage = createMemoryStorageAdapter();
+  const synced: Synced[] = [];
+  const names: Record<string, string> = { 'u-req': 'Requester', 'u-iss': 'Issuer', 'u-sup': 'Supervisor', 'u-adm': 'Admin' };
+  let current = 'u-iss';
+  const clock = opts.now ?? NOW;
+  const base = createNoopJiraSyncAdapter(() => clock);
+  const jira: JiraSyncAdapter = {
+    ...base,
+    checkProjectPermission: async (_k, perm) => (perm === 'ADMINISTER_PROJECTS' ? Boolean(opts.admin) : true),
+    fetchCurrentUserDisplayName: async () => names[current] ?? null,
+    fetchUserDisplayName: async (id) => names[id] ?? null,
+    async fetchIssue(issueKey) {
+      const snap = await base.fetchIssue(issueKey);
+      if (snap && opts.inProgress?.includes(issueKey)) {
+        return { ...snap, statusName: 'En curso', statusCategoryKey: 'indeterminate' };
+      }
+      return snap;
+    },
+    fetchIssuesStatusMap: async (keys) =>
+      Object.fromEntries(
+        keys.map((k) => [
+          k,
+          opts.inProgress?.includes(k)
+            ? { statusName: 'En curso', statusCategoryKey: 'indeterminate' }
+            : { statusName: 'Backlog', statusCategoryKey: 'new' },
+        ]),
+      ),
+    async syncPermitState(issueKey, p, evaluation, options) {
+      synced.push({
+        issueKey,
+        event: options?.auditEvent,
+        inProgress: options?.isInProgressInJira,
+        status: p.status,
+        note: options?.note,
+      });
+      return base.syncPermitState(issueKey, p, evaluation, options);
+    },
+  };
+  const deps = { storage, jira, now: () => clock };
+  return {
+    storage,
+    jira,
+    deps,
+    synced,
+    as(accountId: string) {
+      current = accountId;
+      return accountId;
+    },
+  };
+}
+
+async function stored(storage: ReturnType<typeof createMemoryStorageAdapter>, key: string) {
+  return (await listProjectPermits(P, storage)).find((p) => p.issueKey === key)!;
+}
+
+describe('F-01 a lethal atmosphere on an ISSUED permit revokes it and blocks the start', () => {
+  it('recording an out-of-limits test revokes ISSUED -> PENDING and marks the In Progress ticket invalidated', async () => {
+    const h = harness({ inProgress: ['ROB-5'] });
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-5' }), h.storage);
+    const state = await recordGasReading(
+      { issueKey: 'ROB-5', projectKey: P, actorAccountId: 'u-iss', reading: LETHAL },
+      h.deps,
+    );
+    expect(state.permit?.status).toBe('PENDING');
+    expect(state.permit?.revokedAt).toBe(NOW.toISOString());
+    const revoke = h.synced.find((s) => s.issueKey === 'ROB-5' && s.event === 'REVOKED');
+    expect(revoke?.inProgress).toBe(true);
+    expect(revoke?.note).toMatch(/atmospheric test/i);
+  });
+
+  it('the Control Room lists the atmosphere alarm', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-5' }), h.storage);
+    await recordGasReading({ issueKey: 'ROB-5', projectKey: P, reading: LETHAL }, h.deps);
+    const room = await getControlRoomState({ projectKey: P }, h.deps);
+    expect(room.atmosphereAlarms.map((a) => a.issueKey)).toEqual(['ROB-5']);
+  });
+
+  it('the workflow validator blocks an ISSUED permit whose latest test is outside limits', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-5', gasReadings: [reading('2026-12-10T13:55:00.000Z', LETHAL)] }),
+      h.storage,
+    );
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-5' } }, h.deps);
+    expect(res.result).toBe(false);
+    expect(res.errorMessage).toMatch(/outside/i);
+  });
+
+  it('a valid test on an ISSUED permit leaves it ISSUED', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-5' }), h.storage);
+    const state = await recordGasReading({ issueKey: 'ROB-5', projectKey: P, reading: GOOD }, h.deps);
+    expect(state.permit?.status).toBe('ISSUED');
+  });
+});
+
+describe('F-02 closing a permit', () => {
+  it('cannot close as work completed before the window starts', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-3', hazards: ['HOT_WORK'], startTime: '2026-12-10T15:00:00.000Z' }),
+      h.storage,
+    );
+    await expect(closePermit({ issueKey: 'ROB-3', projectKey: P }, h.deps)).rejects.toThrow(
+      /has not started/,
+    );
+  });
+
+  it('closing hot work keeps the neighbor entry blocked during the fire watch', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-3', zoneId: 'DC_HALL_B', hazards: ['HOT_WORK'], startTime: '2026-12-10T13:00:00.000Z' }),
+      h.storage,
+    );
+    await upsertProjectPermit(
+      P,
+      permit({
+        issueKey: 'ROB-6',
+        zoneId: 'DC_HALL_B',
+        status: 'PENDING',
+        startTime: '2026-12-10T14:10:00.000Z',
+        endTime: '2026-12-10T15:00:00.000Z',
+      }),
+      h.storage,
+    );
+    await closePermit({ issueKey: 'ROB-3', projectKey: P }, h.deps);
+    const neighbor = await getIssuePermitState({ issueKey: 'ROB-6', projectKey: P }, h.deps);
+    expect(neighbor.evaluation?.simopsStatus).toBe('PROHIBITED');
+    expect(neighbor.evaluation?.conflicts[0].source).toBe('FIRE_WATCH_TAIL');
+  });
+});
+
+describe('F-03 Emergency Stop and resume', () => {
+  it('stopping never waits for text: an empty reason still stops the site', async () => {
+    const h = harness({ admin: true });
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-1' }), h.storage);
+    const res = await triggerEmergencyStop({ projectKey: P, reason: '', actorAccountId: 'u-adm' }, h.deps);
+    expect(res.emergencyStop.active).toBe(true);
+    expect(res.revokedIssueKeys).toEqual(['ROB-1']);
+  });
+
+  it('revoked tickets that are In Progress get the invalidated flag', async () => {
+    const h = harness({ admin: true, inProgress: ['ROB-1'] });
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-1' }), h.storage);
+    await triggerEmergencyStop({ projectKey: P, reason: 'Gas alarm', actorAccountId: 'u-adm' }, h.deps);
+    expect(h.synced.find((s) => s.issueKey === 'ROB-1' && s.event === 'REVOKED')?.inProgress).toBe(true);
+  });
+
+  it('resuming requires an all-clear note, which is audited', async () => {
+    const h = harness({ admin: true });
+    await triggerEmergencyStop({ projectKey: P, reason: 'Gas alarm', actorAccountId: 'u-adm' }, h.deps);
+    await expect(
+      acknowledgeEmergencyStop({ projectKey: P, actorAccountId: 'u-adm', allClearNote: '' }, h.deps),
+    ).rejects.toThrow(/all-clear/i);
+    const res = await acknowledgeEmergencyStop(
+      { projectKey: P, actorAccountId: 'u-adm', allClearNote: 'Area re-tested by J. Perez, alarm cause found' },
+      h.deps,
+    );
+    expect(res.emergencyStop?.active).toBe(false);
+    expect(res.emergencyStop?.allClearNote).toMatch(/re-tested/);
+    const audit = await listConfigAuditEntries(P, h.storage);
+    expect(audit[0].overrideReason).toMatch(/re-tested/);
+  });
+
+  it('gas tests taken before the stop are void: the permit cannot be re-issued on them', async () => {
+    const h = harness({ admin: true });
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-1', requestedByAccountId: 'u-req', zoneId: 'DC_HALL_A' }),
+      h.storage,
+    );
+    await triggerEmergencyStop({ projectKey: P, reason: 'Gas alarm', actorAccountId: 'u-adm' }, h.deps);
+    await acknowledgeEmergencyStop({ projectKey: P, actorAccountId: 'u-adm', allClearNote: 'All clear after re-test' }, h.deps);
+    h.as('u-iss');
+    const res = await approveAndIssuePermit(
+      {
+        issueKey: 'ROB-1',
+        projectKey: P,
+        actorAccountId: 'u-iss',
+        completedChecklistIds: getRequiredChecklist(['CONFINED_SPACE']).map((c) => c.id),
+      },
+      h.deps,
+    );
+    expect(res.approved).toBe(false);
+    expect(res.evaluation?.blockReasons.join(' ')).toMatch(/Emergency Stop/);
+  });
+
+  it('the Control Room state carries the last stop time so open screens can refresh', async () => {
+    const h = harness({ admin: true });
+    await triggerEmergencyStop({ projectKey: P, reason: 'Gas alarm', actorAccountId: 'u-adm' }, h.deps);
+    const room = await getControlRoomState({ projectKey: P }, h.deps);
+    expect(room.lastEmergencyStopAt).toBe(NOW.toISOString());
+  });
+});
+
+describe('F-04 mandatory permit mode', () => {
+  it('by default the validator blocks a ticket with no SafeGate permit', async () => {
+    const h = harness();
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-9' } }, h.deps);
+    expect(res.result).toBe(false);
+    expect(res.errorMessage).toMatch(/requires a SafeGate permit/);
+  });
+
+  it('turning the requirement off needs a justification and is audited; then unconfigured tickets pass', async () => {
+    const h = harness({ admin: true });
+    await expect(
+      updateFacilityConfig({ projectKey: P, presetId: 'DATA_CENTER', permitRequired: false }, h.deps),
+    ).rejects.toThrow(/justification/i);
+    await updateFacilityConfig(
+      { projectKey: P, presetId: 'DATA_CENTER', permitRequired: false, overrideReason: 'Shared workflow with IT tickets' },
+      h.deps,
+    );
+    const audit = await listConfigAuditEntries(P, h.storage);
+    expect(audit[0].nextPermitRequired).toBe(false);
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-9' } }, h.deps);
+    expect(res.result).toBe(true);
+  });
+
+  it('other settings saves keep the requirement as it was', async () => {
+    const h = harness({ admin: true });
+    await updateFacilityConfig({ projectKey: P, presetId: 'DATA_CENTER', bufferMinutes: 45 }, h.deps);
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-9' } }, h.deps);
+    expect(res.result).toBe(false);
+  });
+});
+
+describe('F-06 looser-than-reference profile values need an audited justification', () => {
+  it('rejects a looser H2S limit without a reason and records the reason when given', async () => {
+    const h = harness({ admin: true });
+    await expect(
+      updateParameterProfile({ projectKey: P, parameterId: 'h2sMaxPpm', value: 15 }, h.deps),
+    ).rejects.toThrow(/justification/i);
+    await updateParameterProfile(
+      { projectKey: P, parameterId: 'h2sMaxPpm', value: 15, justification: 'Site standard SG-12 rev 4' },
+      h.deps,
+    );
+    const audit = await listConfigAuditEntries(P, h.storage);
+    expect(audit[0].overrideReason).toMatch(/SG-12/);
+  });
+
+  it('a stricter profile revokes an ISSUED permit whose latest test no longer passes', async () => {
+    const h = harness({ admin: true });
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-5', gasReadings: [reading('2026-12-10T13:50:00.000Z', { ...GOOD, coPpm: 30 })] }),
+      h.storage,
+    );
+    await updateParameterProfile({ projectKey: P, parameterId: 'coMaxPpm', value: 25 }, h.deps);
+    expect((await stored(h.storage, 'ROB-5')).status).toBe('PENDING');
+  });
+});
+
+describe('F-07 configuration changes revoke ISSUED permits that lose clearance', () => {
+  async function craneAndHotWork(h: ReturnType<typeof harness>) {
+    await upsertProjectPermit(
+      P,
+      permit({
+        issueKey: 'ROB-2',
+        zoneId: 'DC_ROOF_CHILLER',
+        hazards: ['OVERHEAD_CRANE'],
+        startTime: '2026-12-10T23:00:00.000Z',
+        endTime: '2026-12-11T01:00:00.000Z',
+        gasReadings: [],
+      }),
+      h.storage,
+    );
+    await upsertProjectPermit(
+      P,
+      permit({
+        issueKey: 'ROB-3',
+        zoneId: 'DC_HALL_B',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-11T02:30:00.000Z',
+        endTime: '2026-12-11T04:30:00.000Z',
+        gasReadings: [reading('2026-12-11T02:00:00.000Z')],
+      }),
+      h.storage,
+    );
+  }
+
+  it('raising the buffer revokes the later of two ISSUED permits that now collide', async () => {
+    const h = harness({ admin: true });
+    await craneAndHotWork(h);
+    await updateFacilityConfig({ projectKey: P, presetId: 'DATA_CENTER', bufferMinutes: 120 }, h.deps);
+    expect((await stored(h.storage, 'ROB-3')).status).toBe('PENDING');
+    expect((await stored(h.storage, 'ROB-2')).status).toBe('ISSUED');
+    expect(h.synced.find((s) => s.issueKey === 'ROB-3')?.event).toBe('REVOKED');
+  });
+
+  it('a buffer that keeps them apart revokes nothing', async () => {
+    const h = harness({ admin: true });
+    await craneAndHotWork(h);
+    await updateFacilityConfig({ projectKey: P, presetId: 'DATA_CENTER', bufferMinutes: 60 }, h.deps);
+    expect((await stored(h.storage, 'ROB-3')).status).toBe('ISSUED');
+  });
+});
+
+describe('F-08 the Shift Supervisor is an authenticated Jira user, not typed text', () => {
+  const restricted = () =>
+    permit({
+      issueKey: 'ROB-8',
+      zoneId: 'DC_UPS_ROOM',
+      hazards: ['HOT_WORK'],
+      status: 'PENDING',
+      issuedBy: undefined,
+      requestedByAccountId: 'u-req',
+      mitigationNotes: 'Fire blankets, H2 monitor, watch',
+      supervisorName: 'usuario2',
+      supervisorSignOff: true,
+    });
+  const hotChecks = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);
+
+  it('a typed supervisor name and a ticked box do not issue a RESTRICTED permit', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, restricted(), h.storage);
+    h.as('u-iss');
+    const res = await approveAndIssuePermit(
+      {
+        issueKey: 'ROB-8',
+        projectKey: P,
+        actorAccountId: 'u-iss',
+        completedChecklistIds: hotChecks,
+        supervisorSignOff: true,
+        supervisorName: 'usuario2',
+      },
+      h.deps,
+    );
+    expect(res.approved).toBe(false);
+    expect(res.evaluation?.blockReasons.join(' ')).toMatch(/signs off in their own Jira session/);
+  });
+
+  it('the requester cannot sign as supervisor', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, restricted(), h.storage);
+    h.as('u-req');
+    await expect(
+      signOffAsSupervisor({ issueKey: 'ROB-8', projectKey: P, actorAccountId: 'u-req' }, h.deps),
+    ).rejects.toThrow(/different/);
+  });
+
+  it('the supervisor cannot also be the issuer', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, restricted(), h.storage);
+    h.as('u-iss');
+    await signOffAsSupervisor({ issueKey: 'ROB-8', projectKey: P, actorAccountId: 'u-iss' }, h.deps);
+    const res = await approveAndIssuePermit(
+      { issueKey: 'ROB-8', projectKey: P, actorAccountId: 'u-iss', completedChecklistIds: hotChecks },
+      h.deps,
+    );
+    expect(res.approved).toBe(false);
+    expect(res.evaluation?.blockReasons.join(' ')).toMatch(/cannot also issue/);
+  });
+
+  it('requester, supervisor and issuer as three people issue the permit', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, restricted(), h.storage);
+    h.as('u-sup');
+    const signed = await signOffAsSupervisor({ issueKey: 'ROB-8', projectKey: P, actorAccountId: 'u-sup' }, h.deps);
+    expect(signed.permit?.supervisorName).toBe('Supervisor');
+    h.as('u-iss');
+    const res = await approveAndIssuePermit(
+      { issueKey: 'ROB-8', projectKey: P, actorAccountId: 'u-iss', completedChecklistIds: hotChecks },
+      h.deps,
+    );
+    expect(res.approved).toBe(true);
+    expect(res.permit?.supervisorAccountId).toBe('u-sup');
+  });
+
+  it('changing the mitigation notes after the sign-off clears it', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, restricted(), h.storage);
+    h.as('u-sup');
+    await signOffAsSupervisor({ issueKey: 'ROB-8', projectKey: P, actorAccountId: 'u-sup' }, h.deps);
+    const p = await stored(h.storage, 'ROB-8');
+    h.as('u-iss');
+    const saved = await savePermitParameters(
+      {
+        issueKey: 'ROB-8',
+        projectKey: P,
+        zoneId: p.zoneId,
+        hazards: p.hazards,
+        startTime: p.startTime,
+        endTime: p.endTime,
+        mitigationNotes: 'Different controls',
+        actorAccountId: 'u-iss',
+      },
+      h.deps,
+    );
+    expect(saved.permit?.supervisorAccountId).toBeUndefined();
+    expect(saved.permit?.supervisorSignOff).toBe(false);
+  });
+
+  it('the validator blocks a RESTRICTED ISSUED permit without an authenticated supervisor', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      { ...restricted(), status: 'ISSUED', gasReadings: [reading('2026-12-10T13:50:00.000Z')] },
+      h.storage,
+    );
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-8' } }, h.deps);
+    expect(res.result).toBe(false);
+    expect(res.errorMessage).toMatch(/Supervisor/);
+  });
+});
+
+describe('F-09 gas test freshness when work starts', () => {
+  it('cannot issue on a test that will be more than 60 min old when the window opens', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({
+        issueKey: 'ROB-5',
+        status: 'PENDING',
+        issuedBy: undefined,
+        zoneId: 'DC_HALL_A',
+        startTime: '2026-12-10T17:00:00.000Z',
+        endTime: '2026-12-10T18:30:00.000Z',
+        gasReadings: [reading('2026-12-10T13:55:00.000Z')],
+      }),
+      h.storage,
+    );
+    h.as('u-iss');
+    const res = await approveAndIssuePermit(
+      {
+        issueKey: 'ROB-5',
+        projectKey: P,
+        actorAccountId: 'u-iss',
+        completedChecklistIds: getRequiredChecklist(['CONFINED_SPACE']).map((c) => c.id),
+      },
+      h.deps,
+    );
+    expect(res.approved).toBe(false);
+    expect(res.evaluation?.blockReasons.join(' ')).toMatch(/when the window opens/);
+  });
+
+  it('the validator blocks the start on a test older than the validity, and passes on a fresh one', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-5', gasReadings: [reading('2026-12-10T12:30:00.000Z')] }),
+      h.storage,
+    );
+    const stale = await evaluateWorkflowTransition({ issue: { key: 'ROB-5' } }, h.deps);
+    expect(stale.result).toBe(false);
+    expect(stale.errorMessage).toMatch(/new atmospheric test/i);
+
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-5', gasReadings: [reading('2026-12-10T13:45:00.000Z')] }),
+      h.storage,
+    );
+    const fresh = await evaluateWorkflowTransition({ issue: { key: 'ROB-5' } }, h.deps);
+    expect(fresh).toEqual({ result: true });
+  });
+
+  it('a test entered with yesterday\'s date (before midnight UTC) is accepted', async () => {
+    const h = harness({ now: new Date('2026-12-10T00:05:00.000Z') });
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-5', status: 'PENDING' }), h.storage);
+    const state = await recordGasReading(
+      { issueKey: 'ROB-5', projectKey: P, reading: { ...GOOD, takenAt: '2026-12-09T23:50:00.000Z' } },
+      h.deps,
+    );
+    expect(state.permit?.gasReadings?.at(-1)?.takenAt).toBe('2026-12-09T23:50:00.000Z');
+  });
+});
+
+describe('Fail-safe sweep: the start gate holds on any missing or doubtful evidence', () => {
+  it('blocks a LOTO permit with no isolation reference', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-7', hazards: ['ELECTRICAL_LOTO'], isolationReference: undefined, gasReadings: [] }),
+      h.storage,
+    );
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-7' } }, h.deps);
+    expect(res.result).toBe(false);
+    expect(res.errorMessage).toMatch(/isolation/i);
+  });
+
+  it('blocks a gas-gated permit with no test at all', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-7', gasReadings: [] }), h.storage);
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-7' } }, h.deps);
+    expect(res.result).toBe(false);
+  });
+
+  it('blocks a gas-gated permit whose only test predates the last Emergency Stop', async () => {
+    const h = harness({ admin: true });
+    await triggerEmergencyStop({ projectKey: P, reason: 'Drill', actorAccountId: 'u-adm' }, h.deps);
+    await acknowledgeEmergencyStop({ projectKey: P, actorAccountId: 'u-adm', allClearNote: 'Drill over, all clear' }, h.deps);
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-7', gasReadings: [reading('2026-12-10T13:50:00.000Z')] }),
+      h.storage,
+    );
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-7' } }, h.deps);
+    expect(res.result).toBe(false);
+  });
+
+  it('blocks when the project settings cannot be read', async () => {
+    const h = harness();
+    const broken = { ...h.storage, get: async () => { throw new Error('KVS down'); } };
+    const res = await evaluateWorkflowTransition(
+      { issue: { key: 'ROB-7' } },
+      { ...h.deps, storage: broken },
+    );
+    expect(res.result).toBe(false);
+  });
+
+  it('preset switch revokes ISSUED permits the same way (configuration change)', async () => {
+    const h = harness({ admin: true });
+    await saveProjectSettings(P, 'DATA_CENTER', 30, h.storage);
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-5', gasReadings: [reading('2026-12-10T13:50:00.000Z', LETHAL)] }), h.storage);
+    await updateFacilityConfig({ projectKey: P, presetId: 'DATA_CENTER', bufferMinutes: 30 }, h.deps);
+    expect((await stored(h.storage, 'ROB-5')).status).toBe('PENDING');
+  });
+});

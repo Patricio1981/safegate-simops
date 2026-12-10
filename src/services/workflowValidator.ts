@@ -1,4 +1,10 @@
-import { evaluatePermit, isPermitEffectivelyExpired } from '../core';
+import {
+  evaluatePermit,
+  isolationReferenceRequired,
+  isPermitEffectivelyExpired,
+  resolveProfile,
+} from '../core';
+import { evaluatePermitGas, hasAuthenticatedSupervisor } from './failSafe';
 import { getEffectiveFacility } from './facilityService';
 import { getStartWindowGraceMinutes, isPermitBeforeStartWindow } from './governance';
 import type { ServiceDeps } from './serviceTypes';
@@ -47,7 +53,10 @@ function fitValidatorMessage(prefix: string, detail?: string): string {
  * Jira Issue Property REST tampering — and re-evaluates SIMOPS collisions, checklist
  * completeness, live UTC expiration, and optional strict start-window policy on every transition.
  *
- * Opt-in behavior: Jira issues without a SafeGate permit record in KVS pass by default.
+ * v3.9.0 (F-04): a ticket without a SafeGate permit is blocked unless a Project Admin turned
+ * the requirement off for the project (audited, with a justification). It also re-checks the
+ * evidence at the moment work starts (F-01, F-09): latest atmospheric test inside the limits
+ * and recent, isolation reference present, and an authenticated supervisor for RESTRICTED work.
  */
 export async function evaluateWorkflowTransition(
   event: WorkflowValidatorEvent,
@@ -73,8 +82,16 @@ export async function evaluateWorkflowTransition(
 
     const permit = allPermits.find((p) => p.issueKey === issueKey);
     if (!permit) {
-      // Unconfigured non-PTW Jira issues pass by default (zero-config opt-in)
-      return { result: true };
+      if (settings.permitRequired === false) {
+        // A Project Admin turned the requirement off (audited): unconfigured tickets pass.
+        return { result: true };
+      }
+      return {
+        result: false,
+        errorMessage: fitValidatorMessage(
+          `SafeGate blocked ${issueKey}: this project requires a SafeGate permit before work starts. Configure and issue it in the SafeGate SIMOPS issue panel.`,
+        ),
+      };
     }
 
     const emergencyStop = await getEmergencyStopState(projectKey, storage);
@@ -144,14 +161,47 @@ export async function evaluateWorkflowTransition(
       };
     }
 
+    if (evaluation.simopsStatus === 'RESTRICTED' && !hasAuthenticatedSupervisor(permit)) {
+      return {
+        result: false,
+        errorMessage: fitValidatorMessage(
+          `SafeGate blocked ${issueKey}: RESTRICTED work needs a Shift Supervisor sign-off made in their own Jira session.`,
+        ),
+      };
+    }
+
+    // Evidence at the moment work starts: the age of the test is measured now.
+    const gas = evaluatePermitGas(permit, settings, now.getTime(), emergencyStop);
+    if (gas.outOfLimits) {
+      const failed = gas.checks
+        .filter((c) => !c.pass)
+        .map((c) => `${c.parameter} ${c.reading} ${c.unit}`)
+        .join(', ');
+      return {
+        result: false,
+        errorMessage: fitValidatorMessage(
+          `SafeGate blocked ${issueKey}: latest atmospheric test is outside limits (${failed}). Ventilate and re-test.`,
+        ),
+      };
+    }
+    if (!gas.ok) {
+      return {
+        result: false,
+        errorMessage: fitValidatorMessage(
+          gas.latest
+            ? `SafeGate blocked ${issueKey}: latest atmospheric test is ${gas.ageMinutes} min old (limit ${resolveProfile(settings.parameterOverrides).readingValidityMinutes} min). Record a new atmospheric test.`
+            : `SafeGate blocked ${issueKey}: no valid atmospheric test. Record a new atmospheric test before work starts.`,
+        ),
+      };
+    }
     if (
-      evaluation.simopsStatus === 'RESTRICTED' &&
-      !(permit.supervisorName && permit.supervisorName.trim().length > 0)
+      isolationReferenceRequired(permit.hazards) &&
+      (permit.isolationReference ?? '').trim().length < 3
     ) {
       return {
         result: false,
         errorMessage: fitValidatorMessage(
-          `SafeGate blocked ${issueKey}: RESTRICTED permit requires a named authorizing Shift Supervisor.`,
+          `SafeGate blocked ${issueKey}: no isolation / LOTO reference recorded on the permit.`,
         ),
       };
     }

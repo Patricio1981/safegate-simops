@@ -5,6 +5,7 @@ import { boundedString } from './governance';
 import { buildIssueState, resyncAffectedNeighbors } from './issueState';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { isWorkActiveInJira } from './jiraStatus';
+import { AUTHENTICATED_SUPERVISOR_REASON, hasAuthenticatedSupervisor } from './failSafe';
 import { assertIssueEditAccess } from './permissions';
 import { IssuePermitState, SavePermitParamsInput, ServiceDeps } from './serviceTypes';
 import {
@@ -151,6 +152,18 @@ export async function savePermitParameters(
     nextScopeEditorAccountIds = existing.scopeEditorAccountIds ?? [];
   }
 
+  // F-08 (v3.9.0): the supervisor sign-off is never taken from the panel request. It is kept
+  // while the scope and the mitigation notes it covered stay the same, and voided otherwise.
+  const nextMitigationNotes = invalidatePhysicalVerifications
+    ? ''
+    : clientChecks.mitigationNotes !== undefined
+      ? boundedString(clientChecks.mitigationNotes, 2000)
+      : (existing?.mitigationNotes ?? '');
+  const keepSupervisor =
+    Boolean(existing) &&
+    !invalidatePhysicalVerifications &&
+    nextMitigationNotes.trim() === (existing?.mitigationNotes ?? '').trim();
+
   const updatedPermit: PermitRecord = {
     id: normalizedIssueKey,
     issueKey: normalizedIssueKey,
@@ -165,14 +178,11 @@ export async function savePermitParameters(
     endTime: boundedString(input.endTime, 64),
     status: nextStatus,
     completedChecklistIds: filteredCompleted,
-    supervisorSignOff: invalidatePhysicalVerifications
-      ? false
-      : (clientChecks.supervisorSignOff ?? existing?.supervisorSignOff ?? false),
-    supervisorName: invalidatePhysicalVerifications
-      ? undefined
-      : clientChecks.supervisorName !== undefined
-        ? boundedString(clientChecks.supervisorName, 120) || undefined
-        : existing?.supervisorName,
+    supervisorSignOff: keepSupervisor ? Boolean(existing?.supervisorSignOff) : false,
+    supervisorName: keepSupervisor ? existing?.supervisorName : undefined,
+    supervisorAccountId: keepSupervisor ? existing?.supervisorAccountId : undefined,
+    supervisorSignedAt: keepSupervisor ? existing?.supervisorSignedAt : undefined,
+    supervisorSelfOverride: keepSupervisor ? existing?.supervisorSelfOverride : undefined,
     requestedBy: nextRequestedByAccountId,
     requestedByAccountId: nextRequestedByAccountId,
     requestedByDisplayName: nextRequestedByDisplayName,
@@ -188,11 +198,7 @@ export async function savePermitParameters(
       invalidatePhysicalVerifications && (existing?.completedChecklistIds.length ?? 0) > 0
         ? 'Checklist reset because the permit scope changed.'
         : undefined,
-    mitigationNotes: invalidatePhysicalVerifications
-      ? ''
-      : (clientChecks.mitigationNotes !== undefined
-          ? boundedString(clientChecks.mitigationNotes, 2000)
-          : (existing?.mitigationNotes ?? '')),
+    mitigationNotes: nextMitigationNotes,
     // Atmospheric tests and the isolation reference belong to the physical scope: a scope
     // change or a reopened permit starts without them.
     gasReadings: invalidatePhysicalVerifications ? [] : (existing?.gasReadings ?? []),
@@ -223,14 +229,9 @@ export async function savePermitParameters(
   const preCheckEval = evaluatePermit(updatedPermit, simulatedPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
-  const missingRestrictedSupervisorName =
-    preCheckEval.simopsStatus === 'RESTRICTED' &&
-    !(updatedPermit.supervisorName && updatedPermit.supervisorName.trim().length > 0);
-  if (missingRestrictedSupervisorName) {
+  if (preCheckEval.simopsStatus === 'RESTRICTED' && !hasAuthenticatedSupervisor(updatedPermit)) {
     preCheckEval.canApprove = false;
-    preCheckEval.blockReasons.push(
-      'Named Shift Supervisor identification is required to maintain RESTRICTED SIMOPS authorization.',
-    );
+    preCheckEval.blockReasons.push(AUTHENTICATED_SUPERVISOR_REASON);
   }
   let autoRevoked = existing?.status === 'ISSUED' && updatedPermit.status === 'PENDING';
   if (updatedPermit.status === 'ISSUED' && !preCheckEval.canApprove) {

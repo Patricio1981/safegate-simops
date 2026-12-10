@@ -3,6 +3,7 @@ import {
   diffRemovedIntrinsicRestrictions,
   evaluatePermit,
   FACILITY_PRESETS,
+  fireWatchTailView,
   FacilityPresetId,
   generateSiteSafetyBriefing,
   getFacilityPreset,
@@ -14,6 +15,7 @@ import {
   validateFacilityConfig,
 } from '../core';
 import { getEffectiveFacility } from './facilityService';
+import { evaluatePermitGas, fetchInProgressFlags, revokeIssuedPermitsThatLostClearance } from './failSafe';
 import { boundedString, classifyGovernanceWarning, isIssuedPermitExpired } from './governance';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { assertProjectPermission } from './permissions';
@@ -73,7 +75,9 @@ export async function getControlRoomState(
   const bufferTailMs = Math.max(0, settings.bufferMinutes) * 60 * 1000;
   const isBlockingNow = (p: PermitRecord): boolean => {
     if (p.status === 'EXPIRED') return false;
-    const endMs = Date.parse(p.endTime);
+    // A completed hot-work permit blocks until its close time plus the fire watch (F-02).
+    const tail = fireWatchTailView(p);
+    const endMs = Date.parse(tail ? tail.endTime : p.endTime);
     return Number.isNaN(endMs) || endMs + bufferTailMs > evalNowMs;
   };
   const evaluationPool = allPermits.filter(isBlockingNow);
@@ -225,6 +229,26 @@ export async function getControlRoomState(
 
   const configAudit: PublicConfigAuditEntry[] = rawConfigAudit.slice(0, 25).map(toPublicAuditEntry);
 
+  // F-01 (v3.9.0): any live permit whose latest valid test is outside the limits is an alarm.
+  const atmosphereAlarms: ControlRoomState['atmosphereAlarms'] = [];
+  for (const permit of visiblePermits) {
+    if (permit.status !== 'ISSUED' && permit.status !== 'PENDING') continue;
+    if (isPermitEffectivelyExpired(permit, nowMs)) continue;
+    const gas = evaluatePermitGas(permit, settings, nowMs, emergencyStop);
+    if (!gas.outOfLimits || !gas.latest) continue;
+    atmosphereAlarms.push({
+      issueKey: permit.issueKey,
+      zoneId: permit.zoneId,
+      zoneName: zoneNameById.get(permit.zoneId),
+      permitStatus: permit.status,
+      takenAt: gas.latest.takenAt,
+      summary: gas.checks
+        .filter((c) => !c.pass)
+        .map((c) => `${c.parameter} ${c.reading} ${c.unit} (limit ${c.limitText})`)
+        .join('; '),
+    });
+  }
+
   return {
     projectKey: normalizedProjectKey,
     canAdministerProject,
@@ -251,6 +275,8 @@ export async function getControlRoomState(
     evaluations,
     briefing,
     governanceAlerts,
+    atmosphereAlarms,
+    lastEmergencyStopAt: emergencyStop?.triggeredAt ?? null,
     kpis: {
       activePermits: briefing.activePermitsCount,
       issuedPermits: visiblePermits.filter(
@@ -271,6 +297,8 @@ export async function updateFacilityConfig(
     bufferMinutes?: number;
     allowSingleUserAdminOverride?: boolean;
     startWindowPolicy?: StartWindowPolicy;
+    /** F-04: omit to keep the stored value. Turning it off needs `overrideReason`. */
+    permitRequired?: boolean;
     overrideReason?: string;
     actorAccountId?: string;
   },
@@ -337,6 +365,14 @@ export async function updateFacilityConfig(
       'An explicit justification reason (at least 3 characters) is required to enable Single-User Admin Override.',
     );
   }
+  const previousPermitRequired = currentSettings.permitRequired !== false;
+  const nextPermitRequired =
+    input.permitRequired !== undefined ? input.permitRequired !== false : previousPermitRequired;
+  if (previousPermitRequired && !nextPermitRequired && overrideReason.length < 10) {
+    throw new Error(
+      'Turning off "Permit required before work starts" lets tickets without a SafeGate permit pass the workflow validator. A justification of at least 10 characters is required.',
+    );
+  }
   const actorDisplayName = input.actorAccountId
     ? await resolveActorDisplayLabel({ actorAccountId: input.actorAccountId, jira })
     : 'Project Admin';
@@ -345,6 +381,7 @@ export async function updateFacilityConfig(
     saveProjectSettings(normalizedProjectKey, input.presetId, nextBufferMinutes, storage, {
       allowSingleUserAdminOverride: nextOverride,
       startWindowPolicy: nextStartWindowPolicy,
+      permitRequired: nextPermitRequired,
     }),
     appendConfigAuditEntry(
       normalizedProjectKey,
@@ -360,16 +397,44 @@ export async function updateFacilityConfig(
         nextAllowSingleUserAdminOverride: nextOverride,
         previousStartWindowPolicy,
         nextStartWindowPolicy,
+        previousPermitRequired,
+        nextPermitRequired,
         ...(overrideReason ? { overrideReason } : {}),
       },
       storage,
     ),
   ]);
+
+  // F-07 (v3.9.0): a new buffer or preset can take clearance away from ISSUED permits, exactly
+  // like a topology change: revoke them instead of leaving BLOCKED and ISSUED side by side.
+  const [savedSettings, stop] = await Promise.all([
+    getProjectSettings(normalizedProjectKey, storage),
+    getEmergencyStopState(normalizedProjectKey, storage),
+  ]);
+  const { revokedKeys, failures } = await revokeIssuedPermitsThatLostClearance({
+    projectKey: normalizedProjectKey,
+    storage,
+    jira,
+    facility: await getEffectiveFacility(savedSettings, storage),
+    settings: savedSettings,
+    now,
+    stop,
+    actorLabel: actorDisplayName,
+    context:
+      nextBufferMinutes !== currentSettings.bufferMinutes
+        ? `after the safety buffer changed from ${currentSettings.bufferMinutes} to ${savedSettings.bufferMinutes} min`
+        : 'after the site settings changed',
+  });
+  const revokedSet = new Set(revokedKeys);
   const controlRoom = await getControlRoomState({ projectKey: normalizedProjectKey }, deps);
+  if (failures.length > 0) {
+    controlRoom.topologyUpdateWarning = `Settings were saved, but revoking affected permits failed for: ${failures.join('; ')}. The workflow validator still blocks them.`;
+  }
 
   // Re-sync active real Jira permits so labels and safegate.simops properties reflect the new preset/buffer
   const activeRealPermits = controlRoom.permits.filter(
     (p) =>
+      !revokedSet.has(p.issueKey) &&
       (p.status === 'ISSUED' || p.status === 'PENDING') &&
       /^[A-Z][A-Z0-9_]*-\d+$/.test(p.issueKey),
   );
@@ -544,57 +609,23 @@ export async function updateCustomFacility(
 
   // Re-evaluate all active permits against the persisted custom topology and auto-revoke
   // any ISSUED permit that is no longer approvable (e.g. new adjacency creates PROHIBITED).
-  let latestPermits = await listProjectPermits(normalizedProjectKey, storage);
-  const nowMs = now.getTime();
-  const nextZoneNameById = new Map(validation.facility.zones.map((z) => [z.id, z.name]));
-
-  const downgradedKeys = new Set<string>();
-  const revocationFailures: string[] = [];
-  const issuedCandidates = latestPermits.filter(
-    (p) => p.status === 'ISSUED' && !isPermitEffectivelyExpired(p, nowMs),
-  );
-  for (const permit of issuedCandidates) {
-    try {
-      const evalResult = evaluatePermit(permit, latestPermits, validation.facility, {
-        bufferMinutes: currentSettings.bufferMinutes,
-      });
-      const missingRestrictedSupervisor =
-        evalResult.simopsStatus === 'RESTRICTED' &&
-        !(permit.supervisorName && permit.supervisorName.trim().length > 0);
-      if (!evalResult.canApprove || missingRestrictedSupervisor) {
-        const reasons = [
-          ...evalResult.blockReasons,
-          ...(missingRestrictedSupervisor
-            ? ['Named Shift Supervisor identification is required for RESTRICTED operations.']
-            : []),
-        ];
-        const downgraded: PermitRecord = {
-          ...permit,
-          status: 'PENDING',
-          issuedBy: undefined,
-          revokedAt: now.toISOString(),
-          lastSavedAt: undefined,
-          lastSaveResetNotice: undefined,
-        };
-        latestPermits = await upsertProjectPermit(normalizedProjectKey, downgraded, storage);
-        downgradedKeys.add(permit.issueKey);
-        if (/^[A-Z][A-Z0-9_]*-\d+$/.test(permit.issueKey)) {
-          const postEval = evaluatePermit(downgraded, latestPermits, validation.facility, {
-            bufferMinutes: currentSettings.bufferMinutes,
-          });
-          await jira.syncPermitState(permit.issueKey, downgraded, postEval, {
-            auditEvent: 'REVOKED',
-            actorName: actorLabel,
-            zoneName: nextZoneNameById.get(permit.zoneId),
-            note: `Permit REVOKED from ISSUED to PENDING after custom facility topology update (v${nextVersion}): ${reasons.join(' | ')}`,
-          });
-        }
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      revocationFailures.push(`${permit.issueKey} (${msg})`);
-    }
-  }
+  // v3.9.0: same shared rule as buffer, preset and profile changes (later permit first).
+  const [savedSettings, stop] = await Promise.all([
+    getProjectSettings(normalizedProjectKey, storage),
+    getEmergencyStopState(normalizedProjectKey, storage),
+  ]);
+  const { revokedKeys, failures: revocationFailures } = await revokeIssuedPermitsThatLostClearance({
+    projectKey: normalizedProjectKey,
+    storage,
+    jira,
+    facility: validation.facility,
+    settings: savedSettings,
+    now,
+    stop,
+    actorLabel,
+    context: `after custom facility topology update (v${nextVersion})`,
+  });
+  const downgradedKeys = new Set(revokedKeys);
 
   const controlRoom = await getControlRoomState({ projectKey: normalizedProjectKey }, deps);
 
@@ -642,10 +673,9 @@ export async function triggerEmergencyStop(
   const normalizedProjectKey = input.projectKey.trim().toUpperCase().slice(0, 32);
   await assertProjectPermission(jira, normalizedProjectKey, 'ADMINISTER_PROJECTS');
 
-  const reason = boundedString(input.reason, 300);
-  if (!reason) {
-    throw new Error('A justification reason is required to trigger an Emergency Stop.');
-  }
+  // F-03 (v3.9.0): stopping must never wait for typing. The panel offers one-click reasons;
+  // a stop with no reason still stops the site and says so in the audit trail.
+  const reason = boundedString(input.reason, 300) || 'No reason given when the stop was triggered';
 
   const [settings, allPermits] = await Promise.all([
     getProjectSettings(normalizedProjectKey, storage),
@@ -677,6 +707,7 @@ export async function triggerEmergencyStop(
   // before any Jira call); the slow Jira comment/label syncs then run in bounded parallel batches
   // so ~20 permits fit inside one Forge invocation.
   const pendingSyncs: Array<() => Promise<unknown>> = [];
+  const inProgressByKey = new Map<string, boolean>();
   try {
     for (const permit of issuedPermits) {
       const revokedPermit: PermitRecord = {
@@ -702,7 +733,8 @@ export async function triggerEmergencyStop(
               auditEvent: 'REVOKED',
               actorName: actorLabel,
               zoneName: zoneNameById.get(permit.zoneId),
-              note: `Permit REVOKED — Emergency Stop: ${reason}`,
+              note: `Permit REVOKED — Emergency Stop: ${reason}. Atmospheric tests taken before the stop are void: re-test before re-issuing.`,
+              isInProgressInJira: inProgressByKey.get(permit.issueKey),
             })
             .catch(() => undefined),
         );
@@ -712,6 +744,9 @@ export async function triggerEmergencyStop(
     emergencyStop.revokedIssueKeys = [...revokedIssueKeys];
     await saveEmergencyStopState(normalizedProjectKey, emergencyStop, storage);
   }
+  // Tickets where work is under way get the invalidated flag with the REVOKED comment.
+  const inProgress = await fetchInProgressFlags(jira, revokedIssueKeys);
+  for (const key of Object.keys(inProgress)) inProgressByKey.set(key, inProgress[key]);
   for (let i = 0; i < pendingSyncs.length; i += EMERGENCY_STOP_SYNC_CONCURRENCY) {
     await Promise.all(pendingSyncs.slice(i, i + EMERGENCY_STOP_SYNC_CONCURRENCY).map((run) => run()));
   }
@@ -742,6 +777,8 @@ export async function acknowledgeEmergencyStop(
   input: {
     projectKey: string;
     actorAccountId: string;
+    /** F-03 (v3.9.0): what was checked before resuming (area, cause, re-test). Required. */
+    allClearNote?: string;
   },
   deps: ServiceDeps = {},
 ): Promise<{
@@ -758,6 +795,12 @@ export async function acknowledgeEmergencyStop(
     getProjectSettings(normalizedProjectKey, storage),
     getEmergencyStopState(normalizedProjectKey, storage),
   ]);
+  const allClearNote = boundedString(input.allClearNote, 500);
+  if (existing?.active && allClearNote.length < 10) {
+    throw new Error(
+      'Resuming needs an all-clear note of at least 10 characters: what was checked (area, cause of the alarm, new atmospheric tests) and by whom.',
+    );
+  }
   const actorLabel =
     (await resolveActorDisplayLabel({ actorAccountId: input.actorAccountId, jira })) ||
     'Project Admin';
@@ -769,6 +812,7 @@ export async function acknowledgeEmergencyStop(
       active: false,
       acknowledgedAt: now.toISOString(),
       acknowledgedByDisplayName: actorLabel,
+      allClearNote,
     };
     await saveEmergencyStopState(normalizedProjectKey, updated, storage);
     await appendConfigAuditEntry(
@@ -782,7 +826,7 @@ export async function acknowledgeEmergencyStop(
         nextPresetId: settings.presetId,
         previousBufferMinutes: settings.bufferMinutes,
         nextBufferMinutes: settings.bufferMinutes,
-        overrideReason: `Emergency Stop acknowledged (${existing.revokedIssueKeys.length} permit(s) remain PENDING until re-verified)`,
+        overrideReason: `All clear: ${allClearNote} (${existing.revokedIssueKeys.length} permit(s) remain PENDING until re-verified; atmospheric tests taken before the stop are void)`,
         emergencyStopReason: existing.reason,
         revokedIssueKeys: existing.revokedIssueKeys,
       },

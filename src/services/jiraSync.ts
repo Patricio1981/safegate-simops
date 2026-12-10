@@ -35,7 +35,14 @@ export interface JiraIssueSnapshot {
 }
 
 export interface JiraSyncOptions {
-  auditEvent?: 'ISSUED' | 'BLOCKED' | 'RESCHEDULED' | 'CANCELLED' | 'REVOKED' | 'CLOSED';
+  auditEvent?:
+    | 'ISSUED'
+    | 'BLOCKED'
+    | 'RESCHEDULED'
+    | 'CANCELLED'
+    | 'REVOKED'
+    | 'CLOSED'
+    | 'SUPERVISOR_SIGN_OFF';
   actorName?: string;
   note?: string;
   isInProgressInJira?: boolean;
@@ -225,6 +232,8 @@ export function buildAuditAdfComment(
         ? `SafeGate SIMOPS — Permit Rescheduled to Verified Safe Window`
         : event === 'CLOSED'
           ? `SafeGate SIMOPS — Permit CLOSED (work completed, area handed back)`
+          : event === 'SUPERVISOR_SIGN_OFF'
+          ? `SafeGate SIMOPS — Shift Supervisor signed off (RESTRICTED controls)`
           : event === 'CANCELLED'
           ? `SafeGate SIMOPS — Permit Cancelled / Revoked`
           : event === 'REVOKED'
@@ -254,6 +263,8 @@ export function buildAuditAdfComment(
   // A reschedule is not an issuing-authority act: name the person who changed the window (E17).
   if (event === 'RESCHEDULED') {
     if (options.actorName) lines.push(`Rescheduled by: ${options.actorName}`);
+  } else if (event === 'SUPERVISOR_SIGN_OFF') {
+    // The supervisor line below names the person; no issuing-authority line for a sign-off.
   } else {
     const actorLabel = options.actorName || permit.issuedBy;
     if (actorLabel) {
@@ -262,7 +273,11 @@ export function buildAuditAdfComment(
   }
   if (evaluation.simopsStatus === 'RESTRICTED' || permit.supervisorName) {
     lines.push(
-      `Authorizing Shift Supervisor: ${permit.supervisorName || (permit.supervisorSignOff ? 'Confirmed (unnamed)' : 'Pending')}`,
+      `Authorizing Shift Supervisor: ${
+        permit.supervisorAccountId && permit.supervisorSignOff
+          ? `${permit.supervisorName || UNRESOLVED_ACTOR_LABEL} (signed off in Jira${permit.supervisorSignedAt ? ` at ${permit.supervisorSignedAt.slice(0, 16).replace('T', ' ')} UTC` : ''}${permit.supervisorSelfOverride ? ', single-user admin override' : ''})`
+          : 'Pending (not signed off in Jira)'
+      }`,
     );
   }
   const checklistLabelById = new Map(

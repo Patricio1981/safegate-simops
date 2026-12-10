@@ -35,6 +35,14 @@ export { DEMO_REQUESTER_SENTINEL, getFourEyesActors, sanitizeActorAccountId } fr
 export { buildIssueState, getIssuePermitState, resyncAffectedNeighbors } from './issueState';
 export { saveChecklistProgress, savePermitParameters } from './savePermit';
 export { approveAndIssuePermit } from './issuePermit';
+export { signOffAsSupervisor } from './supervisorSignOff';
+export {
+  AUTHENTICATED_SUPERVISOR_REASON,
+  evaluatePermitGas,
+  hasAuthenticatedSupervisor,
+  issuedPermitRevocationReasons,
+  revokeIssuedPermitsThatLostClearance,
+} from './failSafe';
 export { applySafeWindow } from './rescheduling';
 export { cancelPermit } from './cancelPermit';
 export { buildIssuingAuthorityComment, notifyIssuingAuthority } from './issuingAuthority';

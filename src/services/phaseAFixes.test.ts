@@ -509,11 +509,8 @@ describe('Fase A governance, audit, start-window policy, and UX invariants', () 
       ),
     ).rejects.toThrow(/ADMINISTER_PROJECTS|permission/i);
 
-    // Admin with empty reason must be rejected
+    // v3.9.0 (F-03): an empty reason no longer blocks a stop (see robustnessV390.test.ts).
     isAdmin = true;
-    await expect(
-      triggerEmergencyStop({ projectKey: 'ESTOP', reason: '   ', actorAccountId: 'u-admin' }, deps),
-    ).rejects.toThrow(/reason is required/i);
 
     // Admin triggers Emergency Stop
     const first = await triggerEmergencyStop(
@@ -542,7 +539,7 @@ describe('Fase A governance, audit, start-window policy, and UX invariants', () 
 
     // Acknowledge / resume clears banner without re-issuing permits
     const ack = await acknowledgeEmergencyStop(
-      { projectKey: 'ESTOP', actorAccountId: 'u-admin' },
+      { projectKey: 'ESTOP', actorAccountId: 'u-admin', allClearNote: 'Alarm cause found, area re-tested' },
       deps,
     );
     expect(ack.controlRoom.emergencyStop).toBeNull();

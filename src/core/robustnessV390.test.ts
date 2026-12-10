@@ -259,22 +259,19 @@ describe('F-09 / F-03 gas test freshness is measured when the work starts, and p
     testerName: 'JP',
     recordedAt: '2026-12-09T23:46:00.000Z',
   };
-  const cs = {
-    hazards: ['CONFINED_SPACE' as const],
-    gasReadings: [reading],
-    startTime: '2026-12-10T03:00:00.000Z',
-  };
+  const cs = { hazards: ['CONFINED_SPACE' as const], gasReadings: [reading] };
+  const start = '2026-12-10T03:00:00.000Z';
 
   it('a test taken 3 h before the window opens does not pass the 60-min validity', () => {
     const now = Date.parse('2026-12-09T23:50:00.000Z');
-    const ev = evaluateGasReadings(cs, profile, now, { startMs: Date.parse(cs.startTime) });
+    const ev = evaluateGasReadings(cs, profile, now, { startMs: Date.parse(start) });
     expect(ev.ok).toBe(false);
     expect(ev.blockReasons.join(' ')).toMatch(/when the window opens/);
   });
 
   it('the same test passes when the window opens within the validity', () => {
     const now = Date.parse('2026-12-09T23:50:00.000Z');
-    const ev = evaluateGasReadings({ ...cs, startTime: '2026-12-10T00:30:00.000Z' }, profile, now, {
+    const ev = evaluateGasReadings(cs, profile, now, {
       startMs: Date.parse('2026-12-10T00:30:00.000Z'),
     });
     expect(ev.ok).toBe(true);

@@ -117,7 +117,9 @@ describe('v3.8.2 E1: a stale second save cannot restore checks cleared by a scop
       deps,
     );
     expect(saved.permit?.completedChecklistIds).toEqual([hot[1]]);
-    expect(saved.permit?.supervisorSignOff).toBe(true);
+    // v3.9.0 (F-08): a supervisor sign-off sent by the panel is ignored; only the supervisor's
+    // own sign-off in their Jira session sets it.
+    expect(saved.permit?.supervisorSignOff).toBe(false);
   });
 });
 

@@ -15,6 +15,8 @@ export function toPublicAuditEntry(entry: FacilityConfigAuditEntry): PublicConfi
     nextAllowSingleUserAdminOverride: entry.nextAllowSingleUserAdminOverride,
     previousStartWindowPolicy: entry.previousStartWindowPolicy,
     nextStartWindowPolicy: entry.nextStartWindowPolicy,
+    previousPermitRequired: entry.previousPermitRequired,
+    nextPermitRequired: entry.nextPermitRequired,
     overrideReason: entry.overrideReason,
     topologyVersion: entry.topologyVersion,
     zonesChanged: entry.zonesChanged,

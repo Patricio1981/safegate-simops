@@ -82,6 +82,11 @@ export interface ProjectFacilitySettings {
   parameterOverrides?: Partial<Record<string, number>>;
   allowSingleUserAdminOverride?: boolean;
   startWindowPolicy?: StartWindowPolicy;
+  /**
+   * F-04 (v3.9.0): when true (the default), the workflow validator blocks a guarded transition
+   * on a ticket that has no SafeGate permit. Turning it off needs an audited justification.
+   */
+  permitRequired?: boolean;
   updatedAt: string;
 }
 
@@ -103,7 +108,16 @@ export interface PermitRecord {
   status: PermitLifecycleStatus;
   completedChecklistIds: string[];
   supervisorSignOff?: boolean;
+  /** Display name of the Shift Supervisor. Set only by the supervisor's own sign-off (v3.9.0). */
   supervisorName?: string;
+  /**
+   * F-08 (v3.9.0): the Jira user who signed off as Shift Supervisor in their own session.
+   * RESTRICTED permits need it; a typed name is not enough.
+   */
+  supervisorAccountId?: string;
+  supervisorSignedAt?: string;
+  /** The supervisor signed under the Project Admin single-user override (audited). */
+  supervisorSelfOverride?: boolean;
   requestedBy?: string;
   requestedByAccountId?: string;
   requestedByDisplayName?: string;

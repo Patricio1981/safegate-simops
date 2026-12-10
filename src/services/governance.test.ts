@@ -30,12 +30,18 @@ describe('PTW governance, auto-revocation, admin permissions, and input resilien
     await saveProjectSettings('OPS', 'ENERGY_PLANT', 30, storage);
     const hotChecklist = getRequiredChecklist(['HOT_WORK']).map((c) => c.id);
 
-    // 1. Unconfigured issue passes opt-in
+    // 1. v3.9.0 (F-04): an unconfigured issue is blocked unless the project opted out
     const unconfigured = await evaluateWorkflowTransition(
       { issue: { key: 'OPS-999' } },
       { storage, now: () => NOW },
     );
-    expect(unconfigured.result).toBe(true);
+    expect(unconfigured.result).toBe(false);
+    await saveProjectSettings('OPS', 'ENERGY_PLANT', 30, storage, { permitRequired: false });
+    const optedOut = await evaluateWorkflowTransition(
+      { issue: { key: 'OPS-999' } },
+      { storage, now: () => NOW },
+    );
+    expect(optedOut.result).toBe(true);
 
     // 2. PENDING permit is blocked
     await upsertProjectPermit(

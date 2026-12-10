@@ -10,6 +10,11 @@ import {
   SafeWindowSlot,
 } from '../core';
 import { inferDraftFromIssueTitle } from './draftInference';
+import {
+  AUTHENTICATED_SUPERVISOR_REASON,
+  evaluatePermitGas,
+  hasAuthenticatedSupervisor,
+} from './failSafe';
 import { getEffectiveFacility } from './facilityService';
 import {
   DEMO_REQUESTER_SENTINEL,
@@ -137,11 +142,11 @@ export async function buildIssueState(params: {
   const rawEvaluation = evaluatePermit(permit, allPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
-  const gasEvaluation = evaluateGasReadings(
-    permit,
-    resolveProfile(settings.parameterOverrides),
-    now.getTime(),
-  );
+  // v3.9.0: tests before the last Emergency Stop are void (F-03); before issue, the age is
+  // measured when the window opens (F-09), as the issue path does.
+  const gasEvaluation = evaluatePermitGas(permit, settings, now.getTime(), activeStop, {
+    measureAtStart: permit.status !== 'ISSUED',
+  });
 
   if (permit.status !== 'ISSUED' && permit.status !== 'CANCELLED') {
     applyEvidenceGates(rawEvaluation, permit, gasEvaluation);
@@ -151,14 +156,9 @@ export async function buildIssueState(params: {
         'Permit shift window has already expired (endTime <= current UTC time). Reschedule to a future window before issuing.',
       );
     }
-    if (
-      rawEvaluation.simopsStatus === 'RESTRICTED' &&
-      !(permit.supervisorName && permit.supervisorName.trim().length > 0)
-    ) {
+    if (rawEvaluation.simopsStatus === 'RESTRICTED' && !hasAuthenticatedSupervisor(permit)) {
       rawEvaluation.canApprove = false;
-      rawEvaluation.blockReasons.push(
-        'SafeGate rule: a named Shift Supervisor must authorize RESTRICTED SIMOPS operations.',
-      );
+      rawEvaluation.blockReasons.push(AUTHENTICATED_SUPERVISOR_REASON);
     }
     if (emergencyStop) {
       rawEvaluation.canApprove = false;

@@ -152,6 +152,8 @@ export async function getProjectSettings(
       allowSingleUserAdminOverride: Boolean(existing.allowSingleUserAdminOverride),
       startWindowPolicy: normalizeStartWindowPolicy(existing.startWindowPolicy),
       parameterOverrides: normalizeParameterOverrides(existing.parameterOverrides),
+      // Anything but an explicit false means required (fail closed).
+      permitRequired: existing.permitRequired !== false,
     };
   }
   return {
@@ -160,6 +162,7 @@ export async function getProjectSettings(
     bufferMinutes: DEFAULT_BUFFER_MINUTES,
     allowSingleUserAdminOverride: false,
     startWindowPolicy: 'FLEXIBLE',
+    permitRequired: true,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -174,6 +177,8 @@ export async function saveProjectSettings(
     startWindowPolicy?: StartWindowPolicy;
     /** Omit to keep the stored overrides unchanged. */
     parameterOverrides?: ParameterOverrides;
+    /** Omit to keep the stored value (default: required). */
+    permitRequired?: boolean;
   } = {},
 ): Promise<ProjectFacilitySettings> {
   const normalized = normalizeProjectKey(projectKey);
@@ -196,6 +201,10 @@ export async function saveProjectSettings(
     allowSingleUserAdminOverride: Boolean(options.allowSingleUserAdminOverride),
     startWindowPolicy: normalizeStartWindowPolicy(options.startWindowPolicy),
     parameterOverrides,
+    permitRequired:
+      options.permitRequired !== undefined
+        ? options.permitRequired !== false
+        : previous?.permitRequired !== false,
     updatedAt: new Date().toISOString(),
   };
   await storage.set(settingsKey(normalized), settings);
@@ -316,6 +325,8 @@ export interface EmergencyStopState {
   revokedIssueKeys: string[];
   acknowledgedAt?: string;
   acknowledgedByDisplayName?: string;
+  /** F-03 (v3.9.0): the all-clear note the admin wrote to resume. */
+  allClearNote?: string;
 }
 
 export async function getEmergencyStopState(
@@ -360,6 +371,8 @@ export interface FacilityConfigAuditEntry {
   nextAllowSingleUserAdminOverride?: boolean;
   previousStartWindowPolicy?: StartWindowPolicy;
   nextStartWindowPolicy?: StartWindowPolicy;
+  previousPermitRequired?: boolean;
+  nextPermitRequired?: boolean;
   overrideReason?: string;
   topologyVersion?: number;
   zonesChanged?: string[];
