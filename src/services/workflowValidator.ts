@@ -170,6 +170,15 @@ export async function evaluateWorkflowTransition(
       const sliceConflict = slice.conflicts.find(
         (c) => c.source !== 'INTRINSIC_ZONE' && c.source !== 'INTRA_PERMIT',
       );
+      if (slice.simopsStatus === 'INVALID' || slice.validationErrors.length > 0) {
+        // Fail closed: the slice could not be checked (bad neighbor data, slice too long).
+        return {
+          result: false,
+          errorMessage: fitValidatorMessage(
+            `SafeGate blocked ${issueKey}: an early start (window opens ${permit.startTime.slice(11, 16)} UTC) could not be checked against the zone. Wait for the window.`,
+          ),
+        };
+      }
       if (sliceConflict) {
         return {
           result: false,

@@ -3,6 +3,7 @@ import {
   evaluatePermit,
   fireWatchTailView,
   getRequiredChecklist,
+  HAZARD_CLASSES,
   PermitRecord,
 } from '../core';
 import { describeSaveWindowEnded } from '../core/display';
@@ -62,6 +63,14 @@ export async function savePermitParameters(
   const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
   const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
   assertValidWindow(input.startTime, input.endTime);
+  // v3.9.0: the server refuses what the panel refuses: at least one known hazard class.
+  if (
+    !Array.isArray(input.hazards) ||
+    input.hazards.length === 0 ||
+    input.hazards.some((h) => !HAZARD_CLASSES.includes(h))
+  ) {
+    throw new Error('Select at least one hazard class (only the listed classes are accepted).');
+  }
   const jiraIssue = await assertIssueEditAccess(
     jira,
     normalizedIssueKey,

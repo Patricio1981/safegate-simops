@@ -1003,3 +1003,50 @@ describe('Sixth review fix (PR #15): an early start is checked against revoked p
     expect((await stored(h.storage, 'ROB-60')).workStartedAt).toBeUndefined();
   });
 });
+
+describe('Seventh review notes (PR #15)', () => {
+  it('MEDIUM-1: an early start fails closed when the slice cannot be checked (bad neighbor data)', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({
+        issueKey: 'ROB-62',
+        zoneId: 'DC_HALL_B',
+        hazards: ['CONFINED_SPACE'],
+        status: 'PENDING',
+        issuedBy: undefined,
+        startTime: '2026-12-10T13:30:00.000Z',
+        endTime: '2026-12-10T14:25:00.000Z',
+        workStartedAt: '2026-12-10T13:30:00.000Z',
+        revokedAt: '2026-12-10T13:50:00.000Z',
+      }),
+      h.storage,
+    );
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-69', status: 'PENDING', zoneId: 'NO_SUCH_ZONE' }), h.storage);
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-60', zoneId: 'DC_HALL_B', hazards: ['HOT_WORK'], startTime: '2026-12-10T14:56:00.000Z', endTime: '2026-12-10T17:00:00.000Z' }),
+      h.storage,
+    );
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-60' } }, h.deps);
+    expect(res.result).toBe(false);
+  });
+
+  it('the server refuses a permit with no hazard class', async () => {
+    const h = harness();
+    await expect(
+      savePermitParameters(
+        {
+          issueKey: 'ROB-70',
+          projectKey: P,
+          zoneId: 'DC_HALL_B',
+          hazards: [],
+          startTime: '2026-12-10T15:00:00.000Z',
+          endTime: '2026-12-10T16:00:00.000Z',
+          actorAccountId: 'u-req',
+        },
+        h.deps,
+      ),
+    ).rejects.toThrow(/at least one hazard/);
+  });
+});
