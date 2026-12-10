@@ -13,7 +13,7 @@ import { isWorkActiveInJira } from './jiraStatus';
 import { isRealJiraIssueKey } from './visibility';
 import type { JiraSyncAdapter } from './jiraSync';
 import type { EmergencyStopState, ProjectFacilitySettings, StorageAdapter } from './storage';
-import { listProjectPermits, upsertProjectPermit } from './storage';
+import { getPermitByIssueKey, listProjectPermits, upsertProjectPermit } from './storage';
 
 /**
  * v3.9.0 fail-safe rules shared by every transition (issue, start, close, stop, resume,
@@ -153,6 +153,33 @@ function scopeCovers(
   );
 }
 
+/**
+ * Stamps the start of work on the stored permit, re-read with a direct get just before the write
+ * so a stale list read can never resurrect an older version (e.g. ISSUED over a revocation).
+ * Writes only if the permit is still ISSUED and unstamped. Returns the stored record.
+ */
+export async function stampWorkStarted(
+  projectKey: string,
+  issueKey: string,
+  storage: StorageAdapter,
+  nowIso: string,
+): Promise<PermitRecord | null> {
+  const fresh = await getPermitByIssueKey(projectKey, issueKey, storage);
+  if (!fresh || fresh.status !== 'ISSUED' || fresh.workStartedAt) return fresh;
+  const stamped = { ...fresh, workStartedAt: nowIso };
+  await upsertProjectPermit(projectKey, stamped, storage);
+  return stamped;
+}
+
+/**
+ * For the start-of-work stamp at revocation: a real ticket whose Jira status is unknown (Jira did
+ * not answer) counts as possibly started (fail closed).
+ */
+export function workMayBeActive(flags: Record<string, boolean>, issueKey: string): boolean {
+  if (!isRealJiraIssueKey(issueKey)) return false;
+  return flags[issueKey] !== false;
+}
+
 /** Records the start of work the first time SafeGate sees the ticket In Progress. */
 export function withWorkStarted(
   permit: PermitRecord,
@@ -214,7 +241,11 @@ export async function revokeIssuedPermitsThatLostClearance(params: {
       const current = latest.find((p) => p.issueKey === candidate.issueKey) ?? candidate;
       const reasons = issuedPermitRevocationReasons(current, latest, facility, settings, nowMs, stop);
       if (reasons.length === 0) continue;
-      const downgraded = toRevoked(current, now.toISOString(), workActive[current.issueKey]);
+      const downgraded = toRevoked(
+        current,
+        now.toISOString(),
+        workMayBeActive(workActive, current.issueKey),
+      );
       latest = await upsertProjectPermit(projectKey, downgraded, storage);
       revoked.push({ permit: downgraded, reasons });
     } catch (err) {

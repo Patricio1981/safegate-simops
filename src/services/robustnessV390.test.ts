@@ -24,6 +24,7 @@ import {
 } from './index';
 import { evaluateWorkflowTransition } from './workflowValidator';
 import { RESTRICTED_ISSUE_KEY, redactEvaluationConflicts } from './visibility';
+import { stampWorkStarted } from './failSafe';
 import { evaluatePermit, getFacilityPreset } from '../core';
 
 /**
@@ -799,5 +800,108 @@ describe('Third review fixes (PR #15): work that started before its window count
     expect(saved.permit?.status).toBe('PENDING');
     expect(saved.permit?.revokedAt).toBe(NOW.toISOString());
     expect(saved.permit?.workStartedAt).toBe(NOW.toISOString());
+  });
+});
+
+describe('Fourth review fixes (PR #15)', () => {
+  const DCF = getFacilityPreset('DATA_CENTER');
+  const early = { startTime: '2026-12-10T15:00:00.000Z', endTime: '2026-12-10T17:00:00.000Z' };
+  const shortReq = (key: string) =>
+    permit({
+      issueKey: key,
+      zoneId: 'DC_HALL_B',
+      status: 'PENDING',
+      startTime: '2026-12-10T14:05:00.000Z',
+      endTime: '2026-12-10T14:20:00.000Z',
+    });
+
+  it('HIGH-1 (probe A): a hold occupies the zone from the real start of work, not only its window', async () => {
+    const h = harness({ inProgress: ['ROB-40'] });
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-40', zoneId: 'DC_HALL_B', hazards: ['HOT_WORK'], ...early }),
+      h.storage,
+    );
+    await recordGasReading({ issueKey: 'ROB-40', projectKey: P, reading: LETHAL }, h.deps);
+    const all = await listProjectPermits(P, h.storage);
+    const cs = shortReq('ROB-41');
+    const ev = evaluatePermit(cs, [...all, cs], DCF, { bufferMinutes: 30 });
+    expect(ev.simopsStatus).toBe('PROHIBITED');
+  });
+
+  it('HIGH-1 (probe A2): an ISSUED permit that started early occupies the zone from that start', () => {
+    const hot = permit({
+      issueKey: 'ROB-40',
+      zoneId: 'DC_HALL_B',
+      hazards: ['HOT_WORK'],
+      workStartedAt: '2026-12-10T13:55:00.000Z',
+      ...early,
+    });
+    const cs = shortReq('ROB-41');
+    const ev = evaluatePermit(cs, [hot, cs], DCF, { bufferMinutes: 30 });
+    expect(ev.simopsStatus).toBe('PROHIBITED');
+  });
+
+  it('HIGH-2 (probe D): a hot-work permit closed as completed cannot be reused during its fire watch', async () => {
+    const h = harness({ now: new Date('2026-12-10T14:10:00.000Z') });
+    await upsertProjectPermit(
+      P,
+      permit({
+        issueKey: 'ROB-42',
+        zoneId: 'DC_HALL_B',
+        hazards: ['HOT_WORK'],
+        status: 'CANCELLED',
+        closeReason: 'COMPLETED',
+        closedAt: '2026-12-10T14:00:00.000Z',
+      }),
+      h.storage,
+    );
+    await expect(
+      savePermitParameters(
+        {
+          issueKey: 'ROB-42',
+          projectKey: P,
+          zoneId: 'DC_HALL_B',
+          hazards: ['HOT_WORK'],
+          startTime: '2026-12-11T10:00:00.000Z',
+          endTime: '2026-12-11T12:00:00.000Z',
+          actorAccountId: 'u-req',
+        },
+        h.deps,
+      ),
+    ).rejects.toThrow(/fire watch until 2026-12-10 14:30 UTC/);
+  });
+
+  it('MEDIUM-1 (probe B): the start stamp re-reads the record and never writes over a revocation', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-43', status: 'PENDING', issuedBy: undefined, revokedAt: NOW.toISOString(), ...early }),
+      h.storage,
+    );
+    const out = await stampWorkStarted(P, 'ROB-43', h.storage, NOW.toISOString());
+    expect(out?.status).toBe('PENDING');
+    const after = await stored(h.storage, 'ROB-43');
+    expect(after.status).toBe('PENDING');
+    expect(after.workStartedAt).toBeUndefined();
+  });
+
+  it('LOW-1: a revocation when Jira cannot report the status counts the work as possibly started', async () => {
+    const h = harness({ admin: true });
+    const jira = { ...h.jira, fetchIssuesStatusMap: async () => ({}) };
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-44', ...early }), h.storage);
+    await triggerEmergencyStop({ projectKey: P, reason: '', actorAccountId: 'u-adm' }, { ...h.deps, jira });
+    expect((await stored(h.storage, 'ROB-44')).workStartedAt).toBe(NOW.toISOString());
+  });
+
+  it('LOW-2: work started early can be closed as completed', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-45', workStartedAt: '2026-12-10T13:50:00.000Z', ...early }),
+      h.storage,
+    );
+    const res = await closePermit({ issueKey: 'ROB-45', projectKey: P, actorAccountId: 'u-iss' }, h.deps);
+    expect(res.permit?.status).toBe('CANCELLED');
   });
 });

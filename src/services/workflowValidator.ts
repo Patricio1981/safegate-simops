@@ -4,7 +4,7 @@ import {
   isPermitEffectivelyExpired,
   resolveProfile,
 } from '../core';
-import { evaluatePermitGas, hasAuthenticatedSupervisor, withWorkStarted } from './failSafe';
+import { evaluatePermitGas, hasAuthenticatedSupervisor, stampWorkStarted } from './failSafe';
 import { getEffectiveFacility } from './facilityService';
 import { getStartWindowGraceMinutes, isPermitBeforeStartWindow } from './governance';
 import type { ServiceDeps } from './serviceTypes';
@@ -13,7 +13,6 @@ import {
   getEmergencyStopState,
   getProjectSettings,
   listProjectPermits,
-  upsertProjectPermit,
 } from './storage';
 
 export interface WorkflowValidatorEvent {
@@ -211,7 +210,7 @@ export async function evaluateWorkflowTransition(
     // so a later revocation or cancellation keeps the zone held. Best effort: never blocks.
     if (!permit.workStartedAt) {
       try {
-        await upsertProjectPermit(projectKey, withWorkStarted(permit, true, now.toISOString()), storage);
+        await stampWorkStarted(projectKey, issueKey, storage, now.toISOString());
       } catch {
         // The panel also records it when it sees the ticket In Progress.
       }

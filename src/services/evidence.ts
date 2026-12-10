@@ -8,6 +8,7 @@ import {
   ProfileParameterId,
   resolveProfile,
   validateParameterValue,
+  workStartMs,
 } from '../core';
 import type { GasReadingInput } from '../core';
 import { getControlRoomState } from './controlRoomService';
@@ -177,9 +178,10 @@ export async function closePermit(
     );
   }
 
-  // F-02 (v3.9.0): work that has not started cannot be "completed". Use Revoke / Cancel.
-  const startMs = Date.parse(existing.startTime);
-  if (Number.isNaN(startMs) || now.getTime() < startMs) {
+  // F-02 (v3.9.0): work that has not started cannot be "completed". Use Revoke / Cancel. Work
+  // started early (In Progress before the window) counts as started.
+  const startMs = workStartMs(existing);
+  if (startMs === null || now.getTime() < startMs) {
     throw new Error(
       `Work on ${issueKey} has not started yet (window opens at ${existing.startTime.slice(0, 16).replace('T', ' ')} UTC), so it cannot be closed as completed. Use Revoke / Cancel instead.`,
     );

@@ -125,6 +125,17 @@ export function isRevokedHold(permit: PermitRecord): boolean {
   return revokedMs >= startMs;
 }
 
+/**
+ * SafeGate rule (v3.9.0): a permit occupies its zone from the earlier of its window start and the
+ * recorded start of work (In Progress before the window under the Flexible policy).
+ */
+function occupiedView(permit: PermitRecord): PermitRecord {
+  const startMs = workStartMs(permit);
+  const windowStart = parseIsoTimestampMs(permit.startTime);
+  if (startMs === null || windowStart === null || startMs >= windowStart) return permit;
+  return { ...permit, startTime: new Date(startMs).toISOString() };
+}
+
 type NeighborKind = 'SELF' | 'TAIL' | 'REVOKED_HOLD';
 
 /**
@@ -136,8 +147,9 @@ function neighborView(
   candidateStatus: PermitRecord['status'] | null,
 ): { view: PermitRecord; kind: NeighborKind } | null {
   if (isRevokedHold(permit) && candidateStatus !== 'ISSUED') {
-    return { view: { ...permit, status: 'ISSUED' }, kind: 'REVOKED_HOLD' };
+    return { view: { ...occupiedView(permit), status: 'ISSUED' }, kind: 'REVOKED_HOLD' };
   }
+  if (permit.status === 'ISSUED') return { view: occupiedView(permit), kind: 'SELF' };
   if (isBlockingPermitStatus(permit.status)) return { view: permit, kind: 'SELF' };
   const tail = fireWatchTailView(permit);
   return tail ? { view: tail, kind: 'TAIL' } : null;

@@ -94,6 +94,9 @@ describe('v3.6.3 Emergency Stop honesty', () => {
         status: 'CANCELLED',
         issuedBy: undefined,
         revokedAt: '2026-12-04T07:00:00.000Z',
+        // v3.9.0: cancelled before its window opened, so no fire watch blocks the reuse.
+        closeReason: 'REVOKED',
+        closedAt: '2026-12-04T07:30:00.000Z',
       },
       deps.storage,
     );

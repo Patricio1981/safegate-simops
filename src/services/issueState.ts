@@ -16,7 +16,7 @@ import {
   evaluatePermitGas,
   hasAuthenticatedSupervisor,
   issuedPermitRevocationReasons,
-  withWorkStarted,
+  stampWorkStarted,
 } from './failSafe';
 import { getEffectiveFacility } from './facilityService';
 import {
@@ -414,9 +414,16 @@ export async function getIssuePermitState(
     // later revocation or cancellation keeps the zone held even if work began before the window.
     if (permit.status === 'ISSUED' && !permit.workStartedAt && isWorkActiveInJira(jiraIssue)) {
       try {
-        const marked = withWorkStarted(permit, true, now.toISOString());
-        allPermits = await upsertProjectPermit(projectKey, marked, storage);
-        permit = allPermits.find((p) => p.issueKey === normalizedIssueKey) ?? marked;
+        const fresh = await stampWorkStarted(
+          projectKey,
+          normalizedIssueKey,
+          storage,
+          now.toISOString(),
+        );
+        if (fresh) {
+          permit = fresh;
+          allPermits = allPermits.map((p) => (p.issueKey === fresh.issueKey ? fresh : p));
+        }
       } catch {
         // Best effort: the validator also records it when it lets the ticket start.
       }

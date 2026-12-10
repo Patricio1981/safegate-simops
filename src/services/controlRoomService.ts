@@ -20,6 +20,7 @@ import {
   fetchInProgressFlags,
   revokeIssuedPermitsThatLostClearance,
   withWorkStarted,
+  workMayBeActive,
 } from './failSafe';
 import { boundedString, classifyGovernanceWarning, isIssuedPermitExpired } from './governance';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
@@ -746,7 +747,7 @@ export async function triggerEmergencyStop(
   try {
     for (const permit of issuedPermits) {
       const revokedPermit: PermitRecord = {
-        ...withWorkStarted(permit, inProgressByKey.get(permit.issueKey), now.toISOString()),
+        ...withWorkStarted(permit, workMayBeActive(inProgress, permit.issueKey), now.toISOString()),
         status: 'PENDING',
         revokedAt: now.toISOString(),
         lastSavedAt: undefined,

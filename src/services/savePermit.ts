@@ -1,4 +1,10 @@
-import { dropUnbackedGasChecks, evaluatePermit, getRequiredChecklist, PermitRecord } from '../core';
+import {
+  dropUnbackedGasChecks,
+  evaluatePermit,
+  fireWatchTailView,
+  getRequiredChecklist,
+  PermitRecord,
+} from '../core';
 import { describeSaveWindowEnded } from '../core/display';
 import { getEffectiveFacility } from './facilityService';
 import { sanitizeActorAccountId } from './fourEyes';
@@ -118,6 +124,17 @@ export async function savePermitParameters(
   // or reopening a CANCELLED/EXPIRED permit, invalidates prior physical gas-tests/LOTO checks and supervisor sign-off.
   const isReopeningTerminal =
     existing?.status === 'CANCELLED' || existing?.status === 'EXPIRED';
+  // F-02 (v3.9.0): a closed hot-work permit keeps the zone under fire watch for the buffer after
+  // the close. Reusing the ticket would erase that tail, so it waits until the watch is over.
+  if (existing && isReopeningTerminal) {
+    const tail = fireWatchTailView(existing);
+    const tailEndMs = tail ? Date.parse(tail.endTime) + settings.bufferMinutes * 60_000 : null;
+    if (tailEndMs !== null && !Number.isNaN(tailEndMs) && tailEndMs > now.getTime()) {
+      throw new Error(
+        `Permit ${existing.issueKey} was closed after hot work and its zone is under fire watch until ${new Date(tailEndMs).toISOString().slice(0, 16).replace('T', ' ')} UTC (SafeGate rule: the safety buffer after hot work ends). It can be reused for a new permit after that time.`,
+      );
+    }
+  }
   const invalidatePhysicalVerifications = Boolean(
     existing && (scopeChanged || isReopeningTerminal),
   );
