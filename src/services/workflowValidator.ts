@@ -138,7 +138,13 @@ export async function evaluateWorkflowTransition(
     }
 
     const facility = await getEffectiveFacility(settings, storage);
-    const evaluation = evaluatePermit(permit, allPermits, facility, {
+    // v3.9.0: a start before the window (Flexible policy) is checked from now, not from the
+    // window start, so work cannot begin on top of a neighbor that is still in its zone.
+    const startingNow: typeof permit = {
+      ...permit,
+      workStartedAt: permit.workStartedAt ?? now.toISOString(),
+    };
+    const evaluation = evaluatePermit(startingNow, allPermits, facility, {
       bufferMinutes: settings.bufferMinutes,
     });
 

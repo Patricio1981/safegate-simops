@@ -354,6 +354,13 @@ export function evaluatePermit(
   }
 
   const candStartMs = parseIsoTimestampMs(candidate.startTime)!;
+  // v3.9.0: an ISSUED (or held) candidate whose work started before its window is checked against
+  // its neighbors from that start (SafeGate rule: a permit occupies its zone from the earlier of
+  // its window start and the recorded start of work).
+  const candOccupiedStartMs =
+    candidate.status === 'ISSUED' || isRevokedHold(candidate)
+      ? Math.min(candStartMs, parseIsoTimestampMs(occupiedView(candidate).startTime) ?? candStartMs)
+      : candStartMs;
   const candEndMs = parseIsoTimestampMs(candidate.endTime)!;
   const conflicts: ConflictDetail[] = [];
 
@@ -425,7 +432,7 @@ export function evaluatePermit(
 
     // Strict inequality: exact buffer boundary (e.g. +30m00s) is non-overlapping (CLEAR)
     const overlapsWithBuffer =
-      candStartMs < exEndMs + bufferMs && exStartMs < candEndMs + bufferMs;
+      candOccupiedStartMs < exEndMs + bufferMs && exStartMs < candEndMs + bufferMs;
     if (!overlapsWithBuffer) continue;
 
     const rel = resolveConflictRelation(facility, candidate.zoneId, existing.zoneId);
@@ -434,7 +441,7 @@ export function evaluatePermit(
 
     // Find the worst conflict between this candidate and this existing permit
     let worstConflict: ConflictDetail | null = null;
-    const overlapStartMs = Math.max(candStartMs, exStartMs - bufferMs);
+    const overlapStartMs = Math.max(candOccupiedStartMs, exStartMs - bufferMs);
     const overlapEndMs = Math.min(candEndMs, exEndMs + bufferMs);
 
     for (const candHazard of validHazards) {

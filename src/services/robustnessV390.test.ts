@@ -24,7 +24,8 @@ import {
 } from './index';
 import { evaluateWorkflowTransition } from './workflowValidator';
 import { RESTRICTED_ISSUE_KEY, redactEvaluationConflicts } from './visibility';
-import { stampWorkStarted } from './failSafe';
+import { revokeIssuedPermitsThatLostClearance, stampWorkStarted } from './failSafe';
+import { getProjectSettings } from './storage';
 import { evaluatePermit, getFacilityPreset } from '../core';
 
 /**
@@ -903,5 +904,66 @@ describe('Fourth review fixes (PR #15)', () => {
     );
     const res = await closePermit({ issueKey: 'ROB-45', projectKey: P, actorAccountId: 'u-iss' }, h.deps);
     expect(res.permit?.status).toBe('CANCELLED');
+  });
+});
+
+describe('Fifth review fix (PR #15): a permit that starts early is checked from its real start', () => {
+  const DCF = getFacilityPreset('DATA_CENTER');
+  const entry = () =>
+    permit({
+      issueKey: 'ROB-52',
+      zoneId: 'DC_HALL_B',
+      hazards: ['CONFINED_SPACE'],
+      startTime: '2026-12-10T13:30:00.000Z',
+      endTime: '2026-12-10T14:25:00.000Z',
+    });
+  const hot = (over: Partial<PermitRecord> = {}) =>
+    permit({
+      issueKey: 'ROB-50',
+      zoneId: 'DC_HALL_B',
+      hazards: ['HOT_WORK'],
+      startTime: '2026-12-10T14:56:00.000Z',
+      endTime: '2026-12-10T17:00:00.000Z',
+      ...over,
+    });
+
+  it('F3: the validator refuses an early start on top of an ISSUED neighbor still in the zone', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, entry(), h.storage);
+    await upsertProjectPermit(P, hot(), h.storage);
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-50' } }, h.deps);
+    expect(res.result).toBe(false);
+    expect(res.errorMessage).toMatch(/ROB-52/);
+    expect((await stored(h.storage, 'ROB-50')).workStartedAt).toBeUndefined();
+  });
+
+  it('F: the re-check revokes the permit that started early, not the neighbor already in the zone', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, entry(), h.storage);
+    await upsertProjectPermit(P, hot({ workStartedAt: NOW.toISOString() }), h.storage);
+    const all = await listProjectPermits(P, h.storage);
+    const evHot = evaluatePermit(all.find((p) => p.issueKey === 'ROB-50')!, all, DCF, { bufferMinutes: 30 });
+    expect(evHot.simopsStatus).toBe('PROHIBITED');
+    const settings = await getProjectSettings(P, h.storage);
+    const out = await revokeIssuedPermitsThatLostClearance({
+      projectKey: P,
+      storage: h.storage,
+      jira: h.jira,
+      facility: DCF,
+      settings: { ...settings, presetId: 'DATA_CENTER', bufferMinutes: 30 },
+      now: NOW,
+      stop: null,
+      actorLabel: undefined,
+      context: 'test',
+    });
+    expect(out.revokedKeys).toEqual(['ROB-50']);
+    expect((await stored(h.storage, 'ROB-52')).status).toBe('ISSUED');
+  });
+
+  it('the same early start is allowed when the zone is free', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, hot(), h.storage);
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-50' } }, h.deps);
+    expect(res.result).toBe(true);
   });
 });
