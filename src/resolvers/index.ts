@@ -158,7 +158,7 @@ resolver.define('saveChecklistProgress', async (req) => {
   if (!accountId) {
     throw new Error('Authenticated Jira account context is required to update checklist progress.');
   }
-  const p = (req.payload ?? {}) as { completedChecklistIds?: unknown };
+  const p = (req.payload ?? {}) as { completedChecklistIds?: unknown; baseScope?: unknown };
   const completedChecklistIds = Array.isArray(p.completedChecklistIds)
     ? p.completedChecklistIds.filter((id): id is string => typeof id === 'string')
     : [];
@@ -167,6 +167,7 @@ resolver.define('saveChecklistProgress', async (req) => {
     projectKey,
     completedChecklistIds,
     actorAccountId: accountId,
+    baseScope: parseBaseScope(p.baseScope),
   });
 });
 
@@ -494,6 +495,7 @@ resolver.define('seedDemoFacility', async (req) => {
     projectKey,
     presetId: p.presetId,
     confirmReplace: Boolean(p.confirmReplace),
+    actorAccountId: accountId,
   });
 });
 

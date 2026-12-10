@@ -8,6 +8,8 @@ interface PermitSummaryProps {
   permit: PermitRecord;
   facility: FacilityConfig;
   showEditor: boolean;
+  /** False for a closed permit: it is a record; new work starts with "Clone as New Permit" (F-15). */
+  canEdit?: boolean;
   onToggleEditor: () => void;
 }
 
@@ -15,6 +17,7 @@ export const PermitSummary: React.FC<PermitSummaryProps> = ({
   permit,
   facility,
   showEditor,
+  canEdit = true,
   onToggleEditor,
 }) => {
   const localPreview = formatLocalWindowPreview(permit.startTime, permit.endTime);
@@ -24,9 +27,11 @@ export const PermitSummary: React.FC<PermitSummaryProps> = ({
       <Stack space="space.100">
         <Inline spread="space-between" alignBlock="center" shouldWrap rowSpace="space.050">
           <Heading as="h4">Permit Parameters</Heading>
-          <Button appearance="subtle" spacing="compact" onClick={onToggleEditor}>
-            {showEditor ? 'Hide Editor' : 'Edit Parameters'}
-          </Button>
+          {canEdit && (
+            <Button appearance="subtle" spacing="compact" onClick={onToggleEditor}>
+              {showEditor ? 'Hide Editor' : 'Edit Parameters'}
+            </Button>
+          )}
         </Inline>
         <Text size="small">
           {`Zone: ${

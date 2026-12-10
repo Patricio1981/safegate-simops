@@ -9,6 +9,7 @@ import {
   PermitRecord,
   SafeWindowSlot,
 } from '../core';
+import { describeWindowEnded } from '../core/display';
 import { inferDraftFromIssueTitle } from './draftInference';
 import {
   AUTHENTICATED_SUPERVISOR_REASON,
@@ -24,10 +25,12 @@ import {
 } from './fourEyes';
 import { boundedString, classifyGovernanceWarning } from './governance';
 import {
+  computeDesiredLabels,
   forgeJiraSyncAdapter,
   JiraIssueSnapshot,
   JiraSyncAdapter,
   JiraSyncResult,
+  managedLabelsMatch,
 } from './jiraSync';
 import { isWorkActiveInJira } from './jiraStatus';
 import { assertProjectPermission } from './permissions';
@@ -154,7 +157,7 @@ export async function buildIssueState(params: {
     if (isPermitEffectivelyExpired(permit, now.getTime())) {
       rawEvaluation.canApprove = false;
       rawEvaluation.blockReasons.push(
-        'Permit shift window has already expired (endTime <= current UTC time). Reschedule to a future window before issuing.',
+        describeWindowEnded(permit.endTime),
       );
     }
     if (rawEvaluation.simopsStatus === 'RESTRICTED' && !hasAuthenticatedSupervisor(permit)) {
@@ -398,6 +401,7 @@ export async function getIssuePermitState(
   // and re-sync safegate.simops issue property & managed labels on panel load.
   // Skipped when readOnly=true (e.g. read-only MCP tool invocations).
   let lastSync: JiraSyncResult | undefined;
+  let labelsReconciledOnLoad = false;
   if (permit && !input.readOnly) {
     let rawEval = evaluatePermit(permit, allPermits, facility, {
       bufferMinutes: settings.bufferMinutes,
@@ -441,8 +445,18 @@ export async function getIssuePermitState(
     }
 
     if (!isSyntheticDemoKey(normalizedIssueKey)) {
+      // F-12: the Jira issue view loads its labels before this panel reconciles them. When the
+      // stored labels were stale (e.g. ptw-issued on a naturally expired permit), say so, so the
+      // panel can ask Jira to refresh the issue view once.
+      const labelsWereStale = !managedLabelsMatch(
+        jiraIssue.labels ?? [],
+        computeDesiredLabels(permit, rawEval, now.getTime(), {
+          isInProgressInJira: isWorkActiveInJira(jiraIssue),
+        }),
+      );
       try {
         lastSync = await jira.syncPermitState(normalizedIssueKey, permit, rawEval, {
+          nowMs: now.getTime(),
           isInProgressInJira: isWorkActiveInJira(jiraIssue),
           ...(wasAutoRevoked
             ? {
@@ -452,13 +466,14 @@ export async function getIssuePermitState(
               }
             : {}),
         });
+        labelsReconciledOnLoad = labelsWereStale && lastSync?.labelsSynced !== false;
       } catch {
         // Best-effort reconciliation; read-only viewers still see the authoritative KVS state.
       }
     }
   }
 
-  return buildIssueState({
+  const state = await buildIssueState({
     issueKey: normalizedIssueKey,
     projectKey,
     permit,
@@ -472,4 +487,5 @@ export async function getIssuePermitState(
     now,
     lastSync,
   });
+  return { ...state, labelsReconciledOnLoad };
 }

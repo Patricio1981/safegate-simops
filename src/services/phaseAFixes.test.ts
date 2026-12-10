@@ -400,6 +400,7 @@ describe('Fase A governance, audit, start-window policy, and UX invariants', () 
         // Items 2 and 3: since v3.8.3 (E13) the gas-test item needs a recorded test first.
         completedChecklistIds: [hotItems[1], hotItems[2]],
         actorAccountId: 'u-1',
+        baseScope: { zoneId: 'DC_HALL_B', hazards: ['HOT_WORK'], startTime: FUTURE_START, endTime: FUTURE_END },
       },
       deps,
     );

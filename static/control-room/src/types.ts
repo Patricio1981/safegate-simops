@@ -58,7 +58,8 @@ export interface PublicConfigAuditEntry {
     | 'EMERGENCY_STOP'
     | 'EMERGENCY_STOP_ACKNOWLEDGED'
     | 'SELF_APPROVAL_OVERRIDE_USED'
-    | 'PARAMETER_CHANGE';
+    | 'PARAMETER_CHANGE'
+    | 'DEMO_SEED';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
@@ -78,6 +79,9 @@ export interface PublicConfigAuditEntry {
   parameterId?: string;
   previousValue?: number;
   nextValue?: number;
+  /** DEMO_SEED: issue keys created by the demo seeder and how many were seeded as ISSUED. */
+  seededIssueKeys?: string[];
+  seededIssuedCount?: number;
 }
 
 export type GovernanceAlertCategory =
@@ -98,6 +102,10 @@ export interface GovernanceAlert {
 export interface ControlRoomKpis {
   activePermits: number;
   issuedPermits: number;
+  /** PENDING permits whose window has not ended (not yet authorized work). */
+  pendingPermits: number;
+  /** ISSUED permits whose window ended without hand-back and that are not already listed as a governance alert (work must stop / be closed out). */
+  pendingHandBack: number;
   prohibitedCollisions: number;
   restrictedGates: number;
   expiringSoon: number;

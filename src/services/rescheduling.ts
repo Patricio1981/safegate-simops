@@ -140,7 +140,7 @@ export async function applySafeWindow(
     isExpiredWindow
   ) {
     const expiryReason = isExpiredWindow
-      ? 'Proposed shift window has already expired (endTime <= current UTC time).'
+      ? 'The proposed shift window has already ended. Choose a future window.'
       : '';
     const restrictedReason = blockedByRestrictedPolicy
       ? 'Only verified conflict-free (CLEAR) slots are allowed under this policy; RESTRICTED slots must be reviewed and applied in the Jira SafeGate panel.'
@@ -177,6 +177,7 @@ export async function applySafeWindow(
     jira.syncPermitState(normalizedIssueKey, proposed, preCheck, {
       auditEvent: 'RESCHEDULED',
       actorName: resolvedActor,
+      nowMs: now.getTime(),
       zoneName,
       note: `Previous window ${formatCommentWindow(existing.startTime, existing.endTime)} moved to ${slotStatusLabel}: ${formatCommentWindow(proposed.startTime, proposed.endTime)}.`,
     }),

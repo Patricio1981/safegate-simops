@@ -4,7 +4,7 @@ import {
   evaluatePermitGas,
   hasAuthenticatedSupervisor,
 } from './failSafe';
-import { SELF_APPROVAL_DEVIATES_DISCLOSURE } from '../core/display';
+import { describeWindowEnded, SELF_APPROVAL_DEVIATES_DISCLOSURE } from '../core/display';
 import { getEffectiveFacility } from './facilityService';
 import { getFourEyesActors, sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
@@ -91,7 +91,7 @@ export async function approveAndIssuePermit(
   if (isExpiredWindow) {
     evaluation.canApprove = false;
     evaluation.blockReasons.push(
-      'Permit shift window has already expired (endTime <= current UTC time). Reschedule to a future window before issuing.',
+      describeWindowEnded(candidate.endTime),
     );
   }
 
@@ -181,6 +181,7 @@ export async function approveAndIssuePermit(
     const lastSync = await jira.syncPermitState(normalizedIssueKey, keptPending, evaluation, {
       auditEvent: 'BLOCKED',
       actorName: resolvedActorLabel,
+      nowMs: now.getTime(),
       note: evaluation.blockReasons.join(' | '),
     });
 
@@ -247,6 +248,7 @@ export async function approveAndIssuePermit(
       {
         auditEvent: 'BLOCKED',
         actorName: resolvedActor,
+        nowMs: now.getTime(),
         note: `Concurrent SIMOPS conflict detected on post-write verification: ${postWriteEvaluation.blockReasons.join(' | ')}`,
       },
     );
@@ -294,6 +296,7 @@ export async function approveAndIssuePermit(
     jira.syncPermitState(normalizedIssueKey, issuedPermit, postWriteEvaluation, {
       auditEvent: 'ISSUED',
       actorName: resolvedActor,
+      nowMs: now.getTime(),
       zoneName,
       note: usedAdminSelfApprovalOverride
         ? `ADMIN_SELF_APPROVAL_OVERRIDE: Issued by requester under explicit Project Admin single-user override. ${SELF_APPROVAL_DEVIATES_DISCLOSURE}`

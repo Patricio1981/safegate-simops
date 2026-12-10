@@ -69,6 +69,8 @@ export interface IssuePermitState {
   gasEvaluation?: GasEvaluation;
   /** True when issuing this permit needs an isolation / LOTO reference. */
   isolationRequired?: boolean;
+  /** True when this panel load corrected stale SafeGate labels on the Jira issue (F-12). */
+  labelsReconciledOnLoad?: boolean;
 }
 
 export interface SavePermitParamsInput {
@@ -121,7 +123,8 @@ export interface PublicConfigAuditEntry {
     | 'EMERGENCY_STOP'
     | 'EMERGENCY_STOP_ACKNOWLEDGED'
     | 'SELF_APPROVAL_OVERRIDE_USED'
-    | 'PARAMETER_CHANGE';
+    | 'PARAMETER_CHANGE'
+    | 'DEMO_SEED';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
@@ -141,6 +144,9 @@ export interface PublicConfigAuditEntry {
   parameterId?: string;
   previousValue?: number;
   nextValue?: number;
+  /** DEMO_SEED: issue keys created by the demo seeder and how many were seeded as ISSUED. */
+  seededIssueKeys?: string[];
+  seededIssuedCount?: number;
 }
 
 export interface ControlRoomState {
@@ -191,6 +197,10 @@ export interface ControlRoomState {
   kpis: {
     activePermits: number;
     issuedPermits: number;
+    /** PENDING permits whose window has not ended (not yet authorized work). */
+    pendingPermits: number;
+    /** ISSUED permits whose window ended without hand-back and that are not already listed as a governance alert (work must stop / be closed out). */
+    pendingHandBack: number;
     prohibitedCollisions: number;
     restrictedGates: number;
     expiringSoon: number;

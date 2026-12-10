@@ -73,6 +73,7 @@ export async function cancelPermit(
     jira.syncPermitState(normalizedIssueKey, cancelled, evaluation, {
       auditEvent: 'CANCELLED',
       actorName: resolvedActor,
+      nowMs: now.getTime(),
       zoneName,
       note: boundedString(input.reason, 500) || 'Permit revoked from SafeGate panel.',
     }),

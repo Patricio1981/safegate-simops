@@ -5,6 +5,7 @@ import {
   PermitEvaluationResult,
   PermitRecord,
 } from '../core';
+import { isWorkActiveInJira } from './jiraStatus';
 
 export { isPermitEffectivelyExpired };
 
@@ -47,6 +48,8 @@ export interface JiraSyncOptions {
   note?: string;
   isInProgressInJira?: boolean;
   zoneName?: string;
+  /** Clock used for the expiry decision (labels, issue property). Defaults to the wall clock. */
+  nowMs?: number;
 }
 
 export interface JiraSyncResult {
@@ -65,6 +68,12 @@ export interface CreateJiraIssueInput {
   description: string;
   labels: string[];
   issueTypeId?: string | null;
+}
+
+/** Managed labels for an issue that is idle in Jira, and for one whose work is in progress. */
+export interface DesiredLabelsByJiraState {
+  idle: string[];
+  inProgress: string[];
 }
 
 export type JiraProjectPermission = 'BROWSE_PROJECTS' | 'EDIT_ISSUES' | 'ADMINISTER_PROJECTS';
@@ -101,6 +110,34 @@ export interface JiraSyncAdapter {
   postIssueComment?(issueKey: string, body: Record<string, unknown>): Promise<{ ok: boolean; status: number }>;
   /** Whether a given user can open the issue; null when Jira cannot tell us. */
   userCanBrowseIssue?(issueKey: string, accountId: string): Promise<boolean | null>;
+  /**
+   * Scheduled label reconciliation (F-12): runs as the app (no user in a scheduled trigger),
+   * reads the issue labels and writes only when the SafeGate-managed set differs.
+   */
+  reconcileManagedLabels?(
+    issueKey: string,
+    desired: DesiredLabelsByJiraState,
+  ): Promise<'updated' | 'unchanged' | 'failed'>;
+}
+
+/** The SafeGate-managed labels among `labels`, sorted (other labels are never touched). */
+export function managedLabelsOf(labels: readonly string[]): string[] {
+  const managed = new Set<string>(SAFEGATE_MANAGED_LABELS);
+  return labels.filter((l) => managed.has(l)).sort();
+}
+
+/** True when the issue's managed labels already equal the desired set. */
+export function managedLabelsMatch(current: readonly string[], desired: readonly string[]): boolean {
+  return managedLabelsOf(current).join(',') === managedLabelsOf(desired).join(',');
+}
+
+function buildLabelOps(desiredLabels: string[]): Array<{ add?: string; remove?: string }> {
+  const ops: Array<{ add?: string; remove?: string }> = [];
+  for (const managed of SAFEGATE_MANAGED_LABELS) {
+    if (!desiredLabels.includes(managed)) ops.push({ remove: managed });
+  }
+  for (const desired of desiredLabels) ops.push({ add: desired });
+  return ops;
 }
 
 /** Shown when no display name can be resolved. Never contains the raw Jira accountId. */
@@ -581,7 +618,7 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     evaluation: PermitEvaluationResult,
     options: JiraSyncOptions = {},
   ): Promise<JiraSyncResult> {
-    const syncNowMs = Date.now();
+    const syncNowMs = options.nowMs ?? Date.now();
     const desiredLabels = computeDesiredLabels(permit, evaluation, syncNowMs, {
       isInProgressInJira: options.isInProgressInJira,
     });
@@ -590,15 +627,7 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
     const warnings: string[] = [];
 
     // 1. Atomic label update preserving unrelated labels
-    const labelOps: Array<{ add?: string; remove?: string }> = [];
-    for (const managed of SAFEGATE_MANAGED_LABELS) {
-      if (!desiredLabels.includes(managed)) {
-        labelOps.push({ remove: managed });
-      }
-    }
-    for (const desired of desiredLabels) {
-      labelOps.push({ add: desired });
-    }
+    const labelOps = buildLabelOps(desiredLabels);
 
     const labelTask = (async () => {
       try {
@@ -786,6 +815,39 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
       return null;
     }
   },
+  async reconcileManagedLabels(
+    issueKey: string,
+    desired: DesiredLabelsByJiraState,
+  ): Promise<'updated' | 'unchanged' | 'failed'> {
+    try {
+      const app = api.asApp();
+      const getRes = await app.requestJira(
+        route`/rest/api/3/issue/${issueKey}?fields=labels,status`,
+        { headers: { Accept: 'application/json' } },
+      );
+      if (!getRes.ok) return 'failed';
+      const data = (await getRes.json()) as {
+        fields?: {
+          labels?: string[];
+          status?: { name?: string; statusCategory?: { key?: string } };
+        };
+      };
+      const inProgress = isWorkActiveInJira({
+        statusName: data.fields?.status?.name ?? '',
+        statusCategoryKey: data.fields?.status?.statusCategory?.key ?? '',
+      });
+      const desiredLabels = inProgress ? desired.inProgress : desired.idle;
+      if (managedLabelsMatch(data.fields?.labels ?? [], desiredLabels)) return 'unchanged';
+      const putRes = await app.requestJira(route`/rest/api/3/issue/${issueKey}`, {
+        method: 'PUT',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ update: { labels: buildLabelOps(desiredLabels) } }),
+      });
+      return putRes.ok ? 'updated' : 'failed';
+    } catch {
+      return 'failed';
+    }
+  },
 };
 
 /** `now` keeps label computation deterministic in tests (labels depend on the window end). */
@@ -823,7 +885,7 @@ export function createNoopJiraSyncAdapter(now: () => Date = () => new Date()): J
     ): Promise<JiraSyncResult> {
       return {
         synced: true,
-        labelsApplied: computeDesiredLabels(permit, evaluation, now().getTime(), {
+        labelsApplied: computeDesiredLabels(permit, evaluation, options?.nowMs ?? now().getTime(), {
           isInProgressInJira: options?.isInProgressInJira,
         }),
         propertySynced: true,
