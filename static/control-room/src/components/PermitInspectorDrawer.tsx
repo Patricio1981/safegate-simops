@@ -26,6 +26,8 @@ interface PermitInspectorDrawerProps {
   facility: FacilityConfig;
   /** Project parameter profile, to judge the latest atmospheric test (F-11). */
   profile?: ResolvedProfile;
+  /** F-03: when the last Emergency Stop was triggered, to void pre-stop gas tests in the drawer. */
+  lastEmergencyStopAt?: string | null;
   onClose: () => void;
   onSelectPermit: (issueKey: string) => void;
   onPrint: (issueKey: string) => void;
@@ -36,6 +38,7 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
   evaluation,
   facility,
   profile,
+  lastEmergencyStopAt,
   onClose,
   onSelectPermit,
   onPrint,
@@ -60,7 +63,7 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
   const { variant, badge } = getPermitVisualVariant(permit, evaluation);
   const requiredChecklist = evaluation?.requiredChecklist ?? [];
   const evidence = profile
-    ? buildInspectorEvidence(permit, evaluation, profile, Date.now())
+    ? buildInspectorEvidence(permit, evaluation, profile, Date.now(), lastEmergencyStopAt ?? null)
     : null;
   // A gas-record item ticked without a recorded test is shown as not verified (F-11).
   const completedSet = new Set(evidence ? evidence.verifiedChecklistIds : permit.completedChecklistIds);
@@ -70,7 +73,9 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
   const openLabel = permitJiraActionLabel(permit, liveExpired);
   const blockingGates = [
     ...(evaluation?.blockReasons ?? []),
-    ...(permit.status === 'PENDING' ? (evidence?.extraBlockingGates ?? []) : []),
+    ...(permit.status === 'PENDING' || permit.status === 'ISSUED'
+      ? (evidence?.extraBlockingGates ?? [])
+      : []),
   ];
 
   return (
@@ -336,7 +341,9 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
               <>
                 <div
                   className={`sg-mitigation-note ${
-                    evidence.gas.status === 'MISSING' || evidence.gas.status === 'OUT_OF_LIMITS'
+                    evidence.gas.status === 'MISSING' ||
+                    evidence.gas.status === 'OUT_OF_LIMITS' ||
+                    evidence.gas.status === 'STALE'
                       ? 'sg-evidence-bad'
                       : ''
                   }`}

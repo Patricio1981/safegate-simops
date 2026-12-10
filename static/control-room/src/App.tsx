@@ -935,6 +935,7 @@ export const App: React.FC = () => {
         evaluation={selectedEvaluation}
         facility={state.facility}
         profile={state.parameterProfile}
+        lastEmergencyStopAt={state.lastEmergencyStopAt}
         onClose={() => setSelectedIssueKey(null)}
         onPrint={(issueKey) => setPrintIssueKey(issueKey)}
         onSelectPermit={(issueKey) => setSelectedIssueKey(issueKey)}

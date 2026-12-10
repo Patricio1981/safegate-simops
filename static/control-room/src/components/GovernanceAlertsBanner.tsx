@@ -11,6 +11,7 @@ const CATEGORY_ORDER: GovernanceAlertCategory[] = [
   'WINDOW_ENDED_IN_PROGRESS',
   'NO_ISSUED_PERMIT',
   'EARLY_START',
+  'CLOSED_IN_PROGRESS',
 ];
 
 const CATEGORY_META: Record<
@@ -41,6 +42,12 @@ const CATEGORY_META: Record<
       'The authorized permit window has ended while the Jira ticket remains In Progress. Revalidate (new permit or extension) or move the ticket out of In Progress.',
     icon: '⌛',
   },
+  CLOSED_IN_PROGRESS: {
+    heading: 'Permit closed — ticket still In Progress',
+    subtitle:
+      'The SafeGate permit was closed as work completed while the Jira ticket remained In Progress. Move the ticket to Done to finish hand-back.',
+    icon: '✓',
+  },
 };
 
 export const GovernanceAlertsBanner: React.FC<GovernanceAlertsBannerProps> = ({ alerts }) => {
@@ -53,6 +60,7 @@ export const GovernanceAlertsBanner: React.FC<GovernanceAlertsBannerProps> = ({ 
     WINDOW_ENDED_IN_PROGRESS: [],
     NO_ISSUED_PERMIT: [],
     EARLY_START: [],
+    CLOSED_IN_PROGRESS: [],
   };
   for (const alert of alerts) {
     const cat: GovernanceAlertCategory = alert.category ?? 'NO_ISSUED_PERMIT';

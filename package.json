@@ -9,7 +9,9 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "eslint \"src/**/*.{ts,tsx}\" \"static/control-room/src/**/*.{ts,tsx}\"",
-    "build:control-room": "npm --prefix static/control-room run build"
+    "build:control-room": "npm --prefix static/control-room run build",
+    "build": "npm run build:control-room",
+    "deploy:prod": "npm run build:control-room && forge deploy -e production"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

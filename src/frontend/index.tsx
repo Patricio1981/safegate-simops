@@ -106,15 +106,22 @@ const App = () => {
 
       {state.governanceWarning && (
         <SectionMessage
-          appearance={state.governanceWarningCategory === 'EARLY_START' ? 'warning' : 'error'}
+          appearance={
+            state.governanceWarningCategory === 'EARLY_START' ||
+            state.governanceWarningCategory === 'CLOSED_IN_PROGRESS'
+              ? 'warning'
+              : 'error'
+          }
           title={
             state.governanceWarningCategory === 'EARLY_START'
               ? 'Started before the permit window'
-              : state.governanceWarningCategory === 'REVOKED_IN_PROGRESS'
-                ? 'Permit revoked while in progress'
-                : state.governanceWarningCategory === 'WINDOW_ENDED_IN_PROGRESS'
-                  ? 'Still in progress after permit window ended'
-                  : 'In progress without an issued permit'
+              : state.governanceWarningCategory === 'CLOSED_IN_PROGRESS'
+                ? 'Permit closed — move ticket out of In Progress'
+                : state.governanceWarningCategory === 'REVOKED_IN_PROGRESS'
+                  ? 'Permit revoked while in progress'
+                  : state.governanceWarningCategory === 'WINDOW_ENDED_IN_PROGRESS'
+                    ? 'Still in progress after permit window ended'
+                    : 'In progress without an issued permit'
           }
         >
           <Text>{state.governanceWarning}</Text>

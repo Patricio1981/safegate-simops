@@ -34,6 +34,7 @@ export type GovernanceAlertCategory =
   | 'NO_ISSUED_PERMIT'
   | 'EARLY_START'
   | 'REVOKED_IN_PROGRESS'
+  | 'CLOSED_IN_PROGRESS'
   | 'WINDOW_ENDED_IN_PROGRESS';
 
 export interface ClassifiedGovernanceWarning {
@@ -100,6 +101,12 @@ export function classifyGovernanceWarning(
         return {
           category: 'WINDOW_ENDED_IN_PROGRESS',
           message: `Permit window ended at ${endHHMM} UTC (${zoneLabel}) — revalidate (new permit or extension) or move the ticket out of In Progress.`,
+        };
+      }
+      if (permit.closeReason === 'COMPLETED') {
+        return {
+          category: 'CLOSED_IN_PROGRESS',
+          message: `SafeGate permit was closed as work completed in ${zoneLabel}, while Jira status is still "${jiraIssue.statusName}". Move the Jira ticket to Done to finish hand-back.`,
         };
       }
       return {

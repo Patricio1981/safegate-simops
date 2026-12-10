@@ -38,16 +38,27 @@ export function buildInspectorEvidence(
   evaluation: PermitEvaluationResult | undefined,
   profile: ResolvedProfile,
   nowMs: number,
+  lastEmergencyStopAt: string | null = null,
 ): InspectorEvidence {
   const readings = permit.gasReadings ?? [];
-  const gasEval = evaluateGasReadings(permit, profile, nowMs);
+  const parsedStart = Date.parse(permit.startTime);
+  const startMs = Number.isNaN(parsedStart) ? null : parsedStart;
+  const parsedStop = lastEmergencyStopAt ? Date.parse(lastEmergencyStopAt) : NaN;
+  const voidBeforeMs = Number.isNaN(parsedStop) ? null : parsedStop;
+  const gasEval = evaluateGasReadings(permit, profile, nowMs, { startMs, voidBeforeMs });
   const isOpen = permit.status === 'PENDING' || permit.status === 'DRAFT';
 
   let gas: InspectorEvidence['gas'];
   if (!gasEval.required && !gasEval.latest) {
     gas = { status: 'NOT_REQUIRED', text: 'No atmospheric test required for these hazards.' };
   } else if (!gasEval.latest) {
-    gas = { status: 'MISSING', text: 'No atmospheric test recorded.' };
+    gas =
+      (gasEval.voidedReadings ?? 0) > 0 && lastEmergencyStopAt
+        ? {
+            status: 'MISSING',
+            text: `Earlier atmospheric tests were taken before the Emergency Stop of ${utcMinute(lastEmergencyStopAt)} and are void. Record a new test.`,
+          }
+        : { status: 'MISSING', text: 'No atmospheric test recorded.' };
   } else {
     const r = gasEval.latest;
     const values = `O2 ${r.o2Pct} % · LEL ${r.lelPct} % · H2S ${r.h2sPpm} ppm · CO ${r.coPpm} ppm · tester ${r.testerName} · detector ${r.detectorId}`;
@@ -60,10 +71,16 @@ export function buildInspectorEvidence(
           .map((c) => `${c.parameter} ${c.reading} ${c.unit}, limit ${c.limitText}`)
           .join('; ')}): ${values}`,
       };
-    } else if (gasEval.required && age > profile.readingValidityMinutes) {
+    } else if (gasEval.required && !gasEval.ok) {
+      const futureStart = startMs !== null && startMs > nowMs;
+      const ageAtStart = futureStart
+        ? Math.max(0, Math.round((startMs - Date.parse(r.takenAt)) / 60000))
+        : age;
       gas = {
         status: 'STALE',
-        text: `Latest test ${utcMinute(r.takenAt)} is ${age} min old (profile validity ${profile.readingValidityMinutes} min): ${values}`,
+        text: futureStart
+          ? `Latest test ${utcMinute(r.takenAt)} will be ${ageAtStart} min old when the window opens at ${utcMinute(permit.startTime)} (profile validity ${profile.readingValidityMinutes} min): ${values}`
+          : `Latest test ${utcMinute(r.takenAt)} is ${age} min old (profile validity ${profile.readingValidityMinutes} min): ${values}`,
       };
     } else {
       gas = { status: 'OK', text: `Latest test ${utcMinute(r.takenAt)}, within limits: ${values}` };
@@ -89,7 +106,10 @@ export function buildInspectorEvidence(
 
   const serverText = (evaluation?.blockReasons ?? []).join(' ').toLowerCase();
   const extraBlockingGates: string[] = [];
-  const gasGateOpen = gas.status === 'MISSING' || gas.status === 'OUT_OF_LIMITS' || (isOpen && gas.status === 'STALE');
+  const gasGateOpen =
+    gas.status === 'MISSING' ||
+    gas.status === 'OUT_OF_LIMITS' ||
+    ((isOpen || permit.status === 'ISSUED') && gas.status === 'STALE');
   if (gasGateOpen && !serverText.includes('atmospheric test')) {
     extraBlockingGates.push(
       gas.status === 'MISSING'

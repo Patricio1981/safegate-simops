@@ -88,6 +88,7 @@ export type GovernanceAlertCategory =
   | 'NO_ISSUED_PERMIT'
   | 'EARLY_START'
   | 'REVOKED_IN_PROGRESS'
+  | 'CLOSED_IN_PROGRESS'
   | 'WINDOW_ENDED_IN_PROGRESS';
 
 export interface GovernanceAlert {

@@ -10,6 +10,7 @@ import {
 } from '../core';
 import {
   approveAndIssuePermit,
+  classifyGovernanceWarning,
   computeDesiredLabels,
   createMemoryStorageAdapter,
   createNoopJiraSyncAdapter,
@@ -489,5 +490,134 @@ describe('v3.9.0 review fixes (PR #14)', () => {
     expect(shouldRefreshAfterLabelFix('ASPC-3')).toBe(true);
     expect(shouldRefreshAfterLabelFix('ASPC-3')).toBe(false);
     expect(shouldRefreshAfterLabelFix('ASPC-4')).toBe(true);
+  });
+
+  it('F-15: a permit closed as work completed while Jira is still In Progress reports CLOSED_IN_PROGRESS, not REVOKED_IN_PROGRESS', () => {
+    const completed = permit({ status: 'CANCELLED', closeReason: 'COMPLETED' });
+    const revoked = permit({ status: 'CANCELLED', closeReason: 'REVOKED' });
+    const jiraInProgress = {
+      issueKey: 'ASPC-1',
+      projectKey: 'ASPC',
+      summary: 'Hot work',
+      statusName: 'En curso',
+      statusCategoryKey: 'indeterminate' as const,
+      assigneeDisplayName: null,
+      labels: [],
+    };
+    const wCompleted = classifyGovernanceWarning(completed, null, jiraInProgress, NOW);
+    expect(wCompleted?.category).toBe('CLOSED_IN_PROGRESS');
+    expect(wCompleted?.message).toContain('closed as work completed');
+    expect(wCompleted?.message).not.toContain('CANCELLED');
+
+    const wRevoked = classifyGovernanceWarning(revoked, null, jiraInProgress, NOW);
+    expect(wRevoked?.category).toBe('REVOKED_IN_PROGRESS');
+  });
+
+  it('F-11: Permit Inspector flags STALE gas on an ISSUED permit in extraBlockingGates', () => {
+    const issuedStale = permit({
+      status: 'ISSUED',
+      issuedBy: 'usuario2',
+      gasReadings: [
+        {
+          id: 'g-stale',
+          takenAt: '2026-12-10T08:00:00.000Z',
+          o2Pct: 20.9,
+          lelPct: 0,
+          h2sPpm: 0,
+          coPpm: 0,
+          testerName: 'J. Perez',
+          detectorId: 'MSA-1',
+          recordedAt: '2026-12-10T08:01:00.000Z',
+        },
+      ],
+    });
+    const ev = buildInspectorEvidence(issuedStale, undefined, resolveProfile({}), NOW.getTime());
+    expect(ev.gas.status).toBe('STALE');
+    expect(ev.extraBlockingGates.some((g) => g.toLowerCase().includes('atmospheric test'))).toBe(true);
+  });
+
+  it('F-11 + F-09: Permit Inspector flags a reading that will be stale when a future permit window opens', () => {
+    const futurePermit = permit({
+      status: 'PENDING',
+      startTime: '2026-12-10T15:00:00.000Z',
+      endTime: '2026-12-10T17:00:00.000Z',
+      gasReadings: [
+        {
+          id: 'g-early',
+          takenAt: '2026-12-10T11:55:00.000Z',
+          o2Pct: 20.9,
+          lelPct: 0,
+          h2sPpm: 0,
+          coPpm: 0,
+          testerName: 'J. Perez',
+          detectorId: 'MSA-1',
+          recordedAt: '2026-12-10T11:56:00.000Z',
+        },
+      ],
+    });
+    const ev = buildInspectorEvidence(futurePermit, undefined, resolveProfile({}), NOW.getTime());
+    expect(ev.gas.status).toBe('STALE');
+    expect(ev.gas.text).toContain('when the window opens');
+    expect(ev.extraBlockingGates.some((g) => g.toLowerCase().includes('atmospheric test'))).toBe(true);
+  });
+
+  it('F-11 + F-03: Permit Inspector marks pre-Emergency-Stop gas readings as void (MISSING)', () => {
+    const preStopPermit = permit({
+      status: 'PENDING',
+      startTime: '2026-12-10T12:00:00.000Z',
+      endTime: '2026-12-10T14:00:00.000Z',
+      gasReadings: [
+        {
+          id: 'g-pre-stop',
+          takenAt: '2026-12-10T11:45:00.000Z',
+          o2Pct: 20.9,
+          lelPct: 0,
+          h2sPpm: 0,
+          coPpm: 0,
+          testerName: 'J. Perez',
+          detectorId: 'MSA-1',
+          recordedAt: '2026-12-10T11:46:00.000Z',
+        },
+      ],
+    });
+    const ev = buildInspectorEvidence(
+      preStopPermit,
+      undefined,
+      resolveProfile({}),
+      NOW.getTime(),
+      '2026-12-10T11:55:00.000Z',
+    );
+    expect(ev.gas.status).toBe('MISSING');
+    expect(ev.gas.text).toContain('Emergency Stop');
+    expect(ev.extraBlockingGates.some((g) => g.toLowerCase().includes('atmospheric test'))).toBe(true);
+  });
+
+  it('F-20: debounced createLatestWinsSaver batches rapid consecutive ticks into one request and cancel clears pending timer', async () => {
+    const sent: number[][] = [];
+    const applied: number[][] = [];
+    const saver = createLatestWinsSaver<number[], number[]>(
+      async (v) => {
+        sent.push(v);
+        return v;
+      },
+      (r) => applied.push(r),
+      undefined,
+      { debounceMs: 30 },
+    );
+    saver.push([1]);
+    saver.push([1, 2]);
+    saver.push([1, 2, 3]);
+    expect(saver.pending()).toBe(true);
+    expect(sent).toEqual([]);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(sent).toEqual([[1, 2, 3]]);
+    expect(applied).toEqual([[1, 2, 3]]);
+    expect(saver.pending()).toBe(false);
+
+    saver.push([1, 2, 3, 4]);
+    saver.cancel();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(sent).toEqual([[1, 2, 3]]);
+    expect(saver.pending()).toBe(false);
   });
 });

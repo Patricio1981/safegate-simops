@@ -70,6 +70,7 @@ export function useIssuePermitController() {
       () => {
         // Keep the on-screen selection; it is also submitted on Save / Approve.
       },
+      { debounceMs: 450 },
     ),
   );
 
