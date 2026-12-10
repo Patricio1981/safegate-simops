@@ -97,12 +97,18 @@ export function fireWatchTailView(permit: PermitRecord): PermitRecord | null {
 }
 
 /**
- * F-13 / F-02 (v3.9.0): an ISSUED permit that was revoked back to PENDING (gas, Emergency Stop,
+ * F-13 / F-02 (v3.9.0): an ISSUED permit revoked back to PENDING after its window opened (gas, Emergency Stop,
  * configuration change) may still have people and equipment in the zone. SafeGate rule: it
  * keeps holding its slot against new requests, as if issued, until it is re-issued or cancelled.
  */
 export function isRevokedHold(permit: PermitRecord): boolean {
-  return permit.status === 'PENDING' && Boolean(permit.revokedAt);
+  if (permit.status !== 'PENDING' || !permit.revokedAt) return false;
+  // Revoked before its window opened: no work ran under it, so it holds nothing. Unreadable
+  // times: hold (fail closed).
+  const revokedMs = parseIsoTimestampMs(permit.revokedAt);
+  const startMs = parseIsoTimestampMs(permit.startTime);
+  if (revokedMs === null || startMs === null) return true;
+  return revokedMs >= startMs;
 }
 
 type NeighborKind = 'SELF' | 'TAIL' | 'REVOKED_HOLD';

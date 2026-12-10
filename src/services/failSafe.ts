@@ -3,6 +3,7 @@ import {
   evaluatePermit,
   FacilityConfig,
   isPermitEffectivelyExpired,
+  isRevokedHold,
   PermitRecord,
   resolveProfile,
 } from '../core';
@@ -24,6 +25,21 @@ export function hasAuthenticatedSupervisor(permit: PermitRecord): boolean {
     permit.supervisorSignOff &&
       permit.supervisorAccountId &&
       permit.supervisorAccountId.trim().length > 0,
+  );
+}
+
+/**
+ * Second review NEW-HIGH-1 (v3.9.0): once the window of an ISSUED permit (or of one revoked after
+ * its window opened) has started, people may be in the zone. Moving its zone, window or hazards
+ * would free the slot they are in, so scope changes are refused: close or cancel the permit and
+ * request a new one. Unreadable start time: refuse (fail closed).
+ */
+export function assertScopeChangeAllowed(existing: PermitRecord, nowMs: number): void {
+  if (existing.status !== 'ISSUED' && !isRevokedHold(existing)) return;
+  const startMs = Date.parse(existing.startTime);
+  if (!Number.isNaN(startMs) && startMs > nowMs) return;
+  throw new Error(
+    `Permit ${existing.issueKey} has started (window opened at ${existing.startTime.slice(0, 16).replace('T', ' ')} UTC), so its zone, window and hazards can no longer be changed: people may still be in the zone. Close it (work completed) or Revoke / Cancel it, then request a new permit for the new scope.`,
   );
 }
 

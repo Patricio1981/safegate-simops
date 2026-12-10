@@ -467,10 +467,12 @@ export function evaluateGasReadings(
   const voidBeforeMs = options.voidBeforeMs ?? null;
   const allReadings = permit.gasReadings ?? [];
   // A reading with an unreadable time cannot be trusted: it is ignored (fail closed).
-  const usable = allReadings.filter((r) => {
-    const t = Date.parse(r.takenAt);
-    return !Number.isNaN(t) && (voidBeforeMs === null || t >= voidBeforeMs);
-  });
+  const parsed = allReadings.filter((r) => !Number.isNaN(Date.parse(r.takenAt)));
+  // Tests taken before the last Emergency Stop cannot clear anything (they are void), but a bad
+  // one still counts as an alarm until a newer passing test clears it.
+  const usable = parsed.filter(
+    (r) => voidBeforeMs === null || Date.parse(r.takenAt) >= voidBeforeMs,
+  );
   const voidedReadings = allReadings.length - usable.length;
   // F-01 (v3.9.0): a bad reading counts until a passing test clears it. A passing test clears it
   // only if it was both taken and recorded after the bad one, so a bad reading entered late with
@@ -480,12 +482,12 @@ export function evaluateGasReadings(
     const t = Date.parse(r.recordedAt);
     return Number.isNaN(t) ? fallback : t;
   };
-  const failing = usable.filter((r) =>
+  const failing = parsed.filter((r) =>
     checkReading(r, permit.hazards, profile).some((c) => !c.pass),
   );
   const uncleared = failing.filter(
     (bad) =>
-      !usable.some(
+      !parsed.some(
         (good) =>
           !failing.includes(good) &&
           Date.parse(good.takenAt) > Date.parse(bad.takenAt) &&

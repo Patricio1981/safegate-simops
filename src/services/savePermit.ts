@@ -6,7 +6,11 @@ import { boundedString } from './governance';
 import { buildIssueState, resyncAffectedNeighbors } from './issueState';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { isWorkActiveInJira } from './jiraStatus';
-import { AUTHENTICATED_SUPERVISOR_REASON, hasAuthenticatedSupervisor } from './failSafe';
+import {
+  assertScopeChangeAllowed,
+  AUTHENTICATED_SUPERVISOR_REASON,
+  hasAuthenticatedSupervisor,
+} from './failSafe';
 import { assertIssueEditAccess } from './permissions';
 import { IssuePermitState, SavePermitParamsInput, ServiceDeps } from './serviceTypes';
 import {
@@ -86,6 +90,8 @@ export async function savePermitParameters(
     existing.startTime !== input.startTime ||
     existing.endTime !== input.endTime ||
     existing.hazards.slice().sort().join(',') !== input.hazards.slice().sort().join(',');
+
+  if (existing && scopeChanged) assertScopeChangeAllowed(existing, now.getTime());
 
   // F-19: a new or changed window that has already ended can never be issued; say so at save
   // time instead of letting the approver complete the checklist first. Saving other fields of an

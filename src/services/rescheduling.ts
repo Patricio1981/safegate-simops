@@ -4,6 +4,7 @@ import { sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
 import { buildIssueState, resyncAffectedNeighbors } from './issueState';
 import { forgeJiraSyncAdapter, formatCommentWindow, resolveActorDisplayLabel } from './jiraSync';
+import { assertScopeChangeAllowed } from './failSafe';
 import { assertIssueEditAccess } from './permissions';
 import { ApplySafeWindowInput, IssuePermitState, ServiceDeps } from './serviceTypes';
 import {
@@ -87,6 +88,8 @@ export async function applySafeWindow(
     };
   }
 
+  assertScopeChangeAllowed(existing, now.getTime());
+
   const rescheduleActorId = sanitizeActorAccountId(input.actorAccountId);
   const resolvedActor = await resolveActorDisplayLabel({
     actorAccountId: rescheduleActorId,
@@ -114,6 +117,9 @@ export async function applySafeWindow(
     completedChecklistIds: [],
     supervisorSignOff: false,
     supervisorName: undefined,
+    supervisorAccountId: undefined,
+    supervisorSignedAt: undefined,
+    supervisorSelfOverride: undefined,
     issuedBy: undefined,
     mitigationNotes: '',
     lastScopeEditedByAccountId: rescheduleActorId || existing.lastScopeEditedByAccountId,

@@ -455,3 +455,49 @@ describe('Review MEDIUM-2: a bad gas reading entered late with an earlier test t
     expect(ev.latest?.id).toBe('g2');
   });
 });
+
+describe('Second review: revocations before the window opened hold nothing; pre-stop bad tests still alarm', () => {
+  it('a permit revoked before its start (e.g. Emergency Stop hours ahead) does not hold its slot', () => {
+    const early = permit({ issueKey: 'HW-7', status: 'PENDING', revokedAt: '2026-12-10T10:00:00.000Z' });
+    const cs = permit({
+      issueKey: 'CS-7',
+      hazards: ['CONFINED_SPACE'],
+      startTime: '2026-12-10T14:30:00.000Z',
+      endTime: '2026-12-10T15:00:00.000Z',
+    });
+    const result = evaluatePermit(cs, [early, cs], DC, { bufferMinutes: 30 });
+    expect(result.conflicts.filter((c) => c.conflictingIssueKey === 'HW-7')).toHaveLength(0);
+    expect(result.advisories?.[0]?.conflictingIssueKey).toBe('HW-7');
+  });
+
+  it('a bad test taken before the Emergency Stop still raises the alarm; a good one is void', () => {
+    const profile = defaultProfile();
+    const bad = {
+      id: 'b',
+      takenAt: '2026-12-10T09:00:00.000Z',
+      recordedAt: '2026-12-10T09:30:00.000Z',
+      o2Pct: 16,
+      lelPct: 0,
+      h2sPpm: 0,
+      coPpm: 0,
+      detectorId: 'D1',
+      testerName: 'JP',
+    };
+    const ev = evaluateGasReadings(
+      { hazards: ['CONFINED_SPACE'], gasReadings: [bad] },
+      profile,
+      Date.parse('2026-12-10T09:40:00.000Z'),
+      { voidBeforeMs: Date.parse('2026-12-10T09:20:00.000Z') },
+    );
+    expect(ev.outOfLimits).toBe(true);
+    const good = { ...bad, id: 'g', o2Pct: 20.9 };
+    const ev2 = evaluateGasReadings(
+      { hazards: ['CONFINED_SPACE'], gasReadings: [good] },
+      profile,
+      Date.parse('2026-12-10T09:40:00.000Z'),
+      { voidBeforeMs: Date.parse('2026-12-10T09:20:00.000Z') },
+    );
+    expect(ev2.ok).toBe(false);
+    expect(ev2.latest).toBeUndefined();
+  });
+});

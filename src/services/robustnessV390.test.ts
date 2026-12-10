@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getRequiredChecklist, PermitRecord } from '../core';
 import {
   acknowledgeEmergencyStop,
+  applySafeWindow,
   approveAndIssuePermit,
   closePermit,
   createMemoryStorageAdapter,
@@ -634,5 +635,79 @@ describe('Independent review fixes (PR #15)', () => {
     const red = redactEvaluationConflicts(raw, 'SEC-2', new Set(['SEC-2']));
     expect(red.advisories?.[0]?.conflictingIssueKey).toBe(RESTRICTED_ISSUE_KEY);
     expect(JSON.stringify(red.advisories)).not.toContain('SEC-1');
+  });
+});
+
+describe('Second review fixes (PR #15)', () => {
+  const base = { issueKey: 'ROB-20', projectKey: P, actorAccountId: 'u-req' };
+
+  it('NEW-HIGH-1: a started ISSUED permit cannot move its window (the slot stays held)', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-20' }), h.storage);
+    await expect(
+      savePermitParameters(
+        {
+          ...base,
+          zoneId: 'DC_UPS_ROOM',
+          hazards: ['CONFINED_SPACE'],
+          startTime: '2026-12-11T13:30:00.000Z',
+          endTime: '2026-12-11T16:00:00.000Z',
+        },
+        h.deps,
+      ),
+    ).rejects.toThrow(/has started/);
+    expect((await stored(h.storage, 'ROB-20')).status).toBe('ISSUED');
+  });
+
+  it('NEW-HIGH-1: a started ISSUED permit cannot change zone or drop a hazard', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-20', hazards: ['CONFINED_SPACE', 'HOT_WORK'] }),
+      h.storage,
+    );
+    const p = await stored(h.storage, 'ROB-20');
+    await expect(
+      savePermitParameters(
+        { ...base, zoneId: 'DC_HALL_B', hazards: p.hazards, startTime: p.startTime, endTime: p.endTime },
+        h.deps,
+      ),
+    ).rejects.toThrow(/has started/);
+    await expect(
+      savePermitParameters(
+        { ...base, zoneId: p.zoneId, hazards: ['CONFINED_SPACE'], startTime: p.startTime, endTime: p.endTime },
+        h.deps,
+      ),
+    ).rejects.toThrow(/has started/);
+  });
+
+  it('NEW-HIGH-1: a permit revoked after its start cannot be rescheduled either', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-20', status: 'PENDING', issuedBy: undefined, revokedAt: '2026-12-10T13:45:00.000Z' }),
+      h.storage,
+    );
+    await expect(
+      applySafeWindow(
+        { ...base, startTime: '2026-12-11T10:00:00.000Z', endTime: '2026-12-11T12:00:00.000Z' },
+        h.deps,
+      ),
+    ).rejects.toThrow(/has started/);
+  });
+
+  it('an ISSUED permit that has not started yet can still be rescheduled (and drops to PENDING)', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-20', startTime: '2026-12-10T15:00:00.000Z', endTime: '2026-12-10T16:00:00.000Z' }),
+      h.storage,
+    );
+    const p = await stored(h.storage, 'ROB-20');
+    const saved = await savePermitParameters(
+      { ...base, zoneId: p.zoneId, hazards: p.hazards, startTime: '2026-12-10T17:00:00.000Z', endTime: '2026-12-10T18:00:00.000Z' },
+      h.deps,
+    );
+    expect(saved.permit?.status).toBe('PENDING');
   });
 });

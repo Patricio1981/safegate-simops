@@ -73,7 +73,7 @@ export const DEMO_BLUEPRINTS: Record<BuiltInFacilityPresetId, DemoPermitBlueprin
     {
       summary: '[PTW] Switchgear Busbar Torque & Insulation Testing (LOTO)',
       description:
-        'De-energized substation busbar torque verification and insulation resistance testing in Zone C adjacent to Zone B purge (RESTRICTED — requires continuous gas monitoring & named supervisor sign-off).',
+        'De-energized substation busbar torque verification and insulation resistance testing in Zone C adjacent to Zone B purge (RESTRICTED — requires continuous gas monitoring & Shift Supervisor sign-off in Jira).',
       zoneId: 'ZONE_C',
       hazards: ['ELECTRICAL_LOTO'],
       offsetStartHours: 0.5,
