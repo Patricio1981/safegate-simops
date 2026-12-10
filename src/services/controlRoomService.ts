@@ -273,7 +273,7 @@ export async function getControlRoomState(
       prohibitedCollisions: briefing.prohibitedPairsCount,
       restrictedGates: briefing.restrictedPairsCount,
       expiringSoon: briefing.expiringWithinTwoHours.length,
-      pendingHandBack: pendingHandBackKeys.length,
+      pendingHandBack: pendingHandBackNotAlerted,
       governanceAlerts: governanceAlerts.length + pendingHandBackNotAlerted,
     },
   };

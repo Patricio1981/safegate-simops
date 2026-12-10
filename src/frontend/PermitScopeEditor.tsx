@@ -19,6 +19,7 @@ import {
 import type { HazardClass } from '../core';
 import { ALL_HAZARD_OPTIONS, cardStyle } from './constants';
 import { willRevokeIssuedPermit } from './savePayload';
+import { isEndedWindowSaveBlocked } from './panelStatus';
 import {
   buildUtcWindow,
   formatLocalWindowPreview,
@@ -101,11 +102,21 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   // F-19: a window that has already ended can never be issued; block Save and say why now,
   // not after the approver has completed the checklist.
+  // Review R7: block only where the server would refuse (new, changed or closed scope).
   const windowAlreadyEnded =
     previewWindow.valid &&
     !previewWindow.sameStartAndEnd &&
     Boolean(values.workDate) &&
-    Date.parse(previewWindow.endTime) <= Date.now();
+    isEndedWindowSaveBlocked(
+      currentPermit ?? null,
+      {
+        zoneId: values.zoneId,
+        hazards: values.hazards,
+        startTime: previewWindow.startTime,
+        endTime: previewWindow.endTime,
+      },
+      Date.now(),
+    );
   const teamRef = useRef(values.team);
 
   useEffect(() => {

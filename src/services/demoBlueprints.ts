@@ -24,6 +24,7 @@ import {
   appendConfigAuditEntry,
   forgeKvsAdapter,
   getProjectSettings,
+  getEmergencyStopState,
   listProjectPermits,
   replaceProjectPermits,
   saveProjectSettings,
@@ -259,6 +260,14 @@ export async function seedDemoFacility(
     );
   }
   const builtInPresetId: BuiltInFacilityPresetId = input.presetId;
+
+  // Review R2: the seeder creates ISSUED permits; never do that while all work is stopped.
+  const emergencyStop = await getEmergencyStopState(normalizedProjectKey, storage);
+  if (emergencyStop?.active) {
+    throw new Error(
+      'Emergency Stop is active. Acknowledge it in the Control Room before loading demo data.',
+    );
+  }
 
   // Server-side protection: never wipe real non-demo active permits with the demo seeder
   const existingPermits = await listProjectPermits(normalizedProjectKey, storage);

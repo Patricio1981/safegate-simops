@@ -69,3 +69,43 @@ export function buildPanelBadges(
 export function canEditPermitScope(permit: Pick<PermitRecord, 'status'> | null | undefined): boolean {
   return Boolean(permit) && permit?.status !== 'CANCELLED' && permit?.status !== 'EXPIRED';
 }
+
+type ScopeFields = Pick<PermitRecord, 'zoneId' | 'hazards' | 'startTime' | 'endTime'>;
+
+function sameScope(a: ScopeFields, b: ScopeFields): boolean {
+  return (
+    a.zoneId === b.zoneId &&
+    a.startTime === b.startTime &&
+    a.endTime === b.endTime &&
+    a.hazards.slice().sort().join(',') === b.hazards.slice().sort().join(',')
+  );
+}
+
+/**
+ * Review R7: the panel blocks Save for a window that already ended only where the server would
+ * refuse it (F-19): a new permit, a changed scope, or a closed/expired permit being re-opened.
+ * Saving other fields of an unchanged scope stays possible.
+ */
+export function isEndedWindowSaveBlocked(
+  current: (ScopeFields & { status: string }) | null | undefined,
+  proposed: ScopeFields,
+  nowMs: number,
+): boolean {
+  const endMs = Date.parse(proposed.endTime);
+  if (Number.isNaN(endMs) || endMs > nowMs) return false;
+  if (!current) return true;
+  if (current.status === 'CANCELLED' || current.status === 'EXPIRED') return true;
+  return !sameScope(current, proposed);
+}
+
+const refreshedAfterLabelFix = new Set<string>();
+
+/**
+ * Review R6: after a load that corrected stale labels the issue view is refreshed once per issue
+ * per panel session, so a label write that keeps failing can never cause a refresh loop.
+ */
+export function shouldRefreshAfterLabelFix(issueKey: string): boolean {
+  if (refreshedAfterLabelFix.has(issueKey)) return false;
+  refreshedAfterLabelFix.add(issueKey);
+  return true;
+}

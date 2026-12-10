@@ -79,6 +79,26 @@ export function createMemoryStorageAdapter(): StorageAdapter {
   };
 }
 
+/**
+ * Review R3: registry of projects that hold SafeGate data, so background jobs find every project
+ * with one read instead of scanning (and being capped by) every stored permit key.
+ */
+const PROJECT_REGISTRY_KEY = 'safegate:projects';
+
+async function registerProject(normalizedProjectKey: string, storage: StorageAdapter): Promise<void> {
+  const current = (await storage.get<string[]>(PROJECT_REGISTRY_KEY)) ?? [];
+  if (Array.isArray(current) && current.includes(normalizedProjectKey)) return;
+  const next = Array.from(new Set([...(Array.isArray(current) ? current : []), normalizedProjectKey])).sort();
+  await storage.set(PROJECT_REGISTRY_KEY, next);
+}
+
+export async function listRegisteredProjects(
+  storage: StorageAdapter = forgeKvsAdapter,
+): Promise<string[]> {
+  const current = await storage.get<string[]>(PROJECT_REGISTRY_KEY);
+  return Array.isArray(current) ? current.filter((k) => typeof k === 'string') : [];
+}
+
 function normalizeProjectKey(projectKey: string): string {
   const cleaned = projectKey.trim().toUpperCase();
   if (!cleaned || !/^[A-Z0-9_]+$/.test(cleaned)) {
@@ -177,6 +197,7 @@ export async function saveProjectSettings(
   } = {},
 ): Promise<ProjectFacilitySettings> {
   const normalized = normalizeProjectKey(projectKey);
+  await registerProject(normalized, storage);
   const previous = await storage.get<ProjectFacilitySettings>(settingsKey(normalized));
   const parameterOverrides = normalizeParameterOverrides(
     options.parameterOverrides !== undefined
@@ -252,6 +273,7 @@ export async function upsertProjectPermit(
   storage: StorageAdapter = forgeKvsAdapter,
 ): Promise<PermitRecord[]> {
   const normalizedProject = normalizeProjectKey(projectKey);
+  await registerProject(normalizedProject, storage);
   const normalizedKey = permit.issueKey.trim().toUpperCase();
   const record: PermitRecord = {
     ...permit,
@@ -409,6 +431,7 @@ export async function replaceProjectPermits(
   storage: StorageAdapter = forgeKvsAdapter,
 ): Promise<PermitRecord[]> {
   const normalizedProject = normalizeProjectKey(projectKey);
+  await registerProject(normalizedProject, storage);
   const normalized = permits.map((permit) => {
     const key = permit.issueKey.trim().toUpperCase();
     return { ...permit, id: key, issueKey: key };

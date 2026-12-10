@@ -101,7 +101,7 @@ export interface ControlRoomKpis {
   issuedPermits: number;
   /** PENDING permits whose window has not ended (not yet authorized work). */
   pendingPermits: number;
-  /** ISSUED permits whose window ended without hand-back (work must stop / be closed out). */
+  /** ISSUED permits whose window ended without hand-back and that are not already listed as a governance alert (work must stop / be closed out). */
   pendingHandBack: number;
   prohibitedCollisions: number;
   restrictedGates: number;

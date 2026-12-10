@@ -17,6 +17,9 @@ import {
   getIssuePermitState,
   listConfigAuditEntries,
   listProjectPermits,
+  listRegisteredProjects,
+  saveChecklistProgress,
+  saveEmergencyStopState,
   savePermitParameters,
   saveProjectSettings,
   seedDemoFacility,
@@ -24,6 +27,8 @@ import {
   upsertProjectPermit,
 } from './index';
 import type { JiraSyncAdapter } from './jiraSync';
+import type { EmergencyStopState } from './storage';
+import { isEndedWindowSaveBlocked, shouldRefreshAfterLabelFix } from '../frontend/panelStatus';
 import { reconcileExpiredPermitLabels } from './labelReconciler';
 import { buildSaveFeedback } from '../frontend/savePayload';
 import { buildPanelBadges, canEditPermitScope } from '../frontend/panelStatus';
@@ -374,3 +379,96 @@ describe('F-22 demo seeder guard and audit noise', () => {
   });
 });
 
+
+describe('v3.9.0 review fixes (PR #14)', () => {
+  it('R1: a queued checklist save from the old scope does not re-tick a re-scoped permit', async () => {
+    const storage = createMemoryStorageAdapter();
+    await saveProjectSettings('ASPC', 'DATA_CENTER', 30, storage);
+    const deps = { storage, jira: createNoopJiraSyncAdapter(), now };
+    const oldScope = { zoneId: 'DC_HALL_A', hazards: ['ELECTRICAL_LOTO'] as PermitRecord['hazards'], startTime: '2026-12-10T10:00:00.000Z', endTime: '2026-12-10T12:00:00.000Z' };
+    await savePermitParameters({ issueKey: 'ASPC-2', projectKey: 'ASPC', ...oldScope }, deps);
+    const ids = getRequiredChecklist(['ELECTRICAL_LOTO']).map((c) => c.id);
+    await saveChecklistProgress({ issueKey: 'ASPC-2', projectKey: 'ASPC', completedChecklistIds: ids, baseScope: oldScope }, deps);
+    await savePermitParameters({ issueKey: 'ASPC-2', projectKey: 'ASPC', ...oldScope, startTime: '2026-12-10T13:00:00.000Z', endTime: '2026-12-10T15:00:00.000Z', baseScope: oldScope }, deps);
+    // The queued tick request arrives after the scope change, still carrying the old scope.
+    await saveChecklistProgress({ issueKey: 'ASPC-2', projectKey: 'ASPC', completedChecklistIds: ids, baseScope: oldScope }, deps);
+    const stored = (await listProjectPermits('ASPC', storage)).find((p) => p.issueKey === 'ASPC-2');
+    expect(stored?.completedChecklistIds).toEqual([]);
+  });
+
+  it('R1: the saver can drop a queued value and ignore the in-flight answer', async () => {
+    const applied: number[] = [];
+    let release: () => void = () => undefined;
+    const saver = createLatestWinsSaver<number, number>(
+      (v) => new Promise((resolve) => { release = () => resolve(v); }),
+      (r) => applied.push(r),
+    );
+    saver.push(1);
+    saver.push(2);
+    saver.cancel();
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(applied).toEqual([]);
+    expect(saver.pending()).toBe(false);
+  });
+
+  it('R2: the demo seeder refuses to run while an Emergency Stop is active', async () => {
+    const storage = createMemoryStorageAdapter();
+    await saveProjectSettings('ASPC', 'DATA_CENTER', 30, storage);
+    await saveEmergencyStopState('ASPC', { active: true, triggeredAt: NOW.toISOString(), triggeredByDisplayName: 'Ada', reason: 'Gas alarm', revokedIssueKeys: [] } as unknown as EmergencyStopState, storage);
+    await expect(
+      seedDemoFacility({ projectKey: 'ASPC', presetId: 'DATA_CENTER' }, { storage, jira: createNoopJiraSyncAdapter(), now }),
+    ).rejects.toThrow(/Emergency Stop is active/);
+  });
+
+  it('R3: the reconciler finds projects through the registry and survives a failing project', async () => {
+    const storage = createMemoryStorageAdapter();
+    await saveProjectSettings('AAA', 'DATA_CENTER', 30, storage);
+    await saveProjectSettings('ZZZ', 'DATA_CENTER', 30, storage);
+    await upsertProjectPermit('AAA', permit({ issueKey: 'AAA-1', id: 'AAA-1', status: 'ISSUED', endTime: '2026-12-10T04:30:00.000Z' }), storage);
+    await upsertProjectPermit('ZZZ', permit({ issueKey: 'ZZZ-1', id: 'ZZZ-1', status: 'ISSUED', endTime: '2026-12-10T04:30:00.000Z' }), storage);
+    expect((await listRegisteredProjects(storage)).sort()).toEqual(['AAA', 'ZZZ']);
+    const { jira } = trackingJira({ 'AAA-1': ['ptw-issued'], 'ZZZ-1': ['ptw-issued'] });
+    const failing: JiraSyncAdapter = {
+      ...jira,
+      async reconcileManagedLabels(issueKey, desired) {
+        if (issueKey === 'AAA-1') throw new Error('boom');
+        return jira.reconcileManagedLabels!(issueKey, desired);
+      },
+    };
+    const result = await reconcileExpiredPermitLabels({ storage, jira: failing, now });
+    expect(result.updated).toEqual(['ZZZ-1']);
+    expect(result.failed).toEqual(['AAA-1']);
+  });
+
+  it('R5: hand-back count in the KPI text excludes permits already listed as alerts', async () => {
+    const storage = createMemoryStorageAdapter();
+    await saveProjectSettings('ASPC', 'DATA_CENTER', 30, storage);
+    await upsertProjectPermit('ASPC', permit({ issueKey: 'ASPC-3', id: 'ASPC-3', status: 'ISSUED', endTime: '2026-12-10T04:30:00.000Z' }), storage);
+    const base = createNoopJiraSyncAdapter();
+    const jira: JiraSyncAdapter = {
+      ...base,
+      async fetchIssuesStatusMap() {
+        return { 'ASPC-3': { statusName: 'In Progress', statusCategoryKey: 'indeterminate' } };
+      },
+    };
+    const state = await getControlRoomState({ projectKey: 'ASPC' }, { storage, jira, now });
+    expect(state.governanceAlerts.map((a) => a.issueKey)).toContain('ASPC-3');
+    expect(state.kpis.governanceAlerts).toBe(state.governanceAlerts.length);
+    expect(state.kpis.pendingHandBack).toBe(0);
+  });
+
+  it('R7: an unchanged scope whose window ended can still be saved from the panel', () => {
+    const current = { status: 'PENDING', zoneId: 'Z', hazards: ['HOT_WORK'] as PermitRecord['hazards'], startTime: '2025-01-15T10:00:00.000Z', endTime: '2025-01-15T12:00:00.000Z' };
+    expect(isEndedWindowSaveBlocked(current, { ...current }, NOW.getTime())).toBe(false);
+    expect(isEndedWindowSaveBlocked(current, { ...current, startTime: '2025-01-16T10:00:00.000Z', endTime: '2025-01-16T12:00:00.000Z' }, NOW.getTime())).toBe(true);
+    expect(isEndedWindowSaveBlocked(null, current, NOW.getTime())).toBe(true);
+    expect(isEndedWindowSaveBlocked({ ...current, status: 'CANCELLED' }, current, NOW.getTime())).toBe(true);
+  });
+
+  it('R6: the issue view is refreshed at most once per issue after a label fix', () => {
+    expect(shouldRefreshAfterLabelFix('ASPC-3')).toBe(true);
+    expect(shouldRefreshAfterLabelFix('ASPC-3')).toBe(false);
+    expect(shouldRefreshAfterLabelFix('ASPC-4')).toBe(true);
+  });
+});

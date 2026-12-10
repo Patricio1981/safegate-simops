@@ -31,7 +31,7 @@
 4. Click **Load Data Center Demo** (primary demo preset) — requires Jira `ADMINISTER_PROJECTS`.
    - SafeGate creates 6 real Jira tickets with realistic same-zone, adjacent-zone, and vertical crane drop-zone collisions (`DC_ROOF_CHILLER` above `DC_HALL_A` & `DC_HALL_B`), plus `DC_UPS_ROOM` and `DC_GEN_YARD`. Seeded permits that are `ISSUED` or have a complete checklist carry labelled demo evidence (an in-limit atmospheric test by *SafeGate Demo Gas Tester*, a *DEMO lockbox* isolation reference, issuer *SafeGate Demo Issuing Authority*), and the seeding is recorded in the Configuration & Governance Audit Log.
    - The seeder replaces the project's stored permits. It is disabled while any real (non-demo) permit is active; close or cancel those first.
-   - You can also switch presets to **Industrial Energy & Process Plant (`ENERGY_PLANT`)** or configure the **separation buffer**: the minimum time between two incompatible permits, in either order, for every hazard pair (`30 min` floor per OSHA 29 CFR 1910.252(a)(2)(iii)(B); `60 min` is offered as an NFPA 51B reference option whose text SafeGate has not verified; up to `180 min`).
+   - You can also switch presets to **Industrial Energy & Process Plant (`ENERGY_PLANT`)** or configure the **separation buffer**: the minimum time between two incompatible permits, in either order, for every hazard pair (`30 min` is the SafeGate default buffer, informed by the OSHA 29 CFR 1910.252(a)(2)(iii)(B) 30-min fire watch; OSHA does not require a buffer between permits; `60 min` is offered as an NFPA 51B reference option whose text SafeGate has not verified; up to `180 min`).
 
 ---
 
@@ -123,7 +123,7 @@ Custom facilities support up to **16 zones**; a level with more than four zones 
 
 ## 7d. Emergency Stop (Project Admin)
 
-In the Control Room, **🛑 Emergency Stop — Revoke All Active Permits** opens a confirmation that states how many issued permits will be revoked and asks for a reason; **Confirm Emergency Stop** revokes every `ISSUED` permit in the project to `PENDING` and writes the event to the audit log. While the stop is active, the issue panel shows **EMERGENCY STOP ACTIVE — Permits cannot be issued**, no permit can be issued, and the workflow validator holds transitions. A Project Admin ends it with **Acknowledge / resume** in the Control Room (also audited); revoked permits must then be re-verified and issued again. Use it for a site alarm or evacuation; it does not replace the site's own alarm procedure.
+In the Control Room, **🛑 Emergency Stop — Revoke All Active Permits** opens a confirmation that states how many issued permits will be revoked and asks for a reason; **Confirm Emergency Stop** revokes every `ISSUED` permit in the project to `PENDING` and writes the event to the audit log. While the stop is active, the issue panel shows **EMERGENCY STOP ACTIVE — Permits cannot be issued**, no permit can be issued, and, when the SafeGate validator is attached to the workflow (§4), it holds transitions. Loading demo data is also blocked. A Project Admin ends it with **Acknowledge / resume** in the Control Room (also audited); revoked permits must then be re-verified and issued again. Use it for a site alarm or evacuation; it does not replace the site's own alarm procedure.
 
 ## 8. Known Limitations Relevant to Judges
 

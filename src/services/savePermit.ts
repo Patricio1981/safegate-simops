@@ -334,6 +334,8 @@ export async function saveChecklistProgress(
     projectKey: string;
     completedChecklistIds: string[];
     actorAccountId?: string;
+    /** Scope the panel was showing when the ticks were made (review R1). */
+    baseScope?: SavePermitParamsInput['baseScope'];
   },
   deps: ServiceDeps = {},
 ): Promise<IssuePermitState> {
@@ -363,6 +365,24 @@ export async function saveChecklistProgress(
     throw new Error(
       `Checklist progress can only be updated while permit status is PENDING (current: ${existing.status}).`,
     );
+  }
+
+  // Review R1: a tick request queued before a scope change still carries the old scope. Those
+  // ticks belong to the old scope and must not undo the checklist reset of the scope change.
+  if (input.baseScope && permitScopeKey(input.baseScope) !== permitScopeKey(existing)) {
+    return buildIssueState({
+      issueKey: normalizedIssueKey,
+      projectKey: normalizedProjectKey,
+      permit: existing,
+      allPermits: existingPermits,
+      facility,
+      settings,
+      jiraIssue,
+      jira,
+      storage,
+      actorAccountId: input.actorAccountId,
+      now,
+    });
   }
 
   const validChecklistIds = new Set(getRequiredChecklist(existing.hazards).map((item) => item.id));

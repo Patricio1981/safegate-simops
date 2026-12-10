@@ -10,6 +10,12 @@
 export interface LatestWinsSaver<T> {
   push(value: T): void;
   pending(): boolean;
+  /**
+   * Drops the queued value and ignores the answer of the request in flight (review R1: called
+   * when the permit scope changes, the panel reloads or the permit is issued, so old ticks are
+   * never re-sent or re-applied over the new state).
+   */
+  cancel(): void;
 }
 
 export function createLatestWinsSaver<T, R>(
@@ -19,15 +25,17 @@ export function createLatestWinsSaver<T, R>(
 ): LatestWinsSaver<T> {
   let inFlight = false;
   let queued: { value: T } | null = null;
+  let generation = 0;
 
   const run = (value: T): void => {
     inFlight = true;
+    const myGeneration = generation;
     send(value)
       .then((result) => {
-        if (!queued) apply(result);
+        if (!queued && myGeneration === generation) apply(result);
       })
       .catch((err) => {
-        if (onError) onError(err);
+        if (onError && myGeneration === generation) onError(err);
       })
       .finally(() => {
         inFlight = false;
@@ -49,6 +57,10 @@ export function createLatestWinsSaver<T, R>(
     },
     pending() {
       return inFlight || queued !== null;
+    },
+    cancel() {
+      queued = null;
+      generation += 1;
     },
   };
 }
