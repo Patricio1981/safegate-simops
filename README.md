@@ -14,9 +14,16 @@ During **hyperscale data center construction, commissioning, and critical facili
 
 Every Jira ticket looks completely valid in isolation. Together, they create a severe simultaneous operations (**SIMOPS**) collision.
 
-**SafeGate SIMOPS** brings **deterministic 3D spatial-temporal SIMOPS coordination, server-side workflow safety gates, Four-Eyes separation of duties, 1-click safe-window rescheduling, and read-only Atlassian MCP pre-flight checks natively inside Jira Cloud** — with **zero manual Jira setup**, **\$0 LLM cost**, and full **Runs on Atlassian** eligibility.
+**SafeGate SIMOPS** brings **deterministic 3D spatial-temporal SIMOPS coordination, server-side workflow safety gates, Four-Eyes separation of duties, 1-click safe-window rescheduling, and read-only Atlassian MCP pre-flight checks natively inside Jira Cloud** — with **zero manual Jira setup**, **$0 LLM cost**, and full **Runs on Atlassian** eligibility.
 
 > **Scope & Positioning:** SafeGate SIMOPS is a **pre-permit SIMOPS coordination and safety verification layer** for planning and execution teams working in Jira/JSM. It **complements, and never replaces**, certified site e-PTW/LOTO software, physical isolation certificates, or on-site atmospheric gas testing.
+
+### Quick Start for Judges (2 Minutes)
+1. **Install** via the Forge Distribution Link into any Jira Software or Jira Service Management Cloud site (use a **company-managed** project if you also want to test the hard workflow validator).
+2. **Open the Control Room** (3D facility map, Zone × Time matrix, Emergency Stop, Audit Log, Demo Seeder): in your project's left sidebar or top navigation bar, click **SafeGate Control Room**. If not pinned yet, click **`+` (Add to navigation) → Apps → SafeGate Control Room** (or **More → SafeGate Control Room**).
+3. **Load Demo Data:** as a Project Administrator, click **Load Data Center Demo** to create 6 real Jira tickets with live same-zone, adjacent, and vertical crane drop-zone collisions.
+4. **Open any ticket → SafeGate SIMOPS panel:** click **Apps (`⬡`) → SafeGate SIMOPS** under the issue title to inspect collisions, click **Apply Safe Window**, complete pre-work checklists/evidence, and test Four-Eyes approval.
+5. *(Optional — Hard Transition Blocking & MCP)* Attach **SafeGate SIMOPS Safety Gate** to your `In Progress` workflow transition and enable external MCP tools in `admin.atlassian.com` — see **[`docs/INSTALL.md`](docs/INSTALL.md)** for step-by-step instructions.
 
 ### Why Not Native Jira / JSM Change Calendar or Standalone Enterprise PTW?
 
@@ -55,7 +62,7 @@ No LLM ever decides whether a permit is safe. Every safety verdict is computed d
   - **Admin-Gated Config, Start-Window Policy, Audit Log & 1-Click Demo Seeder:** Requires `ADMINISTER_PROJECTS`, exposes a read-only **Configuration & Governance Audit Log** in Control Room (only real changes are logged), enforces mandatory justification reasons for Four-Eyes overrides, and enforces server-side `confirmReplace=true`. The seeder is disabled while real (non-demo) permits are active, and every seed is written to the audit log. Seeded permits carry clearly labelled demo evidence (atmospheric test, isolation reference, demo issuer) so no seeded `ISSUED` permit skips a gate a real one must pass.
 - **`jira:workflowValidator` (Live Server-Side KVS Gate):** Reads authoritative permit state directly from Forge KVS (immune to manual Jira Issue Property tampering), re-evaluates SIMOPS collisions, verifies `ISSUED` status, checks live UTC expiration (`now >= endTime`), enforces Shift Supervisor sign-off on `RESTRICTED` permits (a different Jira user who signs off in their own session; a typed name is not accepted), blocks a start whose latest gas test is out of limits or older than the profile's validity (at most 60 min, SafeGate rule), and optionally blocks early transitions before `startTime` when **Start-Window Policy** is set to `Strict` (`15 min` or `30 min` grace; default `Flexible` allows staging while surfacing an early-start Governance Alert; SafeGate rule since v3.9.0: an early start is allowed only if the zone is free from now until the window opens, otherwise wait for the window).
 
-### 3. Evidence on the Permit (v3.7.0)
+### 3. Evidence on the Permit
 - **Atmospheric test record:** Hot work and confined-space permits cannot be issued without a recent reading of O2, LEL, H2S and CO, entered in the order the OSHA confined-space rule asks for (oxygen, flammables, toxics; 29 CFR 1910.146(d)(5)(iii)), with detector ID, tester name or initials and test time on every reading (1910.146(f)(10)).
 - **US reference parameter profile:** Every gas limit shows its public source (OSHA 1910.146(b), OSHA Table Z-2, NIOSH Pocket Guide) or the label "SafeGate default" where no public number exists. A Project Admin can make a value stricter, never looser than the floor; the server rejects looser values and every change is written to the audit log. This is a profile based on public OSHA/NIOSH/NRC text, not a compliance claim.
 - **Isolation / LOTO reference:** LOTO, line-break and confined-space permits carry the lockbox, isolation certificate or tag numbers before issue.
@@ -74,7 +81,7 @@ External MCP clients (Claude Desktop, Claude Code, Cursor, Rovo Studio) connect 
 ## Security, Privacy & Cost Posture
 - **Runs on Atlassian Eligible:** Zero external network egress, zero third-party databases, 100% Forge-hosted (`nodejs24.x`, `arm64`, 256 MB).
 - **Minimal Scopes:** `read:jira-work`, `read:jira-user`, `write:jira-work`, `storage:app`.
-- **Zero Paid Forge LLM Usage:** `@forge/llm` is never imported or invoked (\$0 runtime LLM cost).
+- **Zero Paid Forge LLM Usage:** `@forge/llm` is never imported or invoked ($0 runtime LLM cost).
 - **Authoritative State:** All safety verdicts, Four-Eyes checks, and workflow validations read Forge KVS server-side; the `safegate.simops` Jira Issue Property is a read-only projection reconciled on load and never trusted as a gate.
 
 ---
@@ -83,6 +90,7 @@ External MCP clients (Claude Desktop, Claude Code, Cursor, Rovo Studio) connect 
 - **Permit required by default (v3.9.0):** `jira:workflowValidator` blocks a Jira issue with no SafeGate permit from moving to *In Progress*. A Project Admin can turn this off in the Control Room ("Permit required before work starts") only with a written reason, recorded in the Audit Log. Shared projects that mix PTW and non-PTW tickets should attach the validator to a dedicated Permit-to-Work issue type/workflow.
 - **Spatial Propagation:** Conflicts are evaluated for the same zone, direct horizontal adjacency and direct vertical above/below relations. One exception (v3.9.0, SafeGate rule): an overhead crane's drop zone reaches every level below it. Multi-hop blast/dispersion modeling is out of scope.
 - **Preset Zone Rules & Two-Step Restriction Removal:** Intrinsic zone restrictions are modeled for `DATA_CENTER` (`DC_HALL_A`, `DC_HALL_B`, `DC_UPS_ROOM`, `DC_GEN_YARD`) and `ENERGY_PLANT` (`ZONE_C`, `ZONE_E`). In `CUSTOM` mode, removing an intrinsic restriction on an existing zone, or deleting a zone that carries one, requires explicit confirmation (Project Admin only, and the removals are recorded in `config_audit`). A first custom layout that shares no zone with the preset is a new design, not a deletion, so it needs no confirmation.
+- **Issuing Authority Role & Audit Trail Model:** Four-Eyes Separation of Duties guarantees that the Issuing Authority is a different Jira user from the requester, any prior scope editor, and the Shift Supervisor, and verifies Jira `EDIT_ISSUES` project permission; role- or competency-based restrictions on who may issue permits are delegated to Jira Project Permissions. Permit lifecycle events (`ISSUED`, `REVOKED`, `CANCELLED`, `BLOCKED`) are written as Jira audit comments alongside authoritative permit state in Forge KVS, while governance events (configuration changes, parameter profile edits, Emergency Stop activation/resumption, Four-Eyes admin overrides, and demo seeding) are recorded in a read-only Configuration & Governance Audit Log stored in Forge KVS and exportable as CSV from the Control Room.
 - **Decision-Support Boundary:** SafeGate SIMOPS complements, and never replaces, certified site e-PTW/LOTO systems, physical isolation certificates, or on-site atmospheric gas testing.
 
 ---
@@ -96,7 +104,7 @@ npm --prefix static/control-room install
 
 npm run typecheck                              # TypeScript strict check (0 errors)
 npm run lint                                   # ESLint TypeScript/React check (0 errors)
-RUN_HELDOUT=1 npm test                         # Full test suite (unit + 40 eval scenarios)
+RUN_HELDOUT=1 npm test                         # Full test suite (31 suites, 401 tests incl. 40 eval scenarios)
 npm run build:control-room                     # Build Custom UI React Control Room bundle
 forge lint                                     # Forge 16 manifest & code validation
 ```

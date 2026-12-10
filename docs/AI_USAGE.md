@@ -11,7 +11,7 @@ In industrial safety and Permit-to-Work (PTW) operations, **probabilistic models
 | Layer | Technology | Role & Guardrails |
 |---|---|---|
 | **Safety Engine (`src/core/`)** | **100% Deterministic Pure TypeScript** | Computes every `PROHIBITED` / `RESTRICTED` / `CLEAR` / `INCOMPLETE` verdict, 3D spatial relation (`SAME_ZONE`, `ADJACENT_ZONE`, `VERTICAL_ABOVE`, `VERTICAL_BELOW`), intra-permit mutual hazard check, 30/60-min safety buffer, mandatory checklists, and `findNextSafeWindow` slots. **Zero LLM calls.** |
-| **Paid Forge LLM (`@forge/llm`)** | **Not Used (\$0)** | `@forge/llm` is never imported, configured, or called anywhere in the repository. |
+| **Paid Forge LLM (`@forge/llm`)** | **Not Used ($0)** | `@forge/llm` is never imported, configured, or called anywhere in the repository. |
 | **External MCP (`rovo:mcp`)** | **Atlassian MCP (`GET` Read-Only)** | Exposes strictly 3 read-only deterministic tools (`check-permit-safety`, `find-safe-window`, `get-site-safety-briefing`) to external MCP clients via [`SKILL.md`](../SKILL.md). External clients **cannot create, modify, or issue permits**. |
 | **Authorization Layer (`src/services/`)** | **Fail-Closed Jira `mypermissions`** | Every resolver and MCP action verifies caller `BROWSE_PROJECTS` / `EDIT_ISSUES` / `ADMINISTER_PROJECTS` permissions and **Issue Security Levels** via `api.asUser()` before reading or mutating Forge KVS, and derives audit actor identity strictly from `req.context.accountId`. |
 

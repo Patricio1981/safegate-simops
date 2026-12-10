@@ -1,6 +1,6 @@
 # SafeGate SIMOPS (`v3.9.0`) — Judge Installation & Verification Guide
 
-> Screen and button names in this guide were checked on a Jira Cloud site in December 2026. That site's interface is in Spanish, so the Spanish label as seen is given next to the English description; the English wording on your site may differ slightly.
+> Screen and button names in this guide were verified on Jira Cloud in December 2026. Minor label variations may appear depending on your Jira Cloud navigation layout.
 
 **SafeGate SIMOPS** is a zero-config Atlassian Forge app for **Pre-Permit SIMOPS Coordination & Safety Gates** in Jira Cloud, designed for **data center construction/commissioning, critical facilities, and contractor operations** (with an additional **Industrial Energy & Process Plant** preset). It complements, and never replaces, certified site e-PTW/LOTO systems.
 
@@ -16,7 +16,7 @@
    - `write:jira-work` — sync managed labels (`simops-*`, `ptw-*`, `simops-invalidated`), structured `safegate.simops` property, and audit comments.
    - `storage:app` — store authoritative permit state, facility config, and config audit log in Forge Hosted Storage (KVS).
 4. **No manual custom fields or workflow edits are required** to test the Control Room and Issue Panel.
-   - *Empty Jira site tip — create a **company-managed** space:* the workflow validator in section 4 needs a company-managed space. When you create a space from the **Kanban** template, Jira shows the step *Select how your space is managed* (Spanish: «Selecciona cómo se administra tu espacio») with two choices side by side: team-managed («Gestionado por el equipo») on the left and company-managed («Gestionado por la empresa») on the right. Press the company-managed button («Selecciona un espacio gestionado por la empresa»). Do not take the first option by default: the management type cannot be changed later, only by creating a new space (Jira states this on the same screen). The space list then shows the type as «Software gestionado por la empresa». **Jira Service Management (JSM)** company-managed spaces are also supported for the Issue Panel, Control Room, and workflow validator.
+   - *Empty Jira site tip — create a **company-managed** project:* the workflow validator in section 4 requires a company-managed project. When creating a project from the **Kanban** template, Jira displays *Select how your project is managed* with **Team-managed** on the left and **Company-managed** on the right. Choose **Select a company-managed project** (management type cannot be changed later without creating a new project). **Jira Service Management (JSM)** company-managed projects are also supported for the Issue Panel, Control Room, and workflow validator.
 
 ---
 
@@ -56,10 +56,10 @@
 
 To enforce hard server-side transition blocking backed by Forge KVS (immune to manual Jira Issue Property tampering). Requires a **company-managed** space (see section 1) and Jira administrator rights:
 
-1. Open the space settings: in the left sidebar, next to the space name, open its **More actions** menu (`…`) and choose **Space settings** (Spanish: «Configuración del espacio»). In the settings sidebar, open **Workflows** («Flujos de trabajo») and click **Edit workflow** («Editar flujo de trabajo») on the workflow used by your work types.
-2. In the workflow editor, switch to the **Text** view («Texto») and select the transition **whose destination is your "In Progress" status**. In a Kanban space created from the template, each status has one transition that can be taken from any status, for example **`En curso (31)`: Any status → En curso** («Cualquier estado → En curso»). That is the right one: a rule on a transition runs only when an issue moves along that transition, so a rule on *Any status → In Progress* runs only when work starts. In a workflow with explicit transitions, choose **`To Do → In Progress`**; in **Jira Service Management (JSM)**, the **`Start progress`** transition.
-3. In the transition panel under **Rules** («Reglas»), press **`+`** next to **Validate details** («Validar detalles»), pick **SafeGate SIMOPS Safety Gate** in the **Add rule** dialog («Añadir regla») and confirm with **Select** («Seleccionar»). Attach it only to transitions into *In Progress*, not to transitions into other statuses (Backlog, Done, …): the validator checks the permit on the issue, not the destination, so on those transitions it would stop a ticket whose permit was revoked from being moved back or closed.
-4. Click **Update workflow** («Actualizar flujo de trabajo») to publish.
+1. Open the project settings: in the left sidebar, next to the project name, open its **More actions** menu (`…`) and choose **Project settings** (or **Space settings**). In the settings sidebar, open **Workflows** and click **Edit workflow** on the workflow used by your issue types.
+2. In the workflow editor, switch to the **Text** view and select the transition **whose destination is your "In Progress" status**. In a Kanban project created from the default template, each status has an all-status transition such as **`In Progress`: All → In Progress**. That is the right one: a rule on a transition runs only when an issue moves along that transition, so a rule on *All → In Progress* runs only when work starts. In a workflow with explicit transitions, choose **`To Do → In Progress`**; in **Jira Service Management (JSM)**, choose the **`Start progress`** transition.
+3. In the transition panel under **Rules**, click **`+`** next to **Validate details**, pick **SafeGate SIMOPS Safety Gate** in the **Add rule** dialog, and confirm with **Select**. Attach it only to transitions into *In Progress*, not to transitions into other statuses (Backlog, Done, …): the validator checks the permit on the issue, not the destination, so attaching it to other transitions would stop a ticket whose permit was revoked from being moved back or closed.
+4. Click **Update workflow** to publish.
 5. Verify:
    - A ticket with a `PENDING`, `PROHIBITED`, or expired permit is **blocked** from moving to *In Progress*.
    - A ticket with an `ISSUED`, conflict-free, non-expired permit **passes** under the default **Flexible** Start-Window Policy (while surfacing an early-start Governance Alert in the Issue Panel and Control Room if moved to *In Progress* before `startTime`).

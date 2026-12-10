@@ -10,7 +10,7 @@
 
 ## 2. Hard Constraints & Judging Guardrails
 1. **100% English** across UI, Jira demo tickets, Rovo prompts, `skill.md`, README/install guide, and YouTube demo video (< 3–5 min).
-2. **Zero Paid Forge LLM Calls:** Never import or call paid Forge LLM APIs. All safety calculations are deterministic TypeScript; natural-language reasoning runs via Rovo (`rovo:skill`) and external MCP clients (`rovo:mcp`).
+2. **Zero Paid Forge LLM Calls:** Never import or call paid Forge LLM APIs. All safety calculations are deterministic TypeScript; natural-language pre-flight workflows run via external MCP clients (`rovo:mcp` + `SKILL.md`).
 3. **Zero-Config Judge Experience:**
    - Distributable via Forge **"Start sharing your app"** installation link.
    - Stores structured permit metadata in **Forge Storage** (keyed by project/issue) while syncing human-readable labels, structured `safegate.simops` workflow properties, and audit comments to real Jira issues—requiring **zero manual Jira custom field or workflow admin setup** by judges.

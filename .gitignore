@@ -17,5 +17,8 @@ instrucciones-orquestador-*.md
 pruebas-en-vivo-*.md
 audit_bundle/
 
-# Claude/AG handoff working files (T57)
+# Claude/AG handoff & local audit working files (not part of the public product surface)
 docs/handoff/
+docs/normas/
+informe-control-robustez.md
+vision-cliente.md

@@ -50,12 +50,12 @@ Every production release follows these steps in order. Nothing is skipped becaus
 15. Non-admin: configuration controls disabled with an explanation.
 16. MCP tools: read-only, no accountIds, no expired collisions.
 
-## Walkthrough regressions (E2E 7 Dec 2026, handoff/E2E-2026-12-07.md)
+## Walkthrough regressions (E2E 7 Dec 2026)
 Each finding stays on this list so later releases cannot bring it back. E10 is open and deliberately absent until Patricio decides.
 17. E1: a double click on Save & Evaluate after a scope change keeps the checklist reset (tested: fixesV382).
 18. E2: JSM "Pending" and other waiting statuses are not "in progress" (tested: statusMappingV381).
 19. E3: a user without the Jira Administrators role sees one notice above the locked controls explaining how to unlock them (Control Room, manual).
-20. E4: a Kanban queue column such as "Selected for Development" is not "in progress", and "revoked" needs a revokedAt (manual on PNS-1 and EVSG-13 after deploy; see handoff/VERIFICACION-v3.8.1.md).
+20. E4: a Kanban queue column such as "Selected for Development" is not "in progress", and "revoked" needs a revokedAt (manual post-deploy check).
 21. E5: deleting a zone with a PROHIBITED restriction asks for "restriction removed" confirmation; a first custom layout is not treated as a deletion (tested: customFacility, fixesV382).
 22. E6: an empty end time is rejected on save and the editor never shows an invented end (tested: fixesV382).
 23. E7: a gas time later than now today is read as today; "Latest" marks the newest reading (tested: fixesV382, gasReadingForm).
