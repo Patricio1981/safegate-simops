@@ -82,6 +82,11 @@ export interface ProjectFacilitySettings {
   parameterOverrides?: Partial<Record<string, number>>;
   allowSingleUserAdminOverride?: boolean;
   startWindowPolicy?: StartWindowPolicy;
+  /**
+   * F-04 (v3.9.0): when true (the default), the workflow validator blocks a guarded transition
+   * on a ticket that has no SafeGate permit. Turning it off needs an audited justification.
+   */
+  permitRequired?: boolean;
   updatedAt: string;
 }
 
@@ -103,7 +108,16 @@ export interface PermitRecord {
   status: PermitLifecycleStatus;
   completedChecklistIds: string[];
   supervisorSignOff?: boolean;
+  /** Display name of the Shift Supervisor. Set only by the supervisor's own sign-off (v3.9.0). */
   supervisorName?: string;
+  /**
+   * F-08 (v3.9.0): the Jira user who signed off as Shift Supervisor in their own session.
+   * RESTRICTED permits need it; a typed name is not enough.
+   */
+  supervisorAccountId?: string;
+  supervisorSignedAt?: string;
+  /** The supervisor signed under the Project Admin single-user override (audited). */
+  supervisorSelfOverride?: boolean;
   requestedBy?: string;
   requestedByAccountId?: string;
   requestedByDisplayName?: string;
@@ -117,6 +131,13 @@ export interface PermitRecord {
   team?: string;
   /** Set when an ISSUED permit was revoked back to PENDING; cleared when issued again. */
   revokedAt?: string;
+  /**
+   * v3.9.0: when SafeGate first saw work under way on this permit (the workflow validator let the
+   * ticket move to In Progress, or the ticket was In Progress while the permit was ISSUED). Work
+   * can start before the window under the Flexible start policy, so "started" is the earlier of
+   * this and the window start. Cleared when the scope changes (allowed only before any start).
+   */
+  workStartedAt?: string;
   /** When the scope was last saved from the panel, and the checklist-reset notice that save produced. */
   lastSavedAt?: string;
   lastSaveResetNotice?: string;
@@ -165,7 +186,7 @@ export interface ConflictDetail {
   reason: string;
   overlapStart: string;
   overlapEnd: string;
-  source?: 'PAIRWISE' | 'INTRINSIC_ZONE' | 'INTRA_PERMIT';
+  source?: 'PAIRWISE' | 'INTRINSIC_ZONE' | 'INTRA_PERMIT' | 'FIRE_WATCH_TAIL';
 }
 
 export interface PermitEvaluationOptions {
@@ -185,6 +206,11 @@ export interface PermitEvaluationResult {
   requiresSupervisorSignOff: boolean;
   blockReasons: string[];
   bufferMinutesApplied: number;
+  /**
+   * F-13 (v3.9.0): overlaps with other unapproved PENDING requests. They do not change the
+   * verdict; whichever request is issued first blocks the other.
+   */
+  advisories?: ConflictDetail[];
 }
 
 export interface SafeWindowRequest {

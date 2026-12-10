@@ -4,6 +4,8 @@ import { sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
 import { buildIssueState, resyncAffectedNeighbors } from './issueState';
 import { forgeJiraSyncAdapter, formatCommentWindow, resolveActorDisplayLabel } from './jiraSync';
+import { assertScopeChangeAllowed } from './failSafe';
+import { isWorkActiveInJira } from './jiraStatus';
 import { assertIssueEditAccess } from './permissions';
 import { ApplySafeWindowInput, IssuePermitState, ServiceDeps } from './serviceTypes';
 import {
@@ -87,6 +89,18 @@ export async function applySafeWindow(
     };
   }
 
+  const startedWidening = assertScopeChangeAllowed(
+    existing,
+    now.getTime(),
+    isWorkActiveInJira(jiraIssue),
+    {
+      zoneId: existing.zoneId,
+      hazards: existing.hazards,
+      startTime: boundedString(input.startTime, 64),
+      endTime: boundedString(input.endTime, 64),
+    },
+  ).started;
+
   const rescheduleActorId = sanitizeActorAccountId(input.actorAccountId);
   const resolvedActor = await resolveActorDisplayLabel({
     actorAccountId: rescheduleActorId,
@@ -114,6 +128,9 @@ export async function applySafeWindow(
     completedChecklistIds: [],
     supervisorSignOff: false,
     supervisorName: undefined,
+    supervisorAccountId: undefined,
+    supervisorSignedAt: undefined,
+    supervisorSelfOverride: undefined,
     issuedBy: undefined,
     mitigationNotes: '',
     lastScopeEditedByAccountId: rescheduleActorId || existing.lastScopeEditedByAccountId,
@@ -121,7 +138,18 @@ export async function applySafeWindow(
       ? resolvedActor
       : existing.lastScopeEditedByDisplayName,
     scopeEditorAccountIds: Array.from(rescheduleEditorSet),
-    revokedAt: existing.status === 'ISSUED' ? now.toISOString() : existing.revokedAt,
+    // Allowed only before any work started: the new window is a new request (no hold, no tail).
+    revokedAt: startedWidening
+      ? existing.status === 'ISSUED'
+        ? now.toISOString()
+        : existing.revokedAt
+      : undefined,
+    workStartedAt: startedWidening
+      ? (existing.workStartedAt ??
+        (existing.status === 'ISSUED' && isWorkActiveInJira(jiraIssue)
+          ? now.toISOString()
+          : undefined))
+      : undefined,
     lastSavedAt: undefined,
     lastSaveResetNotice: undefined,
   };
@@ -170,7 +198,7 @@ export async function applySafeWindow(
   const allPermits = await upsertProjectPermit(normalizedProjectKey, proposed, storage);
   const slotStatusLabel =
     preCheck.simopsStatus === 'RESTRICTED'
-      ? 'RESTRICTED slot (requires mitigation controls, checklist re-verification & named supervisor sign-off)'
+      ? 'RESTRICTED slot (requires mitigation controls, checklist re-verification & Shift Supervisor sign-off in Jira)'
       : 'verified conflict-free (CLEAR) slot (physical pre-work checklist re-verification required)';
   const zoneName = facility.zones.find((z) => z.id === proposed.zoneId)?.name;
   const [lastSync] = await Promise.all([

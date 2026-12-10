@@ -133,6 +133,8 @@ export interface PublicConfigAuditEntry {
   nextAllowSingleUserAdminOverride?: boolean;
   previousStartWindowPolicy?: StartWindowPolicy;
   nextStartWindowPolicy?: StartWindowPolicy;
+  previousPermitRequired?: boolean;
+  nextPermitRequired?: boolean;
   overrideReason?: string;
   topologyVersion?: number;
   zonesChanged?: string[];
@@ -178,6 +180,20 @@ export interface ControlRoomState {
     category: GovernanceAlertCategory;
     message: string;
   }>;
+  /**
+   * F-01 (v3.9.0): active permits whose latest valid atmospheric test is outside the profile
+   * limits. Shown as an alarm; an ISSUED permit in this list is revoked on record.
+   */
+  atmosphereAlarms: Array<{
+    issueKey: string;
+    zoneId: string;
+    zoneName?: string;
+    permitStatus: PermitRecord['status'];
+    takenAt: string;
+    summary: string;
+  }>;
+  /** F-03 (v3.9.0): when the last Emergency Stop was triggered (active or not), for refresh. */
+  lastEmergencyStopAt: string | null;
   kpis: {
     activePermits: number;
     issuedPermits: number;

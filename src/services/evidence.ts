@@ -1,4 +1,5 @@
 import {
+  compareToReference,
   evaluatePermit,
   getParameterDefinition,
   MAX_GAS_READINGS_PER_PERMIT,
@@ -7,12 +8,15 @@ import {
   ProfileParameterId,
   resolveProfile,
   validateParameterValue,
+  workStartMs,
 } from '../core';
 import type { GasReadingInput } from '../core';
 import { getControlRoomState } from './controlRoomService';
 import { getEffectiveFacility } from './facilityService';
 import { boundedString } from './governance';
+import { evaluatePermitGas, revokeIssuedPermitsThatLostClearance, toRevoked } from './failSafe';
 import { buildIssueState, resyncAffectedNeighbors } from './issueState';
+import { isWorkActiveInJira } from './jiraStatus';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { assertIssueEditAccess, assertProjectPermission } from './permissions';
 import { toPublicAuditEntry } from './auditEntries';
@@ -26,6 +30,7 @@ import {
   appendConfigAuditEntry,
   CONFIG_AUDIT_RETENTION,
   forgeKvsAdapter,
+  getEmergencyStopState,
   getProjectSettings,
   listConfigAuditEntries,
   listProjectPermits,
@@ -85,12 +90,41 @@ export async function recordGasReading(
     recordedAt: now.toISOString(),
     recordedByDisplayName,
   };
-  const updated: PermitRecord = {
+  const withReading: PermitRecord = {
     ...existing,
     gasReadings: [...(existing.gasReadings ?? []), reading].slice(-MAX_GAS_READINGS_PER_PERMIT),
   };
+  const [facility, stop] = await Promise.all([
+    getEffectiveFacility(settings, storage),
+    getEmergencyStopState(projectKey, storage),
+  ]);
+
+  // F-01 (v3.9.0): an atmosphere outside the limits on an ISSUED permit revokes it at once
+  // (fail safe). The work stops being authorized; the ticket is flagged if work is under way.
+  const gas = evaluatePermitGas(withReading, settings, now.getTime(), stop);
+  const revoke = existing.status === 'ISSUED' && gas.outOfLimits;
+  const updated: PermitRecord = revoke
+    ? toRevoked(withReading, now.toISOString(), isWorkActiveInJira(jiraIssue))
+    : withReading;
   const allPermits = await upsertProjectPermit(projectKey, updated, storage);
-  const facility = await getEffectiveFacility(settings, storage);
+
+  let lastSync;
+  if (revoke) {
+    const evaluation = evaluatePermit(updated, allPermits, facility, {
+      bufferMinutes: settings.bufferMinutes,
+    });
+    const reasons = gas.blockReasons.filter((r) => /outside the profile limits/.test(r));
+    [lastSync] = await Promise.all([
+      jira.syncPermitState(issueKey, updated, evaluation, {
+        auditEvent: 'REVOKED',
+        actorName: recordedByDisplayName,
+        zoneName: facility.zones.find((z) => z.id === updated.zoneId)?.name,
+        note: `Permit REVOKED from ISSUED to PENDING: atmospheric test recorded at ${reading.takenAt.slice(0, 16).replace('T', ' ')} UTC (tester ${reading.testerName}, detector ${reading.detectorId}) is outside the limits. ${reasons.join(' ')} Stop work, evacuate if needed, ventilate, re-test and re-issue.`,
+        isInProgressInJira: isWorkActiveInJira(jiraIssue),
+      }),
+      resyncAffectedNeighbors(issueKey, permits, allPermits, facility, settings.bufferMinutes, jira),
+    ]);
+  }
 
   return buildIssueState({
     issueKey,
@@ -104,6 +138,7 @@ export async function recordGasReading(
     storage,
     actorAccountId: input.actorAccountId,
     now,
+    lastSync,
   });
 }
 
@@ -140,6 +175,15 @@ export async function closePermit(
   if (existing.status !== 'ISSUED') {
     throw new Error(
       `Only an ISSUED permit can be closed as work completed (current: ${existing.status}). Use Revoke / Cancel for a permit that was never issued.`,
+    );
+  }
+
+  // F-02 (v3.9.0): work that has not started cannot be "completed". Use Revoke / Cancel. Work
+  // started early (In Progress before the window) counts as started.
+  const startMs = workStartMs(existing);
+  if (startMs === null || now.getTime() < startMs) {
+    throw new Error(
+      `Work on ${issueKey} has not started yet (window opens at ${existing.startTime.slice(0, 16).replace('T', ' ')} UTC), so it cannot be closed as completed. Use Revoke / Cancel instead.`,
     );
   }
 
@@ -210,6 +254,8 @@ export async function updateParameterProfile(
     projectKey: string;
     parameterId: string;
     value: number | null;
+    /** Required when the new value is looser than the US reference default (F-06). */
+    justification?: string;
     actorAccountId?: string;
   },
   deps: ServiceDeps = {},
@@ -231,6 +277,15 @@ export async function updateParameterProfile(
   if (error) {
     throw new Error(error);
   }
+  // F-06 (v3.9.0): a value looser than the reference default is allowed only down to the floor,
+  // and only with a written, audited justification (for example the site standard it comes from).
+  const justification = boundedString(input.justification, 300);
+  const isLooser = input.value !== null && compareToReference(def.id, nextValue) === 'LOOSER';
+  if (isLooser && justification.length < 10) {
+    throw new Error(
+      `${def.label}: ${nextValue} ${def.unit} is looser than the US reference (${def.defaultValue} ${def.unit}). Give a justification of at least 10 characters (for example the site standard it comes from).`,
+    );
+  }
   const previousValue = current[def.id];
   const overrides = { ...(settings.parameterOverrides ?? {}) } as Record<ProfileParameterId, number>;
   if (input.value === null || nextValue === def.defaultValue) {
@@ -246,6 +301,7 @@ export async function updateParameterProfile(
     allowSingleUserAdminOverride: settings.allowSingleUserAdminOverride,
     startWindowPolicy: settings.startWindowPolicy,
     parameterOverrides: overrides,
+    permitRequired: settings.permitRequired,
   });
   await appendConfigAuditEntry(
     projectKey,
@@ -261,10 +317,32 @@ export async function updateParameterProfile(
       parameterId: def.id,
       previousValue,
       nextValue: resolveProfile(overrides)[def.id],
+      ...(isLooser ? { overrideReason: `Looser than reference: ${justification}` } : {}),
     },
     storage,
   );
-  return getControlRoomState({ projectKey }, deps);
+
+  // A stricter limit can put the latest test of an ISSUED permit outside the profile: revoke it.
+  const [nextSettings, stop] = await Promise.all([
+    getProjectSettings(projectKey, storage),
+    getEmergencyStopState(projectKey, storage),
+  ]);
+  const { failures } = await revokeIssuedPermitsThatLostClearance({
+    projectKey,
+    storage,
+    jira,
+    facility: await getEffectiveFacility(nextSettings, storage),
+    settings: nextSettings,
+    now,
+    stop,
+    actorLabel: actorDisplayName,
+    context: `after the parameter profile changed (${def.label}: ${previousValue} → ${resolveProfile(overrides)[def.id]} ${def.unit})`,
+  });
+  const state = await getControlRoomState({ projectKey }, deps);
+  if (failures.length > 0) {
+    state.topologyUpdateWarning = `The profile was saved, but revoking affected permits failed for: ${failures.join('; ')}. The workflow validator still blocks them.`;
+  }
+  return state;
 }
 
 /** Every retained configuration audit event, for the CSV export (no account IDs). */

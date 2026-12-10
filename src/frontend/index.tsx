@@ -33,8 +33,6 @@ const App = () => {
     feedback,
     form,
     completedChecklistIds,
-    supervisorSignOff,
-    supervisorName,
     mitigationNotes,
     isolationReference,
     labelSyncFailed,
@@ -43,8 +41,6 @@ const App = () => {
     showJiraReloadHint,
     setShowEditor,
     updateForm,
-    setSupervisorSignOff,
-    setSupervisorName,
     setMitigationNotes,
     setIsolationReference,
     setAllowSelfApprovalOverride,
@@ -55,6 +51,7 @@ const App = () => {
     handleCancelPermit,
     handleClosePermit,
     handleRecordGasReading,
+    handleSupervisorSignOff,
     handleNotifyIssuingAuthority,
     handleCloneCancelledPermit,
     toggleChecklistItem,
@@ -313,8 +310,6 @@ const App = () => {
           permit={permit}
           fourEyes={state.fourEyes}
           completedChecklistIds={completedChecklistIds}
-          supervisorSignOff={supervisorSignOff}
-          supervisorName={supervisorName}
           mitigationNotes={mitigationNotes}
           allowSelfApprovalOverride={allowSelfApprovalOverride}
           isolationReference={isolationReference}
@@ -325,8 +320,7 @@ const App = () => {
           isEmergencyStopActive={Boolean(state.emergencyStop?.active)}
           busyAction={busyAction}
           onToggleChecklistItem={toggleChecklistItem}
-          onSupervisorSignOffChange={setSupervisorSignOff}
-          onSupervisorNameChange={setSupervisorName}
+          onSupervisorSignOff={() => void handleSupervisorSignOff()}
           onMitigationNotesChange={setMitigationNotes}
           onAllowSelfApprovalOverrideChange={setAllowSelfApprovalOverride}
           onApprove={() => void handleApprovePermit()}

@@ -39,7 +39,7 @@ export const SafeWindowSuggestions: React.FC<SafeWindowSuggestionsProps> = ({
         <Heading as="h4">Verified Safe Windows (1-Click Reschedule)</Heading>
         <Text size="small" color="color.text.subtlest">
           Computed deterministically across target, adjacent, and vertical zones with buffer.
-          RESTRICTED slots still require mitigation controls and named supervisor sign-off.
+          RESTRICTED slots still require mitigation controls and Shift Supervisor sign-off in Jira.
         </Text>
         {slots.map((slot) => {
           const localPreview = formatLocalWindowPreview(slot.startTime, slot.endTime);

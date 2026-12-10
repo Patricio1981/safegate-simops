@@ -365,8 +365,20 @@ export function useIssuePermitController() {
           return false;
         }
         const next = res as IssuePermitState;
+        const wasIssued = state.permit?.status === 'ISSUED';
         setState(next);
-        setFeedback(gasRecordFeedback(next.gasEvaluation));
+        if (wasIssued && next.permit?.status === 'PENDING') {
+          // F-01 (v3.9.0): an out-of-limits test revoked the issued permit.
+          hydrateFormFromState(next);
+          tryRefreshJiraView();
+          setFeedback({
+            appearance: 'error',
+            title: 'Permit REVOKED: atmosphere outside limits',
+            body: `Stop work and make the area safe. ${next.gasEvaluation?.blockReasons.join(' ') ?? ''} The permit is back to PENDING and must be re-issued after a new in-limit test.`,
+          });
+        } else {
+          setFeedback(gasRecordFeedback(next.gasEvaluation));
+        }
         return true;
       } catch (err) {
         setGasError(cleanBridgeErrorMessage(err, 'Failed to record the atmospheric test.'));
@@ -376,8 +388,33 @@ export function useIssuePermitController() {
         setBusyAction(null);
       }
     },
-    [state],
+    [state, hydrateFormFromState, tryRefreshJiraView],
   );
+
+  /** F-08 (v3.9.0): the signed-in user signs off as Shift Supervisor (server checks who it is). */
+  const handleSupervisorSignOff = useCallback(async () => {
+    if (!state || actionInFlight.current) return;
+    actionInFlight.current = true;
+    setBusyAction('supervisor');
+    setFeedback(null);
+    setError(null);
+    try {
+      const next = (await invoke('signOffAsSupervisor', { mitigationNotes })) as IssuePermitState;
+      setState(next);
+      hydrateFormFromState(next);
+      tryRefreshJiraView();
+      setFeedback({
+        appearance: 'success',
+        title: 'Shift Supervisor sign-off recorded',
+        body: `Signed off by ${next.permit?.supervisorName ?? 'you'} in Jira. A different Jira user issues the permit.`,
+      });
+    } catch (err) {
+      setError(cleanBridgeErrorMessage(err, 'Failed to record the Shift Supervisor sign-off.'));
+    } finally {
+      actionInFlight.current = false;
+      setBusyAction(null);
+    }
+  }, [state, mitigationNotes, hydrateFormFromState, tryRefreshJiraView]);
 
   const handleNotifyIssuingAuthority = useCallback(
     async (issuingAuthorityAccountId: string): Promise<boolean> => {
@@ -424,7 +461,7 @@ export function useIssuePermitController() {
         setFeedback({
           appearance: 'success',
           title: 'Permit closed: work completed',
-          body: 'The hand-back is recorded in a Jira audit comment. The zone and time window are released.',
+          body: 'The hand-back is recorded in a Jira audit comment. The zone is released; after hot work it stays blocked for the safety buffer as a fire watch.',
         });
       } catch (err) {
         setError(cleanBridgeErrorMessage(err, 'Failed to close the permit.'));
@@ -523,6 +560,7 @@ export function useIssuePermitController() {
     handleCancelPermit,
     handleClosePermit,
     handleRecordGasReading,
+    handleSupervisorSignOff,
     handleNotifyIssuingAuthority,
     handleCloneCancelledPermit,
     toggleChecklistItem,

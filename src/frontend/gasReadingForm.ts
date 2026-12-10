@@ -18,6 +18,17 @@ export interface GasReadingDraft {
 export function buildGasReadingTakenAt(timeHHMM: string, now: Date): string | undefined {
   const trimmed = timeHHMM.trim();
   if (!trimmed) return undefined;
+  // v3.9.0 (F-09): a full UTC date and time, for a test taken on another UTC day.
+  const dated = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/.exec(trimmed);
+  if (dated) {
+    const [, y, mo, d, h, mi] = dated.map(Number);
+    if (h > 23 || mi > 59 || mo < 1 || mo > 12 || d < 1 || d > 31) return trimmed;
+    const ms = Date.UTC(y, mo - 1, d, h, mi);
+    const check = new Date(ms);
+    // Reject impossible dates such as 2026-02-31 instead of rolling them over.
+    if (check.getUTCDate() !== d) return trimmed;
+    return check.toISOString();
+  }
   const match = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
   if (!match) return trimmed;
   const hours = Number(match[1]);
@@ -78,4 +89,13 @@ export function gasRecordFeedback(ev: GasEvaluation | undefined): {
     title: outside ? 'Atmospheric test recorded: outside limits' : 'Atmospheric test recorded: too old to issue',
     body: ev?.blockReasons.join(' ') || 'The latest reading does not allow issuing this permit.',
   };
+}
+
+/** What the panel shows under the test-time field: the date and time the server will store. */
+export function describeGasTestTime(typed: string, now: Date): string {
+  const iso = buildGasReadingTakenAt(typed, now);
+  if (iso === undefined) return 'Blank: the time you press Record';
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return 'Use HH:MM, or YYYY-MM-DD HH:MM for another UTC day';
+  return `Read as ${iso.slice(0, 16).replace('T', ' ')} UTC`;
 }

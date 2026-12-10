@@ -24,15 +24,35 @@ function makePermit(overrides: Partial<PermitRecord> = {}): PermitRecord {
       overrides.completedChecklistIds ?? getRequiredChecklist(hazards).map((c) => c.id),
     supervisorSignOff: overrides.supervisorSignOff ?? false,
     supervisorName: overrides.supervisorName,
+    supervisorAccountId: overrides.supervisorAccountId,
     mitigationNotes: overrides.mitigationNotes,
+    // v3.9.0: the start gate re-checks the evidence, so a valid permit carries a recent test
+    // (10 min before the validator clock) and an isolation reference.
+    gasReadings: overrides.gasReadings ?? [
+      {
+        id: 'g1',
+        takenAt: '2026-12-03T10:50:00.000Z',
+        recordedAt: '2026-12-03T10:50:00.000Z',
+        o2Pct: 20.9,
+        lelPct: 0,
+        h2sPpm: 0,
+        coPpm: 0,
+        detectorId: 'D1',
+        testerName: 'JP',
+      },
+    ],
+    isolationReference: overrides.isolationReference ?? 'LB-1',
   };
 }
 
 describe('workflowValidator — server-side Jira transition gate', () => {
   const now = () => new Date('2026-12-03T11:00:00.000Z');
 
-  it('passes unconfigured Jira issues that have no SafeGate permit record', async () => {
+  it('v3.9.0 (F-04): blocks a ticket with no permit unless the project turned the requirement off', async () => {
     const storage = createMemoryStorageAdapter();
+    const blocked = await evaluateWorkflowTransition({ issue: { key: 'WF-99' } }, { storage, now });
+    expect(blocked.result).toBe(false);
+    await saveProjectSettings('WF', 'DATA_CENTER', 30, storage, { permitRequired: false });
     const res = await evaluateWorkflowTransition({ issue: { key: 'WF-99' } }, { storage, now });
     expect(res).toEqual({ result: true });
   });
@@ -106,7 +126,7 @@ describe('workflowValidator — server-side Jira transition gate', () => {
     expect(res.errorMessage).toMatch(/PROHIBITED/i);
   });
 
-  it('blocks transitions when an ISSUED RESTRICTED permit lacks a named Shift Supervisor', async () => {
+  it('blocks transitions when an ISSUED RESTRICTED permit lacks an authenticated Shift Supervisor', async () => {
     const storage = createMemoryStorageAdapter();
     await saveProjectSettings('WF', 'DATA_CENTER', 30, storage);
     // Adjacent HOT_WORK in DC_HALL_A and CONFINED_SPACE in DC_HALL_B produces RESTRICTED
@@ -132,6 +152,7 @@ describe('workflowValidator — server-side Jira transition gate', () => {
         status: 'ISSUED',
         supervisorSignOff: true,
         supervisorName: 'M. Vance',
+        supervisorAccountId: 'u-vance',
         mitigationNotes: 'Continuous gas monitoring and fire watch barrier in place.',
       }),
       storage,

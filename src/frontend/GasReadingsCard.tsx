@@ -22,6 +22,7 @@ import {
 import { cardStyle } from './constants';
 import {
   buildGasReadingTakenAt,
+  describeGasTestTime,
   GAS_FIELD_LABELS,
   latestReadingsFirst,
   type GasReadingDraft,
@@ -50,7 +51,7 @@ function limitsLine(hazards: HazardClass[], profile: ResolvedProfile): string {
   const lel = applicableLelLimits(hazards, profile)
     .map((l) => `LEL ${l.comparator === 'LT' ? 'below' : 'at most'} ${l.value} % (${l.label})`)
     .join(', ');
-  return `Limits (project profile): O2 ${profile.o2MinPct}–${profile.o2MaxPct} %, ${lel}, H2S at most ${profile.h2sMaxPpm} ppm, CO at most ${profile.coMaxPpm} ppm. Latest test must be within ${profile.readingValidityMinutes} min of issue.`;
+  return `Limits (project profile): O2 ${profile.o2MinPct}–${profile.o2MaxPct} %, ${lel}, H2S at most ${profile.h2sMaxPpm} ppm, CO at most ${profile.coMaxPpm} ppm. Latest test must be at most ${profile.readingValidityMinutes} min old at issue (measured at the window start if issued early) and again when the ticket moves to work in progress.`;
 }
 
 export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
@@ -105,7 +106,19 @@ export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
           </Stack>
         )}
 
-        {gasEvaluation && gasEvaluation.blockReasons.length > 0 && (
+        {gasEvaluation?.voidedReadings ? (
+          <Text size="small" color="color.text.warning">
+            {`${gasEvaluation.voidedReadings} earlier test(s) were taken before the last Emergency Stop and no longer count.`}
+          </Text>
+        ) : null}
+
+        {permit.status === 'ISSUED' && gasEvaluation?.outOfLimits && (
+          <SectionMessage appearance="error" title="Atmosphere outside limits: stop work">
+            <Text size="small">{gasEvaluation.blockReasons.join(' ')}</Text>
+          </SectionMessage>
+        )}
+
+        {permit.status !== 'ISSUED' && gasEvaluation && gasEvaluation.blockReasons.length > 0 && (
           <SectionMessage appearance="warning" title="Atmospheric test blocks issue">
             <Text size="small">{gasEvaluation.blockReasons.join(' ')}</Text>
           </SectionMessage>
@@ -177,14 +190,17 @@ export const GasReadingsCard: React.FC<GasReadingsCardProps> = ({
                 />
               </Stack>
               <Stack space="space.025">
-                <Label labelFor="sg-gas-time">Test time today, UTC (HH:MM)</Label>
+                <Label labelFor="sg-gas-time">Test time, UTC (HH:MM or YYYY-MM-DD HH:MM)</Label>
                 <Textfield
                   id="sg-gas-time"
-                  width={120}
+                  width={170}
                   isDisabled={isBusy}
                   placeholder="blank = now"
                   onChange={(e) => update({ timeHHMM: e.target.value })}
                 />
+                <Text size="small" color="color.text.subtlest">
+                  {describeGasTestTime(draft.timeHHMM, new Date())}
+                </Text>
               </Stack>
             </Inline>
             <Inline space="space.100">

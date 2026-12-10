@@ -222,3 +222,57 @@ export function getZoneRelation(
 
   return 'NONE';
 }
+
+/** Zones directly below `zoneId`, from either side of the relation (zonesBelow / zonesAbove). */
+function zonesDirectlyBelow(facility: FacilityConfig, zoneId: string): string[] {
+  const zone = findZone(facility, zoneId);
+  const out = new Set<string>(zone?.zonesBelow ?? []);
+  for (const z of facility.zones) {
+    if (z.zonesAbove.includes(zoneId)) out.add(z.id);
+  }
+  out.delete(zoneId);
+  return Array.from(out);
+}
+
+/** Number of vertical levels from `upperId` down to `lowerId`, or null when not below it. */
+function levelsDown(facility: FacilityConfig, upperId: string, lowerId: string): number | null {
+  const seen = new Set<string>([upperId]);
+  let frontier = [upperId];
+  for (let depth = 1; frontier.length > 0 && depth <= facility.zones.length; depth += 1) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const below of zonesDirectlyBelow(facility, id)) {
+        if (below === lowerId) return depth;
+        if (!seen.has(below)) {
+          seen.add(below);
+          next.push(below);
+        }
+      }
+    }
+    frontier = next;
+  }
+  return null;
+}
+
+/**
+ * Vertical relation across more than one level (v3.9.0, F-05). `getZoneRelation` only sees the
+ * level directly above or below; a dropped load falls through every level below a crane, so the
+ * engine uses this to extend the crane drop zone (SafeGate rule). Returns null for zones that
+ * are not stacked, or that are stacked only one level apart (already covered).
+ */
+export function getMultiLevelVerticalRelation(
+  facility: FacilityConfig,
+  candidateZoneId: string,
+  existingZoneId: string,
+): { relation: 'VERTICAL_ABOVE' | 'VERTICAL_BELOW'; levels: number } | null {
+  if (candidateZoneId === existingZoneId) return null;
+  const existingAbove = levelsDown(facility, existingZoneId, candidateZoneId);
+  if (existingAbove !== null && existingAbove >= 2) {
+    return { relation: 'VERTICAL_ABOVE', levels: existingAbove };
+  }
+  const existingBelow = levelsDown(facility, candidateZoneId, existingZoneId);
+  if (existingBelow !== null && existingBelow >= 2) {
+    return { relation: 'VERTICAL_BELOW', levels: existingBelow };
+  }
+  return null;
+}

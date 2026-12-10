@@ -47,6 +47,7 @@ export interface EmergencyStopState {
   revokedIssueKeys: string[];
   acknowledgedAt?: string;
   acknowledgedByDisplayName?: string;
+  allClearNote?: string;
 }
 
 export interface PublicConfigAuditEntry {
@@ -67,6 +68,8 @@ export interface PublicConfigAuditEntry {
   nextAllowSingleUserAdminOverride?: boolean;
   previousStartWindowPolicy?: StartWindowPolicy;
   nextStartWindowPolicy?: StartWindowPolicy;
+  previousPermitRequired?: boolean;
+  nextPermitRequired?: boolean;
   overrideReason?: string;
   topologyVersion?: number;
   zonesChanged?: string[];
@@ -132,7 +135,20 @@ export interface ControlRoomState {
   evaluations: Record<string, PermitEvaluationResult>;
   briefing: SiteSafetyBriefing;
   governanceAlerts: GovernanceAlert[];
+  /** F-01 (v3.9.0): live permits whose latest valid atmospheric test is outside the limits. */
+  atmosphereAlarms?: AtmosphereAlarm[];
+  /** F-03 (v3.9.0): when the last Emergency Stop was triggered, active or not. */
+  lastEmergencyStopAt?: string | null;
   kpis: ControlRoomKpis;
+}
+
+export interface AtmosphereAlarm {
+  issueKey: string;
+  zoneId: string;
+  zoneName?: string;
+  permitStatus: PermitLifecycleStatus;
+  takenAt: string;
+  summary: string;
 }
 
 export interface SeedDemoResult {

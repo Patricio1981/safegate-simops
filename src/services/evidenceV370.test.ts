@@ -62,8 +62,8 @@ async function seedPending(
       projectKey: 'EV',
       zoneId: 'DC_ROOF_CHILLER',
       hazards,
-      startTime: '2026-12-05T09:00:00.000Z',
-      endTime: '2026-12-05T11:00:00.000Z',
+      startTime: '2026-12-05T08:00:00.000Z',
+      endTime: '2026-12-05T10:00:00.000Z',
       team: 'Crew',
       completedChecklistIds: getRequiredChecklist(hazards).map((c) => c.id),
       actorAccountId: 'req-1',
@@ -99,8 +99,9 @@ describe('v3.7.0 US reference parameter profile (R-53)', () => {
     for (const def of US_REFERENCE_PARAMETERS) {
       expect(def.source.length).toBeGreaterThan(5);
     }
+    // v3.9.0 (F-06): hot-work LEL is a fixed SafeGate rule.
     expect(US_REFERENCE_PARAMETERS.find((d) => d.id === 'lelHotWorkPct')?.source).toBe(
-      'SafeGate default',
+      'SafeGate rule',
     );
   });
 
@@ -109,7 +110,8 @@ describe('v3.7.0 US reference parameter profile (R-53)', () => {
     expect(validateParameterValue('h2sMaxPpm', 20)).toBeNull();
     expect(validateParameterValue('coMaxPpm', 60)).not.toBeNull();
     expect(validateParameterValue('lelHotWorkPct', 10)).not.toBeNull();
-    expect(validateParameterValue('lelHotWorkPct', 5)).toBeNull();
+    expect(validateParameterValue('lelHotWorkPct', 5)).not.toBeNull(); // v3.9.0: fixed at 0
+    expect(validateParameterValue('lelHotWorkPct', 0)).toBeNull();
     expect(validateParameterValue('lelConfinedPct', 12)).not.toBeNull();
     expect(validateParameterValue('o2MinPct', 19)).not.toBeNull();
     expect(validateParameterValue('o2MinPct', 20)).toBeNull();

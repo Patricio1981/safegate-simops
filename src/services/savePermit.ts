@@ -1,4 +1,11 @@
-import { dropUnbackedGasChecks, evaluatePermit, getRequiredChecklist, PermitRecord } from '../core';
+import {
+  dropUnbackedGasChecks,
+  evaluatePermit,
+  fireWatchTailView,
+  getRequiredChecklist,
+  HAZARD_CLASSES,
+  PermitRecord,
+} from '../core';
 import { describeSaveWindowEnded } from '../core/display';
 import { getEffectiveFacility } from './facilityService';
 import { sanitizeActorAccountId } from './fourEyes';
@@ -6,6 +13,11 @@ import { boundedString } from './governance';
 import { buildIssueState, resyncAffectedNeighbors } from './issueState';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { isWorkActiveInJira } from './jiraStatus';
+import {
+  assertScopeChangeAllowed,
+  AUTHENTICATED_SUPERVISOR_REASON,
+  hasAuthenticatedSupervisor,
+} from './failSafe';
 import { assertIssueEditAccess } from './permissions';
 import { IssuePermitState, SavePermitParamsInput, ServiceDeps } from './serviceTypes';
 import {
@@ -51,6 +63,14 @@ export async function savePermitParameters(
   const normalizedIssueKey = boundedString(input.issueKey, 64).toUpperCase();
   const normalizedProjectKey = boundedString(input.projectKey, 32).toUpperCase();
   assertValidWindow(input.startTime, input.endTime);
+  // v3.9.0: the server refuses what the panel refuses: at least one known hazard class.
+  if (
+    !Array.isArray(input.hazards) ||
+    input.hazards.length === 0 ||
+    input.hazards.some((h) => !HAZARD_CLASSES.includes(h))
+  ) {
+    throw new Error('Select at least one hazard class (only the listed classes are accepted).');
+  }
   const jiraIssue = await assertIssueEditAccess(
     jira,
     normalizedIssueKey,
@@ -86,6 +106,14 @@ export async function savePermitParameters(
     existing.endTime !== input.endTime ||
     existing.hazards.slice().sort().join(',') !== input.hazards.slice().sort().join(',');
 
+  // A started permit may only widen its scope; then it keeps its revocation hold and start of work.
+  const startedWidening =
+    existing && scopeChanged
+      ? assertScopeChangeAllowed(existing, now.getTime(), isWorkActiveInJira(jiraIssue), input)
+          .started
+      : false;
+  const freshScope = scopeChanged && !startedWidening;
+
   // F-19: a new or changed window that has already ended can never be issued; say so at save
   // time instead of letting the approver complete the checklist first. Saving other fields of an
   // unchanged scope stays possible.
@@ -105,6 +133,17 @@ export async function savePermitParameters(
   // or reopening a CANCELLED/EXPIRED permit, invalidates prior physical gas-tests/LOTO checks and supervisor sign-off.
   const isReopeningTerminal =
     existing?.status === 'CANCELLED' || existing?.status === 'EXPIRED';
+  // F-02 (v3.9.0): a closed hot-work permit keeps the zone under fire watch for the buffer after
+  // the close. Reusing the ticket would erase that tail, so it waits until the watch is over.
+  if (existing && isReopeningTerminal) {
+    const tail = fireWatchTailView(existing);
+    const tailEndMs = tail ? Date.parse(tail.endTime) + settings.bufferMinutes * 60_000 : null;
+    if (tailEndMs !== null && !Number.isNaN(tailEndMs) && tailEndMs > now.getTime()) {
+      throw new Error(
+        `Permit ${existing.issueKey} was closed after hot work and its zone is under fire watch until ${new Date(tailEndMs).toISOString().slice(0, 16).replace('T', ' ')} UTC (SafeGate rule: the safety buffer after hot work ends). It can be reused for a new permit after that time.`,
+      );
+    }
+  }
   const invalidatePhysicalVerifications = Boolean(
     existing && (scopeChanged || isReopeningTerminal),
   );
@@ -164,6 +203,18 @@ export async function savePermitParameters(
     nextScopeEditorAccountIds = existing.scopeEditorAccountIds ?? [];
   }
 
+  // F-08 (v3.9.0): the supervisor sign-off is never taken from the panel request. It is kept
+  // while the scope and the mitigation notes it covered stay the same, and voided otherwise.
+  const nextMitigationNotes = invalidatePhysicalVerifications
+    ? ''
+    : clientChecks.mitigationNotes !== undefined
+      ? boundedString(clientChecks.mitigationNotes, 2000)
+      : (existing?.mitigationNotes ?? '');
+  const keepSupervisor =
+    Boolean(existing) &&
+    !invalidatePhysicalVerifications &&
+    nextMitigationNotes.trim() === (existing?.mitigationNotes ?? '').trim();
+
   const updatedPermit: PermitRecord = {
     id: normalizedIssueKey,
     issueKey: normalizedIssueKey,
@@ -178,14 +229,11 @@ export async function savePermitParameters(
     endTime: boundedString(input.endTime, 64),
     status: nextStatus,
     completedChecklistIds: filteredCompleted,
-    supervisorSignOff: invalidatePhysicalVerifications
-      ? false
-      : (clientChecks.supervisorSignOff ?? existing?.supervisorSignOff ?? false),
-    supervisorName: invalidatePhysicalVerifications
-      ? undefined
-      : clientChecks.supervisorName !== undefined
-        ? boundedString(clientChecks.supervisorName, 120) || undefined
-        : existing?.supervisorName,
+    supervisorSignOff: keepSupervisor ? Boolean(existing?.supervisorSignOff) : false,
+    supervisorName: keepSupervisor ? existing?.supervisorName : undefined,
+    supervisorAccountId: keepSupervisor ? existing?.supervisorAccountId : undefined,
+    supervisorSignedAt: keepSupervisor ? existing?.supervisorSignedAt : undefined,
+    supervisorSelfOverride: keepSupervisor ? existing?.supervisorSelfOverride : undefined,
     requestedBy: nextRequestedByAccountId,
     requestedByAccountId: nextRequestedByAccountId,
     requestedByDisplayName: nextRequestedByDisplayName,
@@ -195,17 +243,23 @@ export async function savePermitParameters(
     issuedBy: nextStatus === 'ISSUED' ? existing?.issuedBy : undefined,
     isDemo: existing?.isDemo,
     // A reopened CANCELLED/EXPIRED permit is a new authorization cycle: it carries no prior revocation.
-    revokedAt: nextStatus === 'ISSUED' || isReopeningTerminal ? undefined : existing?.revokedAt,
+    // A scope change is only allowed before any work started (assertScopeChangeAllowed), so the
+    // new scope is a new request: it carries no prior revocation and no start of work.
+    revokedAt:
+      nextStatus === 'ISSUED' || isReopeningTerminal || freshScope ? undefined : existing?.revokedAt,
+    workStartedAt:
+      isReopeningTerminal || freshScope
+        ? undefined
+        : (existing?.workStartedAt ??
+          (existing?.status === 'ISSUED' && isWorkActiveInJira(jiraIssue)
+            ? now.toISOString()
+            : undefined)),
     lastSavedAt: now.toISOString(),
     lastSaveResetNotice:
       invalidatePhysicalVerifications && (existing?.completedChecklistIds.length ?? 0) > 0
         ? 'Checklist reset because the permit scope changed.'
         : undefined,
-    mitigationNotes: invalidatePhysicalVerifications
-      ? ''
-      : (clientChecks.mitigationNotes !== undefined
-          ? boundedString(clientChecks.mitigationNotes, 2000)
-          : (existing?.mitigationNotes ?? '')),
+    mitigationNotes: nextMitigationNotes,
     // Atmospheric tests and the isolation reference belong to the physical scope: a scope
     // change or a reopened permit starts without them.
     gasReadings: invalidatePhysicalVerifications ? [] : (existing?.gasReadings ?? []),
@@ -236,14 +290,9 @@ export async function savePermitParameters(
   const preCheckEval = evaluatePermit(updatedPermit, simulatedPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
-  const missingRestrictedSupervisorName =
-    preCheckEval.simopsStatus === 'RESTRICTED' &&
-    !(updatedPermit.supervisorName && updatedPermit.supervisorName.trim().length > 0);
-  if (missingRestrictedSupervisorName) {
+  if (preCheckEval.simopsStatus === 'RESTRICTED' && !hasAuthenticatedSupervisor(updatedPermit)) {
     preCheckEval.canApprove = false;
-    preCheckEval.blockReasons.push(
-      'Named Shift Supervisor identification is required to maintain RESTRICTED SIMOPS authorization.',
-    );
+    preCheckEval.blockReasons.push(AUTHENTICATED_SUPERVISOR_REASON);
   }
   let autoRevoked = existing?.status === 'ISSUED' && updatedPermit.status === 'PENDING';
   if (updatedPermit.status === 'ISSUED' && !preCheckEval.canApprove) {
@@ -251,7 +300,7 @@ export async function savePermitParameters(
     updatedPermit.issuedBy = undefined;
     autoRevoked = true;
   }
-  if (autoRevoked) {
+  if (autoRevoked && !freshScope) {
     updatedPermit.revokedAt = now.toISOString();
   }
 

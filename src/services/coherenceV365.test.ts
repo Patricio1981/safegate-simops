@@ -110,7 +110,10 @@ describe('v3.6.5 Emergency Stop is an end-to-end brake', () => {
     expect(blocked.permit?.status).toBe('PENDING');
     expect(blocked.evaluation?.blockReasons.join(' ')).toMatch(/Emergency Stop/i);
 
-    await acknowledgeEmergencyStop({ projectKey: 'ESTOP', actorAccountId: 'u-admin' }, deps);
+    await acknowledgeEmergencyStop(
+      { projectKey: 'ESTOP', actorAccountId: 'u-admin', allClearNote: 'Area checked, all clear' },
+      deps,
+    );
     const resumed = await approveAndIssuePermit(
       { issueKey: 'ESTOP-9', projectKey: 'ESTOP', completedChecklistIds: hot, actorAccountId: 'sup-2' },
       deps,

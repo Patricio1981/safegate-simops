@@ -48,6 +48,8 @@ export interface ProfileParameterDefinition {
   comparator?: ReadingComparator;
   /** Visible source: corpus extract IDs or "SafeGate default". */
   source: string;
+  /** Not adjustable: shown in the profile, but no value other than the default is accepted. */
+  fixed?: boolean;
   sourceNote?: string;
 }
 
@@ -96,15 +98,15 @@ export const US_REFERENCE_PARAMETERS: ProfileParameterDefinition[] = [
     label: 'Flammables, hot work (highest acceptable reading)',
     unit: '% LEL',
     defaultValue: 0,
-    floor: 10,
-    floorExclusive: true,
+    floor: 0,
     min: 0,
-    max: 9.9,
+    max: 0,
     stricter: 'LOWER',
     comparator: 'LTE',
-    source: 'SafeGate default',
+    fixed: true,
+    source: 'SafeGate rule',
     sourceNote:
-      'OSHA Oil and Gas eTool (guidance): LELs should be "zero or remain low". The most permissive public value found is 10% LEL (OSHA shipyard eTool, 29 CFR 1915), so values must stay below 10%.',
+      'Fixed at 0 % LEL: hot work needs a gas-free reading, the same value the hot-work checklist asks for. Not adjustable (v3.9.0).',
   },
   {
     id: 'h2sMaxPpm',
@@ -133,15 +135,16 @@ export const US_REFERENCE_PARAMETERS: ProfileParameterDefinition[] = [
   },
   {
     id: 'readingValidityMinutes',
-    label: 'Gas reading validity before issue',
+    label: 'Gas reading validity (at issue and when work starts)',
     unit: 'min',
     defaultValue: 60,
-    floor: 240,
+    floor: 60,
     min: 15,
-    max: 240,
+    max: 60,
     stricter: 'LOWER',
-    source: 'SafeGate default',
-    sourceNote: 'No public number found. The latest reading must be this recent when the permit is issued.',
+    source: 'SafeGate rule',
+    sourceNote:
+      'No public number found, so SafeGate fixes the loosest value at 60 min. The latest reading must be this recent when the permit is issued (measured at the window start if issued early) and again when the Jira ticket moves to work in progress. It can only be made shorter.',
   },
 ];
 
@@ -151,7 +154,7 @@ export const US_REFERENCE_FIXED_VALUES: Array<{ label: string; value: string; so
     label: 'Post-hot-work fire watch / site safety buffer floor',
     value: '30 min (60 min option available)',
     source:
-      'OSHA 29 CFR 1910.252(a)(2)(iii)(B) (at least a half hour). 60-min option: NFPA 51B reference, text not verified by SafeGate',
+      'SafeGate default buffer, informed by OSHA 1910.252(a)(2)(iii)(B) 30-min fire watch; OSHA does not require a buffer between permits. 60-min option: NFPA 51B reference, text not verified by SafeGate',
   },
   {
     label: 'Combustibles clearance (checklist text)',
@@ -371,6 +374,20 @@ export interface GasEvaluation {
   ageMinutes?: number;
   checks: GasCheckLine[];
   blockReasons: string[];
+  /** v3.9.0 (F-01): the latest valid reading fails a limit, whatever the hazards. */
+  outOfLimits?: boolean;
+  /** v3.9.0 (F-03): readings ignored because they were taken before the last Emergency Stop. */
+  voidedReadings?: number;
+}
+
+export interface GasEvaluationOptions {
+  /**
+   * F-09: the permit window start. When the window opens after `nowMs`, the reading age is
+   * measured at the start, so a test taken hours before entry does not pass.
+   */
+  startMs?: number | null;
+  /** F-03: readings taken before this instant (the last Emergency Stop) are void. */
+  voidBeforeMs?: number | null;
 }
 
 /** LEL limits that apply to these hazards. When both apply, the reading must meet both. */
@@ -444,38 +461,84 @@ export function evaluateGasReadings(
   permit: Pick<PermitRecord, 'hazards' | 'gasReadings'>,
   profile: ResolvedProfile,
   nowMs: number,
+  options: GasEvaluationOptions = {},
 ): GasEvaluation {
   const required = gasReadingsRequired(permit.hazards);
-  const latest = latestGasReading(permit);
+  const voidBeforeMs = options.voidBeforeMs ?? null;
+  const allReadings = permit.gasReadings ?? [];
+  // A reading with an unreadable time cannot be trusted: it is ignored (fail closed).
+  const parsed = allReadings.filter((r) => !Number.isNaN(Date.parse(r.takenAt)));
+  // Tests taken before the last Emergency Stop cannot authorize work after it (they are void for
+  // issuing and starting), but a bad one still counts as an alarm until a newer passing test
+  // clears it. A pre-stop passing test may still clear an older pre-stop bad one (history).
+  const usable = parsed.filter(
+    (r) => voidBeforeMs === null || Date.parse(r.takenAt) >= voidBeforeMs,
+  );
+  const voidedReadings = allReadings.length - usable.length;
+  // F-01 (v3.9.0): a bad reading counts until a passing test clears it. A passing test clears it
+  // only if it was both taken and recorded after the bad one, so a bad reading entered late with
+  // an earlier test time cannot hide behind an older good one (and a good one cannot be
+  // back-dated over a bad one). Unreadable record times never clear and are never cleared.
+  const recordedMs = (r: GasReading, fallback: number): number => {
+    const t = Date.parse(r.recordedAt);
+    return Number.isNaN(t) ? fallback : t;
+  };
+  const failing = parsed.filter((r) =>
+    checkReading(r, permit.hazards, profile).some((c) => !c.pass),
+  );
+  const uncleared = failing.filter(
+    (bad) =>
+      !parsed.some(
+        (good) =>
+          !failing.includes(good) &&
+          Date.parse(good.takenAt) > Date.parse(bad.takenAt) &&
+          recordedMs(good, -Infinity) >= recordedMs(bad, Infinity),
+      ),
+  );
+  const latestByTime = latestGasReading({ gasReadings: usable });
+  const latest =
+    uncleared.length > 0
+      ? uncleared.reduce((a, b) => (recordedMs(b, Infinity) >= recordedMs(a, Infinity) ? b : a))
+      : latestByTime;
   if (!latest) {
+    const blockReasons: string[] = [];
+    if (required) {
+      blockReasons.push(
+        voidedReadings > 0 && voidBeforeMs !== null
+          ? `Earlier atmospheric tests were taken before the Emergency Stop of ${new Date(voidBeforeMs).toISOString().slice(0, 16).replace('T', ' ')} UTC and are void. Record a new test (O2, LEL, H2S, CO, detector, tester).`
+          : 'Record an atmospheric test (O2, LEL, H2S, CO, detector, tester) before issuing a hot work or confined-space permit.',
+      );
+    }
     return {
       required,
       ok: !required,
       checks: [],
-      blockReasons: required
-        ? [
-            'Record an atmospheric test (O2, LEL, H2S, CO, detector, tester) before issuing a hot work or confined-space permit.',
-          ]
-        : [],
+      blockReasons,
+      ...(voidedReadings > 0 ? { voidedReadings } : {}),
     };
   }
   const checks = checkReading(latest, permit.hazards, profile);
-  const ageMinutes = Math.max(0, Math.round((nowMs - Date.parse(latest.takenAt)) / 60000));
+  const takenMs = Date.parse(latest.takenAt);
+  const ageMinutes = Math.max(0, Math.round((nowMs - takenMs) / 60000));
+  const startMs = options.startMs ?? null;
+  const measuredAtMs = startMs !== null && startMs > nowMs ? startMs : nowMs;
+  const ageAtStartMinutes = Math.max(0, Math.round((measuredAtMs - takenMs) / 60000));
   const blockReasons: string[] = [];
-  if (required) {
-    const failed = checks.filter((c) => !c.pass);
-    if (failed.length > 0) {
-      blockReasons.push(
-        `Latest atmospheric test is outside the profile limits: ${failed
-          .map((c) => `${c.parameter} ${c.reading} ${c.unit} (limit ${c.limitText})`)
-          .join('; ')}. Ventilate or purge, then record a new test.`,
-      );
-    }
-    if (ageMinutes > profile.readingValidityMinutes) {
-      blockReasons.push(
-        `Latest atmospheric test is ${ageMinutes} min old; the profile requires a test taken within ${profile.readingValidityMinutes} min before issue.`,
-      );
-    }
+  const failed = checks.filter((c) => !c.pass);
+  // F-01: a bad atmosphere is a bad atmosphere, whatever the permit hazards say.
+  if (failed.length > 0) {
+    blockReasons.push(
+      `${latest === latestByTime ? 'Latest atmospheric test' : `Atmospheric test taken at ${latest.takenAt.slice(0, 16).replace('T', ' ')} UTC (recorded later, not cleared by a newer test)`} is outside the profile limits: ${failed
+        .map((c) => `${c.parameter} ${c.reading} ${c.unit} (limit ${c.limitText})`)
+        .join('; ')}. Ventilate or purge, then record a new test.`,
+    );
+  }
+  if (required && ageAtStartMinutes > profile.readingValidityMinutes) {
+    blockReasons.push(
+      measuredAtMs > nowMs
+        ? `Latest atmospheric test will be ${ageAtStartMinutes} min old when the window opens at ${new Date(measuredAtMs).toISOString().slice(0, 16).replace('T', ' ')} UTC; the profile requires a test taken within ${profile.readingValidityMinutes} min before work starts. Record a new test closer to the start.`
+        : `Latest atmospheric test is ${ageMinutes} min old; the profile requires a test taken within ${profile.readingValidityMinutes} min.`,
+    );
   }
   return {
     required,
@@ -484,5 +547,7 @@ export function evaluateGasReadings(
     ageMinutes,
     checks,
     blockReasons,
+    outOfLimits: failed.length > 0,
+    ...(voidedReadings > 0 ? { voidedReadings } : {}),
   };
 }

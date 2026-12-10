@@ -22,6 +22,7 @@ import {
   saveProjectSettings,
   seedDemoFacility,
   selectDefaultIssueTypeId,
+  signOffAsSupervisor,
   updateFacilityConfig,
   upsertProjectPermit,
 } from './index';
@@ -359,6 +360,8 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
       },
       deps,
     );
+    // v3.9.0 (F-08): the supervisor signs off in their own session (a typed name is ignored).
+    await signOffAsSupervisor({ issueKey: 'DC-10', projectKey: 'DC', actorAccountId: 'sup-4' }, deps);
     const issued = await approveAndIssuePermit(
       {
         issueKey: 'DC-10',
@@ -378,7 +381,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
     const passRes = await evaluateWorkflowTransition({ issue: { key: 'DC-10' } }, deps);
     expect(passRes.result).toBe(true);
 
-    // Clearing supervisorSignOff downgrades ISSUED -> PENDING and logs REVOKED
+    // Changing the mitigation the supervisor signed voids the sign-off: ISSUED -> PENDING, REVOKED
     const downgraded = await savePermitParameters(
       {
         issueKey: 'DC-10',
@@ -390,7 +393,7 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
         completedChecklistIds: hotChecklist,
         supervisorSignOff: false,
         supervisorName: 'M. Alvarez',
-        mitigationNotes: 'H2 detector + fire blanket',
+        mitigationNotes: 'Fire blanket only',
         actorAccountId: 'editor-3',
       },
       deps,
@@ -398,13 +401,13 @@ describe('Four-Eyes separation of duties, visibility guards, and live KPI expiry
     expect(downgraded.permit?.status).toBe('PENDING');
     expect(auditEvents).toContain('REVOKED');
 
-    // Even if KVS had an ISSUED RESTRICTED record missing supervisorName, workflowValidator blocks it
+    // Even if KVS had an ISSUED RESTRICTED record with no authenticated supervisor, workflowValidator blocks it
     await upsertProjectPermit(
       'DC',
       {
         ...issued.permit!,
         status: 'ISSUED',
-        supervisorName: undefined,
+        supervisorAccountId: undefined,
       },
       storage,
     );

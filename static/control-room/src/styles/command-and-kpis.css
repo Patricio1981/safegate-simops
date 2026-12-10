@@ -637,3 +637,29 @@
 .sg-command-emergency {
   margin-top: 4px;
 }
+
+/* v3.9.0: quiet refresh note, atmosphere alarms, one-click stop reasons */
+.sg-refresh-note {
+  font-size: 11px;
+  color: var(--sg-text-subtle, #626f86);
+  margin: 4px 0 8px;
+}
+.sg-alarm-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.sg-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sg-quick-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

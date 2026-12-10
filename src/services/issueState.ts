@@ -11,6 +11,13 @@ import {
 } from '../core';
 import { describeWindowEnded } from '../core/display';
 import { inferDraftFromIssueTitle } from './draftInference';
+import {
+  AUTHENTICATED_SUPERVISOR_REASON,
+  evaluatePermitGas,
+  hasAuthenticatedSupervisor,
+  issuedPermitRevocationReasons,
+  stampWorkStarted,
+} from './failSafe';
 import { getEffectiveFacility } from './facilityService';
 import {
   DEMO_REQUESTER_SENTINEL,
@@ -140,11 +147,11 @@ export async function buildIssueState(params: {
   const rawEvaluation = evaluatePermit(permit, allPermits, facility, {
     bufferMinutes: settings.bufferMinutes,
   });
-  const gasEvaluation = evaluateGasReadings(
-    permit,
-    resolveProfile(settings.parameterOverrides),
-    now.getTime(),
-  );
+  // v3.9.0: tests before the last Emergency Stop are void (F-03); before issue, the age is
+  // measured when the window opens (F-09), as the issue path does.
+  const gasEvaluation = evaluatePermitGas(permit, settings, now.getTime(), activeStop, {
+    measureAtStart: permit.status !== 'ISSUED',
+  });
 
   if (permit.status !== 'ISSUED' && permit.status !== 'CANCELLED') {
     applyEvidenceGates(rawEvaluation, permit, gasEvaluation);
@@ -154,14 +161,9 @@ export async function buildIssueState(params: {
         describeWindowEnded(permit.endTime),
       );
     }
-    if (
-      rawEvaluation.simopsStatus === 'RESTRICTED' &&
-      !(permit.supervisorName && permit.supervisorName.trim().length > 0)
-    ) {
+    if (rawEvaluation.simopsStatus === 'RESTRICTED' && !hasAuthenticatedSupervisor(permit)) {
       rawEvaluation.canApprove = false;
-      rawEvaluation.blockReasons.push(
-        'SafeGate rule: a named Shift Supervisor must authorize RESTRICTED SIMOPS operations.',
-      );
+      rawEvaluation.blockReasons.push(AUTHENTICATED_SUPERVISOR_REASON);
     }
     if (emergencyStop) {
       rawEvaluation.canApprove = false;
@@ -172,7 +174,7 @@ export async function buildIssueState(params: {
   }
 
   // Enforce Jira Issue Security Level visibility on conflicting neighbor tickets
-  const realConflictKeys = rawEvaluation.conflicts
+  const realConflictKeys = [...rawEvaluation.conflicts, ...(rawEvaluation.advisories ?? [])]
     .map((c) => c.conflictingIssueKey)
     .filter((k) => k !== issueKey && isRealJiraIssueKey(k));
   const { visibleKeys } =
@@ -408,17 +410,39 @@ export async function getIssuePermitState(
     let wasAutoRevoked = false;
     let autoRevokeReasons: string[] = [];
 
+    // v3.9.0: an ISSUED permit whose ticket is In Progress records the start of work once, so a
+    // later revocation or cancellation keeps the zone held even if work began before the window.
+    if (permit.status === 'ISSUED' && !permit.workStartedAt && isWorkActiveInJira(jiraIssue)) {
+      try {
+        const fresh = await stampWorkStarted(
+          projectKey,
+          normalizedIssueKey,
+          storage,
+          now.toISOString(),
+        );
+        if (fresh) {
+          permit = fresh;
+          allPermits = allPermits.map((p) => (p.issueKey === fresh.issueKey ? fresh : p));
+        }
+      } catch {
+        // Best effort: the validator also records it when it lets the ticket start.
+      }
+    }
+
     if (permit.status === 'ISSUED' && !isPermitEffectivelyExpired(permit, now.getTime())) {
-      const missingRestrictedSupervisor =
-        rawEval.simopsStatus === 'RESTRICTED' &&
-        !(permit.supervisorName && permit.supervisorName.trim().length > 0);
-      if (!rawEval.canApprove || missingRestrictedSupervisor) {
-        autoRevokeReasons = [
-          ...rawEval.blockReasons,
-          ...(missingRestrictedSupervisor
-            ? ['Named Shift Supervisor identification is required for RESTRICTED operations.']
-            : []),
-        ];
+      // v3.9.0: the same checks as every other revocation path (conflicts, authenticated
+      // supervisor for RESTRICTED, atmosphere out of limits), so the panel and the validator agree.
+      const reconcileStop = await getEmergencyStopState(projectKey, storage);
+      const reasons = issuedPermitRevocationReasons(
+        permit,
+        allPermits,
+        facility,
+        settings,
+        now.getTime(),
+        reconcileStop,
+      );
+      if (reasons.length > 0) {
+        autoRevokeReasons = reasons;
         const downgraded: PermitRecord = {
           ...permit,
           status: 'PENDING',
