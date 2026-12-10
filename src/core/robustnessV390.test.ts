@@ -67,7 +67,7 @@ describe('F-02 closing a hot-work permit keeps the post-work fire watch', () => 
     expect(result.conflicts.filter((c) => c.conflictingIssueKey === 'HW-1')).toHaveLength(0);
   });
 
-  it('a revoked (not completed) hot-work permit leaves no tail: work never ran under it', () => {
+  it('a hot-work request cancelled without ever being issued leaves no tail', () => {
     const revoked = { ...closedHotWork, closeReason: 'REVOKED' as const };
     const cs = permit({
       issueKey: 'CS-1',
@@ -76,6 +76,54 @@ describe('F-02 closing a hot-work permit keeps the post-work fire watch', () => 
       endTime: '2026-12-10T16:00:00.000Z',
     });
     const result = evaluatePermit(cs, [revoked, cs], DC, { bufferMinutes: 30 });
+    expect(result.conflicts.filter((c) => c.conflictingIssueKey === 'HW-1')).toHaveLength(0);
+  });
+
+  it('an issued hot-work permit cancelled after its start keeps the fire watch (review HIGH-1)', () => {
+    const cancelled = { ...closedHotWork, closeReason: 'REVOKED' as const, issuedBy: 'Ana' };
+    const cs = permit({
+      issueKey: 'CS-1',
+      hazards: ['CONFINED_SPACE'],
+      startTime: '2026-12-10T15:10:00.000Z',
+      endTime: '2026-12-10T16:00:00.000Z',
+    });
+    const result = evaluatePermit(cs, [cancelled, cs], DC, { bufferMinutes: 30 });
+    expect(result.simopsStatus).toBe('PROHIBITED');
+    expect(result.conflicts.find((c) => c.conflictingIssueKey === 'HW-1')?.source).toBe(
+      'FIRE_WATCH_TAIL',
+    );
+  });
+
+  it('a revoked-then-cancelled hot-work permit keeps the fire watch too', () => {
+    const cancelled = {
+      ...closedHotWork,
+      closeReason: 'REVOKED' as const,
+      revokedAt: '2026-12-10T14:50:00.000Z',
+    };
+    const cs = permit({
+      issueKey: 'CS-1',
+      hazards: ['CONFINED_SPACE'],
+      startTime: '2026-12-10T15:10:00.000Z',
+      endTime: '2026-12-10T16:00:00.000Z',
+    });
+    const result = evaluatePermit(cs, [cancelled, cs], DC, { bufferMinutes: 30 });
+    expect(result.simopsStatus).toBe('PROHIBITED');
+  });
+
+  it('an issued hot-work permit cancelled before its window opened leaves no tail', () => {
+    const cancelled = {
+      ...closedHotWork,
+      closeReason: 'REVOKED' as const,
+      issuedBy: 'Ana',
+      closedAt: '2026-12-10T13:00:00.000Z',
+    };
+    const cs = permit({
+      issueKey: 'CS-1',
+      hazards: ['CONFINED_SPACE'],
+      startTime: '2026-12-10T13:10:00.000Z',
+      endTime: '2026-12-10T13:50:00.000Z',
+    });
+    const result = evaluatePermit(cs, [cancelled, cs], DC, { bufferMinutes: 30 });
     expect(result.conflicts.filter((c) => c.conflictingIssueKey === 'HW-1')).toHaveLength(0);
   });
 
@@ -323,5 +371,87 @@ describe('F-13 an unapproved PENDING request does not block another request', ()
     const corrupt = { ...draftA, startTime: 'not-a-date' };
     const result = evaluatePermit(draftB, [corrupt, draftB], DC, { bufferMinutes: 30 });
     expect(result.simopsStatus).toBe('INVALID');
+  });
+});
+
+describe('Review HIGH-1: a revoked permit keeps its slot until re-issued or cancelled', () => {
+  const revokedHot = permit({
+    issueKey: 'HW-9',
+    status: 'PENDING',
+    revokedAt: '2026-12-10T14:30:00.000Z',
+  });
+  const cs = permit({
+    issueKey: 'CS-9',
+    hazards: ['CONFINED_SPACE'],
+    startTime: '2026-12-10T14:45:00.000Z',
+    endTime: '2026-12-10T15:30:00.000Z',
+  });
+
+  it('blocks a new request in the same zone (gas, stop or config revocation)', () => {
+    const result = evaluatePermit(cs, [revokedHot, cs], DC, { bufferMinutes: 30 });
+    expect(result.simopsStatus).toBe('PROHIBITED');
+    const c = result.conflicts.find((x) => x.conflictingIssueKey === 'HW-9');
+    expect(c?.reason).toMatch(/was revoked at 2026-12-10 14:30 UTC/);
+    expect(result.advisories ?? []).toHaveLength(0);
+  });
+
+  it('does not cascade onto an already-ISSUED permit', () => {
+    const issued = { ...cs, status: 'ISSUED' as const };
+    const result = evaluatePermit(issued, [revokedHot, issued], DC, { bufferMinutes: 30 });
+    expect(result.conflicts.filter((x) => x.conflictingIssueKey === 'HW-9')).toHaveLength(0);
+  });
+
+  it('once cancelled before its start it no longer holds the slot', () => {
+    const cancelled = {
+      ...revokedHot,
+      status: 'CANCELLED' as const,
+      closeReason: 'REVOKED' as const,
+      closedAt: '2026-12-10T13:00:00.000Z',
+    };
+    const result = evaluatePermit(cs, [cancelled, cs], DC, { bufferMinutes: 30 });
+    expect(result.conflicts.filter((x) => x.conflictingIssueKey === 'HW-9')).toHaveLength(0);
+  });
+});
+
+describe('Review MEDIUM-2: a bad gas reading entered late with an earlier test time still counts', () => {
+  const profile = defaultProfile();
+  const base = {
+    o2Pct: 20.9,
+    lelPct: 0,
+    h2sPpm: 0,
+    coPpm: 0,
+    detectorId: 'D1',
+    testerName: 'JP',
+  };
+  const good = { ...base, id: 'g', takenAt: '2026-12-10T10:30:00.000Z', recordedAt: '2026-12-10T10:31:00.000Z' };
+  const lateBad = {
+    ...base,
+    id: 'b',
+    h2sPpm: 50,
+    takenAt: '2026-12-10T10:20:00.000Z',
+    recordedAt: '2026-12-10T10:40:00.000Z',
+  };
+  const now = Date.parse('2026-12-10T10:45:00.000Z');
+
+  it('is out of limits even though an older-recorded good test has a later time', () => {
+    const ev = evaluateGasReadings(
+      { hazards: ['CONFINED_SPACE'], gasReadings: [good, lateBad] },
+      profile,
+      now,
+    );
+    expect(ev.ok).toBe(false);
+    expect(ev.outOfLimits).toBe(true);
+    expect(ev.blockReasons.join(' ')).toMatch(/taken at 2026-12-10 10:20 UTC/);
+  });
+
+  it('is cleared by a test both taken and recorded after it', () => {
+    const retest = { ...good, id: 'g2', takenAt: '2026-12-10T10:42:00.000Z', recordedAt: '2026-12-10T10:43:00.000Z' };
+    const ev = evaluateGasReadings(
+      { hazards: ['CONFINED_SPACE'], gasReadings: [good, lateBad, retest] },
+      profile,
+      now,
+    );
+    expect(ev.ok).toBe(true);
+    expect(ev.latest?.id).toBe('g2');
   });
 });

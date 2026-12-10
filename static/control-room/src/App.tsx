@@ -121,7 +121,7 @@ export const App: React.FC = () => {
     void loadControlRoom();
   }, [loadControlRoom]);
 
-  // F-08: a control room must not show a stale picture. Refresh quietly every 30 s, but never
+  // F-03: a control room must not show a stale picture. Refresh quietly every 30 s, but never
   // while the tab is hidden, a dialog is open or an action is running (it would reset the form).
   const quietRefreshBlocked =
     isLoading ||
@@ -1033,7 +1033,7 @@ export const App: React.FC = () => {
             </div>
             <form onSubmit={handleConfirmEmergencyStop} className="sg-modal-body">
               <div className="sg-control-group">
-                <span className="sg-control-label">Stop now with one click:</span>
+                <span className="sg-control-label">Pick a reason to stop now (no typing needed):</span>
                 <div className="sg-quick-reasons">
                   {EMERGENCY_QUICK_REASONS.map((reason) => (
                     <button

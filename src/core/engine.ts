@@ -62,21 +62,30 @@ function shouldNeighborDataHoldCandidate(
 }
 
 /**
- * F-02 (v3.9.0): closing a hot-work permit as "work completed" ends the work, not the hazard.
- * Smouldering material needs a fire watch after the work stops, so the closed permit keeps
- * blocking as HOT_WORK from its start until the close time, plus the site safety buffer
- * (SafeGate rule: the buffer is the post-hot-work fire watch, see the parameter profile).
- * Returns null when the permit leaves no tail. With no close time on record, the window end is
- * used (fail closed).
+ * F-02 (v3.9.0): closing a hot-work permit ends the work, not the hazard. Smouldering material
+ * needs a fire watch after the work stops, so a closed hot-work permit under which work may have
+ * run keeps blocking as HOT_WORK from its start until the close time, plus the site safety
+ * buffer (SafeGate rule: the buffer is the post-hot-work fire watch, see the parameter profile).
+ *
+ * "Work may have run" means: closed as work completed, or cancelled/revoked after its window
+ * opened while it was or had been issued (issuedBy or revokedAt on record). A request that was
+ * never issued, or one cancelled before its window opened, leaves no tail. With no close time on
+ * record, the window end is used (fail closed).
  */
 export function fireWatchTailView(permit: PermitRecord): PermitRecord | null {
-  if (permit.status !== 'CANCELLED' || permit.closeReason !== 'COMPLETED') return null;
+  if (permit.status !== 'CANCELLED') return null;
   if (!Array.isArray(permit.hazards) || !permit.hazards.includes('HOT_WORK')) return null;
   const startMs = parseIsoTimestampMs(permit.startTime);
   const endMs = parseIsoTimestampMs(permit.endTime);
   const closedMs = permit.closedAt ? parseIsoTimestampMs(permit.closedAt) : null;
   const tailEndMs = closedMs ?? endMs;
   if (tailEndMs === null) return null;
+  if (permit.closeReason !== 'COMPLETED') {
+    const wasIssued = Boolean(permit.issuedBy) || Boolean(permit.revokedAt);
+    if (!wasIssued) return null;
+    // Cancelled before its window opened: no work ran under it. Unknown start: fail closed.
+    if (startMs !== null && tailEndMs <= startMs) return null;
+  }
   const tailStartMs = Math.min(startMs ?? tailEndMs - 60_000, tailEndMs - 60_000);
   return {
     ...permit,
@@ -87,11 +96,31 @@ export function fireWatchTailView(permit: PermitRecord): PermitRecord | null {
   };
 }
 
-/** The permit as a neighbor sees it: itself, its fire-watch tail, or nothing. */
-function neighborView(permit: PermitRecord): { view: PermitRecord; tail: boolean } | null {
-  if (isBlockingPermitStatus(permit.status)) return { view: permit, tail: false };
+/**
+ * F-13 / F-02 (v3.9.0): an ISSUED permit that was revoked back to PENDING (gas, Emergency Stop,
+ * configuration change) may still have people and equipment in the zone. SafeGate rule: it
+ * keeps holding its slot against new requests, as if issued, until it is re-issued or cancelled.
+ */
+export function isRevokedHold(permit: PermitRecord): boolean {
+  return permit.status === 'PENDING' && Boolean(permit.revokedAt);
+}
+
+type NeighborKind = 'SELF' | 'TAIL' | 'REVOKED_HOLD';
+
+/**
+ * The permit as a neighbor sees it: itself, its fire-watch tail, a revoked permit holding its
+ * slot (only against requests, never against an already-ISSUED candidate), or nothing.
+ */
+function neighborView(
+  permit: PermitRecord,
+  candidateStatus: PermitRecord['status'] | null,
+): { view: PermitRecord; kind: NeighborKind } | null {
+  if (isRevokedHold(permit) && candidateStatus !== 'ISSUED') {
+    return { view: { ...permit, status: 'ISSUED' }, kind: 'REVOKED_HOLD' };
+  }
+  if (isBlockingPermitStatus(permit.status)) return { view: permit, kind: 'SELF' };
   const tail = fireWatchTailView(permit);
-  return tail ? { view: tail, tail: true } : null;
+  return tail ? { view: tail, kind: 'TAIL' } : null;
 }
 
 /**
@@ -328,7 +357,7 @@ export function evaluatePermit(
         const suffix =
           intraPair.compatibility === 'PROHIBITED'
             ? ' Split into sequential permits separated by the safety buffer.'
-            : ' Document explicit mitigation controls and obtain named supervisor sign-off.';
+            : ' Document explicit mitigation controls and obtain Shift Supervisor sign-off in Jira.';
         conflicts.push({
           conflictingPermitId: candidate.id,
           conflictingIssueKey: candidate.issueKey,
@@ -350,7 +379,7 @@ export function evaluatePermit(
   const candidateIsRequest = candidate.status !== 'ISSUED';
   for (const raw of existingPermits) {
     if (raw.id === candidate.id) continue;
-    const seen = neighborView(raw);
+    const seen = neighborView(raw, candidate.status);
     if (!seen) continue;
     const existing = seen.view;
     const blocks = shouldExistingBlockCandidate(candidate.status, existing.status);
@@ -389,8 +418,10 @@ export function evaluatePermit(
         ) {
           let reason = pair.reason;
           if (rel.dropZoneOnlyLevels !== undefined) reason += multiLevelNote(rel.dropZoneOnlyLevels);
-          if (seen.tail) {
+          if (seen.kind === 'TAIL') {
             reason = `Post-hot-work fire watch: ${existing.issueKey} was closed at ${existing.endTime.slice(0, 16).replace('T', ' ')} UTC and the zone stays blocked for the ${bufferMinutes}-min safety buffer after hot work ends (SafeGate rule). ${reason}`;
+          } else if (seen.kind === 'REVOKED_HOLD') {
+            reason = `${existing.issueKey} was revoked at ${(raw.revokedAt ?? '').slice(0, 16).replace('T', ' ')} UTC and is not cancelled: work may still be under way, so it keeps its slot until it is re-issued or cancelled (SafeGate rule). ${reason}`;
           }
           worstConflict = {
             conflictingPermitId: existing.id,
@@ -404,7 +435,7 @@ export function evaluatePermit(
             reason,
             overlapStart: new Date(overlapStartMs).toISOString(),
             overlapEnd: new Date(overlapEndMs).toISOString(),
-            ...(seen.tail ? { source: 'FIRE_WATCH_TAIL' as const } : {}),
+            ...(seen.kind === 'TAIL' ? { source: 'FIRE_WATCH_TAIL' as const } : {}),
           };
         }
       }
@@ -608,7 +639,7 @@ export function findNextSafeWindow(
   for (const raw of existingPermits) {
     if (request.excludePermitId && raw.id === request.excludePermitId) continue;
     // The solver stays conservative: PENDING requests and fire-watch tails both block a slot.
-    const seen = neighborView(raw);
+    const seen = neighborView(raw, null);
     if (!seen) continue;
     const existing = seen.view;
 

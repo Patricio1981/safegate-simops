@@ -472,7 +472,31 @@ export function evaluateGasReadings(
     return !Number.isNaN(t) && (voidBeforeMs === null || t >= voidBeforeMs);
   });
   const voidedReadings = allReadings.length - usable.length;
-  const latest = latestGasReading({ gasReadings: usable });
+  // F-01 (v3.9.0): a bad reading counts until a passing test clears it. A passing test clears it
+  // only if it was both taken and recorded after the bad one, so a bad reading entered late with
+  // an earlier test time cannot hide behind an older good one (and a good one cannot be
+  // back-dated over a bad one). Unreadable record times never clear and are never cleared.
+  const recordedMs = (r: GasReading, fallback: number): number => {
+    const t = Date.parse(r.recordedAt);
+    return Number.isNaN(t) ? fallback : t;
+  };
+  const failing = usable.filter((r) =>
+    checkReading(r, permit.hazards, profile).some((c) => !c.pass),
+  );
+  const uncleared = failing.filter(
+    (bad) =>
+      !usable.some(
+        (good) =>
+          !failing.includes(good) &&
+          Date.parse(good.takenAt) > Date.parse(bad.takenAt) &&
+          recordedMs(good, -Infinity) >= recordedMs(bad, Infinity),
+      ),
+  );
+  const latestByTime = latestGasReading({ gasReadings: usable });
+  const latest =
+    uncleared.length > 0
+      ? uncleared.reduce((a, b) => (recordedMs(b, Infinity) >= recordedMs(a, Infinity) ? b : a))
+      : latestByTime;
   if (!latest) {
     const blockReasons: string[] = [];
     if (required) {
@@ -501,7 +525,7 @@ export function evaluateGasReadings(
   // F-01: a bad atmosphere is a bad atmosphere, whatever the permit hazards say.
   if (failed.length > 0) {
     blockReasons.push(
-      `Latest atmospheric test is outside the profile limits: ${failed
+      `${latest === latestByTime ? 'Latest atmospheric test' : `Atmospheric test taken at ${latest.takenAt.slice(0, 16).replace('T', ' ')} UTC (recorded later, not cleared by a newer test)`} is outside the profile limits: ${failed
         .map((c) => `${c.parameter} ${c.reading} ${c.unit} (limit ${c.limitText})`)
         .join('; ')}. Ventilate or purge, then record a new test.`,
     );

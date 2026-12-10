@@ -188,7 +188,7 @@ export const ConflictAlerts: React.FC<ConflictAlertsProps> = ({
             title={`Permit ISSUED — Authorized with RESTRICTED SIMOPS Controls (${evaluation.conflicts.length})`}
           >
             <Text>
-              Controls were verified and the named Shift Supervisor signed off before issue. Keep the
+              Controls were verified and the Shift Supervisor signed off in Jira before issue. Keep the
               mitigation in force for the whole window.
             </Text>
           </SectionMessage>

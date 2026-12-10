@@ -325,7 +325,7 @@ export async function checkPermitSafetyAction(
     const rawEvaluation = evaluatePermit(candidate, existingPermits, facility, {
       bufferMinutes: settings.bufferMinutes,
     });
-    const realConflictKeys = rawEvaluation.conflicts
+    const realConflictKeys = [...rawEvaluation.conflicts, ...(rawEvaluation.advisories ?? [])]
       .map((c) => c.conflictingIssueKey)
       .filter((k) => k !== candidate.issueKey && isRealJiraIssueKey(k));
     const { visibleKeys } =

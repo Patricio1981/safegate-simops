@@ -51,13 +51,15 @@ export function redactEvaluationConflicts(
   targetIssueKey: string,
   visibleKeys: Set<string> | null,
 ): PermitEvaluationResult {
-  if (visibleKeys === null || evaluation.conflicts.length === 0) {
+  const advisories = evaluation.advisories ?? [];
+  if (visibleKeys === null || (evaluation.conflicts.length === 0 && advisories.length === 0)) {
     return evaluation;
   }
 
   const normalizedTarget = targetIssueKey.trim().toUpperCase();
   const redactedKeys = new Set<string>();
-  const redactedConflicts: ConflictDetail[] = evaluation.conflicts.map((conflict) => {
+  // v3.9.0: overlap advisories name other requests too, so they follow the same rule.
+  const redactOne = (conflict: ConflictDetail): ConflictDetail => {
     const conflictKey = conflict.conflictingIssueKey.trim().toUpperCase();
     if (
       conflictKey === normalizedTarget ||
@@ -72,23 +74,29 @@ export function redactEvaluationConflicts(
       conflictingIssueKey: RESTRICTED_ISSUE_KEY,
       conflictingTitle: RESTRICTED_ISSUE_TITLE,
     };
-  });
+  };
+  const redactedConflicts: ConflictDetail[] = evaluation.conflicts.map(redactOne);
+  const redactedAdvisories: ConflictDetail[] = advisories.map(redactOne);
 
   if (redactedKeys.size === 0) {
     return evaluation;
   }
 
-  const redactedBlockReasons = evaluation.blockReasons.map((reason) => {
-    let next = reason;
+  const scrub = (text: string): string => {
+    let next = text;
     for (const hiddenKey of redactedKeys) {
       next = next.split(hiddenKey).join(RESTRICTED_ISSUE_KEY);
     }
     return next;
-  });
+  };
+  const redactedBlockReasons = evaluation.blockReasons.map(scrub);
 
   return {
     ...evaluation,
-    conflicts: redactedConflicts,
+    conflicts: redactedConflicts.map((c) => ({ ...c, reason: scrub(c.reason) })),
+    ...(evaluation.advisories
+      ? { advisories: redactedAdvisories.map((c) => ({ ...c, reason: scrub(c.reason) })) }
+      : {}),
     blockReasons: redactedBlockReasons,
   };
 }

@@ -144,7 +144,7 @@ export const ParameterProfilePanel: React.FC<ParameterProfilePanelProps> = ({
                           />
                           <div className="sg-muted sg-small">
                             Looser than the reference default: the reason is recorded in the Audit
-                            Log, and ISSUED permits that no longer meet the new value are revoked.
+                            Log with your name.
                           </div>
                         </div>
                       )}

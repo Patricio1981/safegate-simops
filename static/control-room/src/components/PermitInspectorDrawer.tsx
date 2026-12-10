@@ -274,14 +274,14 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
               <h3 className="sg-drawer-section-title">Restricted Gate Controls</h3>
               <div
                 className={`sg-callout ${
-                  permit.supervisorSignOff ? 'sg-callout-ok' : 'sg-callout-warning'
+                  permit.supervisorAccountId ? 'sg-callout-ok' : 'sg-callout-warning'
                 }`}
               >
                 <div>
                   <strong>Supervisor Sign-Off:</strong>{' '}
-                  {permit.supervisorSignOff
-                    ? `Confirmed${permit.supervisorName ? ` (${permit.supervisorName})` : ''}`
-                    : 'Pending named Shift Supervisor confirmation'}
+                  {permit.supervisorAccountId
+                    ? `Signed off in Jira${permit.supervisorName ? ` by ${permit.supervisorName}` : ''}${permit.supervisorSignedAt ? ` at ${permit.supervisorSignedAt.slice(0, 16).replace('T', ' ')} UTC` : ''}`
+                    : 'Pending: a Shift Supervisor must sign off in their own Jira session'}
                 </div>
                 {permit.mitigationNotes ? (
                   <div className="sg-mitigation-note">

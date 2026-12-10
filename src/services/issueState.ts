@@ -14,6 +14,7 @@ import {
   AUTHENTICATED_SUPERVISOR_REASON,
   evaluatePermitGas,
   hasAuthenticatedSupervisor,
+  issuedPermitRevocationReasons,
 } from './failSafe';
 import { getEffectiveFacility } from './facilityService';
 import {
@@ -169,7 +170,7 @@ export async function buildIssueState(params: {
   }
 
   // Enforce Jira Issue Security Level visibility on conflicting neighbor tickets
-  const realConflictKeys = rawEvaluation.conflicts
+  const realConflictKeys = [...rawEvaluation.conflicts, ...(rawEvaluation.advisories ?? [])]
     .map((c) => c.conflictingIssueKey)
     .filter((k) => k !== issueKey && isRealJiraIssueKey(k));
   const { visibleKeys } =
@@ -405,16 +406,19 @@ export async function getIssuePermitState(
     let autoRevokeReasons: string[] = [];
 
     if (permit.status === 'ISSUED' && !isPermitEffectivelyExpired(permit, now.getTime())) {
-      const missingRestrictedSupervisor =
-        rawEval.simopsStatus === 'RESTRICTED' &&
-        !(permit.supervisorName && permit.supervisorName.trim().length > 0);
-      if (!rawEval.canApprove || missingRestrictedSupervisor) {
-        autoRevokeReasons = [
-          ...rawEval.blockReasons,
-          ...(missingRestrictedSupervisor
-            ? ['Named Shift Supervisor identification is required for RESTRICTED operations.']
-            : []),
-        ];
+      // v3.9.0: the same checks as every other revocation path (conflicts, authenticated
+      // supervisor for RESTRICTED, atmosphere out of limits), so the panel and the validator agree.
+      const reconcileStop = await getEmergencyStopState(projectKey, storage);
+      const reasons = issuedPermitRevocationReasons(
+        permit,
+        allPermits,
+        facility,
+        settings,
+        now.getTime(),
+        reconcileStop,
+      );
+      if (reasons.length > 0) {
+        autoRevokeReasons = reasons;
         const downgraded: PermitRecord = {
           ...permit,
           status: 'PENDING',

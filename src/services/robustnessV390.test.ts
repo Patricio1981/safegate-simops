@@ -22,6 +22,8 @@ import {
   upsertProjectPermit,
 } from './index';
 import { evaluateWorkflowTransition } from './workflowValidator';
+import { RESTRICTED_ISSUE_KEY, redactEvaluationConflicts } from './visibility';
+import { evaluatePermit, getFacilityPreset } from '../core';
 
 /**
  * v3.9.0 robustness round, services (external report 10 Dec 2026: F-01, F-02, F-03, F-04,
@@ -586,5 +588,51 @@ describe('Fail-safe sweep: the start gate holds on any missing or doubtful evide
     await upsertProjectPermit(P, permit({ issueKey: 'ROB-5', gasReadings: [reading('2026-12-10T13:50:00.000Z', LETHAL)] }), h.storage);
     await updateFacilityConfig({ projectKey: P, presetId: 'DATA_CENTER', bufferMinutes: 30 }, h.deps);
     expect((await stored(h.storage, 'ROB-5')).status).toBe('PENDING');
+  });
+});
+
+describe('Independent review fixes (PR #15)', () => {
+  it('MEDIUM-2: a lethal test entered late with an earlier time still revokes the ISSUED permit', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-5' }), h.storage);
+    const state = await recordGasReading(
+      {
+        issueKey: 'ROB-5',
+        projectKey: P,
+        reading: { ...LETHAL, takenAt: '2026-12-10T13:40:00.000Z' },
+      },
+      h.deps,
+    );
+    expect(state.permit?.status).toBe('PENDING');
+    expect(h.synced.some((x) => x.issueKey === 'ROB-5' && x.event === 'REVOKED')).toBe(true);
+  });
+
+  it('MEDIUM-3: panel load revokes a RESTRICTED ISSUED permit that only has a typed supervisor name', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({
+        issueKey: 'ROB-8',
+        hazards: ['HOT_WORK'],
+        mitigationNotes: 'Fire blankets, H2 monitor, watch',
+        supervisorName: 'usuario2',
+        supervisorSignOff: true,
+      }),
+      h.storage,
+    );
+    const state = await getIssuePermitState({ issueKey: 'ROB-8', projectKey: P }, h.deps);
+    expect(state.permit?.status).toBe('PENDING');
+    expect((await stored(h.storage, 'ROB-8')).revokedAt).toBe(NOW.toISOString());
+  });
+
+  it('MEDIUM-4: overlap advisories are redacted for issues the caller cannot see', () => {
+    const DC = getFacilityPreset('DATA_CENTER');
+    const a = permit({ issueKey: 'SEC-1', zoneId: 'DC_HALL_B', hazards: ['CONFINED_SPACE'], status: 'PENDING' });
+    const b = permit({ issueKey: 'SEC-2', zoneId: 'DC_HALL_B', hazards: ['HOT_WORK'], status: 'PENDING' });
+    const raw = evaluatePermit(b, [a, b], DC, { bufferMinutes: 30 });
+    expect(raw.advisories?.[0]?.conflictingIssueKey).toBe('SEC-1');
+    const red = redactEvaluationConflicts(raw, 'SEC-2', new Set(['SEC-2']));
+    expect(red.advisories?.[0]?.conflictingIssueKey).toBe(RESTRICTED_ISSUE_KEY);
+    expect(JSON.stringify(red.advisories)).not.toContain('SEC-1');
   });
 });

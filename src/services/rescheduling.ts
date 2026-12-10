@@ -170,7 +170,7 @@ export async function applySafeWindow(
   const allPermits = await upsertProjectPermit(normalizedProjectKey, proposed, storage);
   const slotStatusLabel =
     preCheck.simopsStatus === 'RESTRICTED'
-      ? 'RESTRICTED slot (requires mitigation controls, checklist re-verification & named supervisor sign-off)'
+      ? 'RESTRICTED slot (requires mitigation controls, checklist re-verification & Shift Supervisor sign-off in Jira)'
       : 'verified conflict-free (CLEAR) slot (physical pre-work checklist re-verification required)';
   const zoneName = facility.zones.find((z) => z.id === proposed.zoneId)?.name;
   const [lastSync] = await Promise.all([
