@@ -311,6 +311,22 @@ export function validateFacilityConfig(
     }
   }
 
+  // F-05 (v3.9.0): an ISOLATED zone is, by definition, not next to, above or below any other
+  // zone. A relation on it is a modeling error that would hide or invent conflicts.
+  for (const z of normalizedZones) {
+    if (z.level !== 'ISOLATED') continue;
+    const related = new Set<string>([
+      ...(adjSets.get(z.id) ?? []),
+      ...(belowSets.get(z.id) ?? []),
+      ...(aboveSets.get(z.id) ?? []),
+    ]);
+    if (related.size > 0) {
+      errors.push(
+        `Zone "${z.id}" is ISOLATED, so it cannot be adjacent to, above or below other zones (linked to: ${Array.from(related).sort().join(', ')}). Pick GROUND, ELEVATED or ROOF, or remove the links.`,
+      );
+    }
+  }
+
   // Enforce elevation level coherence for vertical relations (ROOF > ELEVATED > GROUND; ISOLATED exempt)
   for (const upperZone of normalizedZones) {
     const upperRank = LEVEL_RANK[upperZone.level];

@@ -165,7 +165,7 @@ export interface ConflictDetail {
   reason: string;
   overlapStart: string;
   overlapEnd: string;
-  source?: 'PAIRWISE' | 'INTRINSIC_ZONE' | 'INTRA_PERMIT';
+  source?: 'PAIRWISE' | 'INTRINSIC_ZONE' | 'INTRA_PERMIT' | 'FIRE_WATCH_TAIL';
 }
 
 export interface PermitEvaluationOptions {
@@ -185,6 +185,11 @@ export interface PermitEvaluationResult {
   requiresSupervisorSignOff: boolean;
   blockReasons: string[];
   bufferMinutesApplied: number;
+  /**
+   * F-13 (v3.9.0): overlaps with other unapproved PENDING requests. They do not change the
+   * verdict; whichever request is issued first blocks the other.
+   */
+  advisories?: ConflictDetail[];
 }
 
 export interface SafeWindowRequest {

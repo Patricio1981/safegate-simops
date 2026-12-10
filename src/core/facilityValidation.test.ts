@@ -236,7 +236,8 @@ describe('validateFacilityConfig — deterministic CUSTOM topology validator', (
         { id: 'GROUND_PAD', name: 'Ground Pad', level: 'GROUND' },
       ],
     });
-    expect(withIsolated.valid).toBe(true);
+    // v3.9.0 (F-05): an ISOLATED zone cannot sit above (or next to) another zone.
+    expect(withIsolated.valid).toBe(false);
   });
 
   it('rejects neighbor reference lists exceeding MAX_CUSTOM_ZONES entries', () => {

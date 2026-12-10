@@ -28,7 +28,7 @@ const FIXED_NOW = () => new Date('2026-12-10T09:15:00Z');
 describe('permitService — storage, deterministic gate & demo seeders', () => {
   it('enforces PROHIBITED block, computes Safe Window, and issues only after checklist', async () => {
     const storage = evidenceReadyStorage(createMemoryStorageAdapter());
-    const jira = createNoopJiraSyncAdapter();
+    const jira = createNoopJiraSyncAdapter(FIXED_NOW);
     const deps = { storage, jira, now: FIXED_NOW };
     await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
 
@@ -458,7 +458,8 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     const deps = { storage, jira: trackingJira, now: FIXED_NOW };
     await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
 
-    // 1. Create two colliding permits in ZONE_B; saving the second must re-sync the first neighbor!
+    // 1. An ISSUED purge in ZONE_B, then a colliding welding request: the request is PROHIBITED.
+    //    v3.9.0 (F-13): only an ISSUED permit blocks; two PENDING requests only see an advisory.
     await savePermitParameters(
       {
         issueKey: 'PLAT-201',
@@ -470,6 +471,15 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
       },
       deps,
     );
+    const issuedRes = await approveAndIssuePermit(
+      {
+        issueKey: 'PLAT-201',
+        projectKey: 'PLAT',
+        completedChecklistIds: getRequiredChecklist(['FLAMMABLE_LINE']).map((c) => c.id),
+      },
+      deps,
+    );
+    expect(issuedRes.approved).toBe(true);
     syncedEvents.length = 0;
 
     await savePermitParameters(
@@ -484,29 +494,15 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
       deps,
     );
     expect(syncedEvents).toEqual(
-      expect.arrayContaining([
-        { issueKey: 'PLAT-202', simopsStatus: 'PROHIBITED' },
-        { issueKey: 'PLAT-201', simopsStatus: 'PROHIBITED' },
-      ]),
+      expect.arrayContaining([{ issueKey: 'PLAT-202', simopsStatus: 'PROHIBITED' }]),
     );
 
-    // Cancelling PLAT-202 must re-sync PLAT-201 back to CLEAR
+    // Cancelling PLAT-202 leaves the ISSUED purge CLEAR
     syncedEvents.length = 0;
     await cancelPermit({ issueKey: 'PLAT-202', projectKey: 'PLAT' }, deps);
-    expect(syncedEvents).toEqual(
-      expect.arrayContaining([{ issueKey: 'PLAT-201', simopsStatus: 'CLEAR' }]),
-    );
+    expect(syncedEvents.filter((e) => e.issueKey === 'PLAT-201' && e.simopsStatus !== 'CLEAR')).toEqual([]);
 
     // 2. Live EXPIRED alert when an ISSUED permit's endTime <= now and Jira status is In Progress
-    const issuedRes = await approveAndIssuePermit(
-      {
-        issueKey: 'PLAT-201',
-        projectKey: 'PLAT',
-        completedChecklistIds: getRequiredChecklist(['FLAMMABLE_LINE']).map((c) => c.id),
-      },
-      deps,
-    );
-    expect(issuedRes.approved).toBe(true);
     const afterExpiryRoom = await getControlRoomState(
       { projectKey: 'PLAT' },
       { storage, jira: trackingJira, now: () => new Date('2026-12-10T12:30:00.000Z') },
@@ -708,6 +704,9 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
       },
       deps,
     );
+    // v3.9.0 (F-13): only an ISSUED neighbor blocks, so the purge is issued for this check.
+    const purge = (await listProjectPermits('PLAT', storage)).find((p) => p.issueKey === 'PLAT-71')!;
+    await upsertProjectPermit('PLAT', { ...purge, status: 'ISSUED' }, storage);
 
     const state = await getIssuePermitState({ issueKey: 'PLAT-70', projectKey: 'PLAT' }, deps);
     expect(state.safeWindows.length).toBeGreaterThan(0);
@@ -949,7 +948,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
       hazards: ['FLAMMABLE_LINE' as const],
       startTime: '2026-12-09T08:30:00.000Z',
       endTime: '2026-12-09T10:30:00.000Z',
-      status: 'PENDING' as const,
+      status: 'ISSUED' as const,
       completedChecklistIds: [],
     };
     const evaluation = evaluatePermit(

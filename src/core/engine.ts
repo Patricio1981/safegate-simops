@@ -1,5 +1,10 @@
 import { getMissingChecklistIds, getRequiredChecklist } from './checklists';
-import { DEFAULT_BUFFER_MINUTES, findZone, getZoneRelation } from './facilities';
+import {
+  DEFAULT_BUFFER_MINUTES,
+  findZone,
+  getMultiLevelVerticalRelation,
+  getZoneRelation,
+} from './facilities';
 import { evaluateHazardPair } from './matrix';
 import { VALID_HAZARD_SET } from './display';
 import {
@@ -13,6 +18,7 @@ import {
   SafeWindowSlot,
   SiteSafetyBriefing,
   ValidationError,
+  ZoneRelation,
 } from './types';
 
 const ISO_WITH_TZ_REGEX =
@@ -31,19 +37,91 @@ export function isBlockingPermitStatus(status: PermitRecord['status']): boolean 
 }
 
 /**
- * Safety priority invariant: an already-ISSUED active permit cannot be retroactively
- * blocked or downgraded by an unapproved PENDING draft request. PENDING drafts are still
- * blocked against both ISSUED and other PENDING permits.
+ * Who blocks whom (v3.9.0, F-13): only an ISSUED permit (or the fire-watch tail of a completed
+ * hot-work permit, which counts as ISSUED) blocks a candidate. An unapproved PENDING request
+ * authorizes no work, so it cannot block another request: the overlap is reported as an
+ * advisory, and whichever is issued first then blocks the other.
  */
 export function shouldExistingBlockCandidate(
+  _candidateStatus: PermitRecord['status'],
+  existingStatus: PermitRecord['status'],
+): boolean {
+  return existingStatus === 'ISSUED';
+}
+
+/**
+ * Fail-closed data checks (corrupt or unmapped neighbors) keep the wider pre-v3.9.0 scope: any
+ * active neighbor counts, except a PENDING one under an already-ISSUED candidate.
+ */
+function shouldNeighborDataHoldCandidate(
   candidateStatus: PermitRecord['status'],
   existingStatus: PermitRecord['status'],
 ): boolean {
   if (!isBlockingPermitStatus(existingStatus)) return false;
-  if (candidateStatus === 'ISSUED' && existingStatus === 'PENDING') {
-    return false;
-  }
-  return true;
+  return !(candidateStatus === 'ISSUED' && existingStatus === 'PENDING');
+}
+
+/**
+ * F-02 (v3.9.0): closing a hot-work permit as "work completed" ends the work, not the hazard.
+ * Smouldering material needs a fire watch after the work stops, so the closed permit keeps
+ * blocking as HOT_WORK from its start until the close time, plus the site safety buffer
+ * (SafeGate rule: the buffer is the post-hot-work fire watch, see the parameter profile).
+ * Returns null when the permit leaves no tail. With no close time on record, the window end is
+ * used (fail closed).
+ */
+export function fireWatchTailView(permit: PermitRecord): PermitRecord | null {
+  if (permit.status !== 'CANCELLED' || permit.closeReason !== 'COMPLETED') return null;
+  if (!Array.isArray(permit.hazards) || !permit.hazards.includes('HOT_WORK')) return null;
+  const startMs = parseIsoTimestampMs(permit.startTime);
+  const endMs = parseIsoTimestampMs(permit.endTime);
+  const closedMs = permit.closedAt ? parseIsoTimestampMs(permit.closedAt) : null;
+  const tailEndMs = closedMs ?? endMs;
+  if (tailEndMs === null) return null;
+  const tailStartMs = Math.min(startMs ?? tailEndMs - 60_000, tailEndMs - 60_000);
+  return {
+    ...permit,
+    hazards: ['HOT_WORK'],
+    status: 'ISSUED',
+    startTime: new Date(tailStartMs).toISOString(),
+    endTime: new Date(tailEndMs).toISOString(),
+  };
+}
+
+/** The permit as a neighbor sees it: itself, its fire-watch tail, or nothing. */
+function neighborView(permit: PermitRecord): { view: PermitRecord; tail: boolean } | null {
+  if (isBlockingPermitStatus(permit.status)) return { view: permit, tail: false };
+  const tail = fireWatchTailView(permit);
+  return tail ? { view: tail, tail: true } : null;
+}
+
+/**
+ * Spatial relation used for conflicts: the direct one, or (F-05) a multi-level vertical one
+ * that only carries the crane drop zone.
+ */
+function resolveConflictRelation(
+  facility: FacilityConfig,
+  candidateZoneId: string,
+  existingZoneId: string,
+): { relation: Exclude<ZoneRelation, 'NONE'>; dropZoneOnlyLevels?: number } | null {
+  const direct = getZoneRelation(facility, candidateZoneId, existingZoneId);
+  if (direct !== 'NONE') return { relation: direct };
+  const multi = getMultiLevelVerticalRelation(facility, candidateZoneId, existingZoneId);
+  return multi ? { relation: multi.relation, dropZoneOnlyLevels: multi.levels } : null;
+}
+
+/** True when this hazard pair is carried by the relation (multi-level: crane above only). */
+function pairCarried(
+  rel: { relation: Exclude<ZoneRelation, 'NONE'>; dropZoneOnlyLevels?: number },
+  candidateHazard: HazardClass,
+  existingHazard: HazardClass,
+): boolean {
+  if (rel.dropZoneOnlyLevels === undefined) return true;
+  const upper = rel.relation === 'VERTICAL_ABOVE' ? existingHazard : candidateHazard;
+  return upper === 'OVERHEAD_CRANE';
+}
+
+function multiLevelNote(levels: number): string {
+  return ` SafeGate rule: a dropped load falls through every level below the crane (${levels} levels here).`;
 }
 
 function isCorruptActivePermit(permit: PermitRecord): boolean {
@@ -132,7 +210,7 @@ export function evaluatePermit(
   const unmappedNeighbors = existingPermits.filter(
     (existing) =>
       existing.id !== candidate.id &&
-      shouldExistingBlockCandidate(candidate.status, existing.status) &&
+      shouldNeighborDataHoldCandidate(candidate.status, existing.status) &&
       !findZone(facility, existing.zoneId),
   );
   if (unmappedNeighbors.length > 0) {
@@ -150,7 +228,7 @@ export function evaluatePermit(
   const corruptNeighbors = existingPermits.filter(
     (existing) =>
       existing.id !== candidate.id &&
-      shouldExistingBlockCandidate(candidate.status, existing.status) &&
+      shouldNeighborDataHoldCandidate(candidate.status, existing.status) &&
       findZone(facility, existing.zoneId) &&
       isCorruptActivePermit(existing),
   );
@@ -176,6 +254,8 @@ export function evaluatePermit(
     candidate.completedChecklistIds ?? [],
   );
 
+  // F-13: overlapping PENDING requests, filled by the pairwise loop below (shared by reference).
+  const advisories: ConflictDetail[] = [];
   const buildResult = (
     overrides: Pick<PermitEvaluationResult, 'decision' | 'simopsStatus' | 'canApprove'> &
       Partial<
@@ -198,6 +278,7 @@ export function evaluatePermit(
     requiresSupervisorSignOff: false,
     blockReasons: [],
     bufferMinutesApplied: bufferMinutes,
+    advisories,
     ...overrides,
   });
 
@@ -266,9 +347,16 @@ export function evaluatePermit(
     }
   }
 
-  for (const existing of existingPermits) {
-    if (existing.id === candidate.id) continue;
-    if (!shouldExistingBlockCandidate(candidate.status, existing.status)) continue;
+  const candidateIsRequest = candidate.status !== 'ISSUED';
+  for (const raw of existingPermits) {
+    if (raw.id === candidate.id) continue;
+    const seen = neighborView(raw);
+    if (!seen) continue;
+    const existing = seen.view;
+    const blocks = shouldExistingBlockCandidate(candidate.status, existing.status);
+    // F-13: an overlapping request is shown to another request as an advisory only.
+    const advisoryOnly = !blocks && candidateIsRequest && existing.status === 'PENDING';
+    if (!blocks && !advisoryOnly) continue;
 
     const exStartMs = parseIsoTimestampMs(existing.startTime);
     const exEndMs = parseIsoTimestampMs(existing.endTime);
@@ -279,8 +367,9 @@ export function evaluatePermit(
       candStartMs < exEndMs + bufferMs && exStartMs < candEndMs + bufferMs;
     if (!overlapsWithBuffer) continue;
 
-    const relation = getZoneRelation(facility, candidate.zoneId, existing.zoneId);
-    if (relation === 'NONE') continue;
+    const rel = resolveConflictRelation(facility, candidate.zoneId, existing.zoneId);
+    if (!rel) continue;
+    const relation = rel.relation;
 
     // Find the worst conflict between this candidate and this existing permit
     let worstConflict: ConflictDetail | null = null;
@@ -290,6 +379,7 @@ export function evaluatePermit(
     for (const candHazard of validHazards) {
       for (const exHazard of existing.hazards) {
         if (!VALID_HAZARD_SET.has(exHazard)) continue;
+        if (!pairCarried(rel, candHazard, exHazard)) continue;
         const pair = evaluateHazardPair(candHazard, exHazard, relation);
         if (pair.compatibility === 'ALLOWED') continue;
 
@@ -297,6 +387,11 @@ export function evaluatePermit(
           !worstConflict ||
           (worstConflict.severity === 'RESTRICTED' && pair.compatibility === 'PROHIBITED')
         ) {
+          let reason = pair.reason;
+          if (rel.dropZoneOnlyLevels !== undefined) reason += multiLevelNote(rel.dropZoneOnlyLevels);
+          if (seen.tail) {
+            reason = `Post-hot-work fire watch: ${existing.issueKey} was closed at ${existing.endTime.slice(0, 16).replace('T', ' ')} UTC and the zone stays blocked for the ${bufferMinutes}-min safety buffer after hot work ends (SafeGate rule). ${reason}`;
+          }
           worstConflict = {
             conflictingPermitId: existing.id,
             conflictingIssueKey: existing.issueKey,
@@ -306,16 +401,21 @@ export function evaluatePermit(
             relation,
             candidateHazard: candHazard,
             existingHazard: exHazard,
-            reason: pair.reason,
+            reason,
             overlapStart: new Date(overlapStartMs).toISOString(),
             overlapEnd: new Date(overlapEndMs).toISOString(),
+            ...(seen.tail ? { source: 'FIRE_WATCH_TAIL' as const } : {}),
           };
         }
       }
     }
 
     if (worstConflict) {
-      conflicts.push(worstConflict);
+      if (advisoryOnly) {
+        advisories.push(worstConflict);
+      } else {
+        conflicts.push(worstConflict);
+      }
     }
   }
 
@@ -505,22 +605,27 @@ export function findNextSafeWindow(
   const blockedIntervals: TimeInterval[] = [];
   const restrictedIntervals: TimeInterval[] = [];
 
-  for (const existing of existingPermits) {
-    if (request.excludePermitId && existing.id === request.excludePermitId) continue;
-    if (!isBlockingPermitStatus(existing.status)) continue;
+  for (const raw of existingPermits) {
+    if (request.excludePermitId && raw.id === request.excludePermitId) continue;
+    // The solver stays conservative: PENDING requests and fire-watch tails both block a slot.
+    const seen = neighborView(raw);
+    if (!seen) continue;
+    const existing = seen.view;
 
     const exStartMs = parseIsoTimestampMs(existing.startTime);
     const exEndMs = parseIsoTimestampMs(existing.endTime);
     if (exStartMs === null || exEndMs === null || exEndMs <= exStartMs) continue;
 
-    const relation = getZoneRelation(facility, request.zoneId, existing.zoneId);
-    if (relation === 'NONE') continue;
+    const rel = resolveConflictRelation(facility, request.zoneId, existing.zoneId);
+    if (!rel) continue;
+    const relation = rel.relation;
 
     let hasProhibited = false;
     let hasRestricted = false;
     for (const candHazard of request.hazards) {
       for (const exHazard of existing.hazards) {
         if (!VALID_HAZARD_SET.has(exHazard)) continue;
+        if (!pairCarried(rel, candHazard, exHazard)) continue;
         const pair = evaluateHazardPair(candHazard, exHazard, relation);
         if (pair.compatibility === 'PROHIBITED') {
           hasProhibited = true;
@@ -646,8 +751,10 @@ export function generateSiteSafetyBriefing(
   const activeConflicts: SiteSafetyBriefing['activeConflicts'] = [];
   const redZonesSet = new Set<string>();
 
+  // Fire-watch tails of completed hot work still block their neighbors (F-02).
+  const tailSources = permits.filter((p) => fireWatchTailView(p) !== null);
   for (const permit of activePermits) {
-    const result = evaluatePermit(permit, activePermits, facility);
+    const result = evaluatePermit(permit, [...activePermits, ...tailSources], facility);
     for (const conflict of result.conflicts) {
       const pairKey =
         permit.issueKey === conflict.conflictingIssueKey

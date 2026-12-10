@@ -773,7 +773,8 @@ export const forgeJiraSyncAdapter: JiraSyncAdapter = {
   },
 };
 
-export function createNoopJiraSyncAdapter(): JiraSyncAdapter {
+/** `now` keeps label computation deterministic in tests (labels depend on the window end). */
+export function createNoopJiraSyncAdapter(now: () => Date = () => new Date()): JiraSyncAdapter {
   let seq = 100;
   return {
     async checkProjectPermission(): Promise<boolean> {
@@ -807,7 +808,9 @@ export function createNoopJiraSyncAdapter(): JiraSyncAdapter {
     ): Promise<JiraSyncResult> {
       return {
         synced: true,
-        labelsApplied: computeDesiredLabels(permit, evaluation, Date.now()),
+        labelsApplied: computeDesiredLabels(permit, evaluation, now().getTime(), {
+          isInProgressInJira: options?.isInProgressInJira,
+        }),
         propertySynced: true,
         commentPosted: Boolean(options?.auditEvent),
       };
