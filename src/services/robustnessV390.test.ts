@@ -711,3 +711,93 @@ describe('Second review fixes (PR #15)', () => {
     expect(saved.permit?.status).toBe('PENDING');
   });
 });
+
+describe('Third review fixes (PR #15): work that started before its window counts as started', () => {
+  const early = { startTime: '2026-12-10T15:00:00.000Z', endTime: '2026-12-10T17:00:00.000Z' };
+  const base = { issueKey: 'ROB-30', projectKey: P, actorAccountId: 'u-req' };
+
+  it('P1: an ISSUED permit whose ticket is In Progress before the window cannot be moved', async () => {
+    const h = harness({ inProgress: ['ROB-30'] });
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-30', ...early }), h.storage);
+    await expect(
+      savePermitParameters(
+        { ...base, zoneId: 'DC_UPS_ROOM', hazards: ['CONFINED_SPACE'], startTime: '2026-12-11T15:00:00.000Z', endTime: '2026-12-11T17:00:00.000Z' },
+        h.deps,
+      ),
+    ).rejects.toThrow(/has started/);
+  });
+
+  it('P1: the validator records the early start, which then blocks a move even if Jira says otherwise', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-30', ...early }), h.storage);
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-30' } }, h.deps);
+    expect(res.result).toBe(true);
+    expect((await stored(h.storage, 'ROB-30')).workStartedAt).toBe(NOW.toISOString());
+    await expect(
+      applySafeWindow(
+        { ...base, startTime: '2026-12-11T15:00:00.000Z', endTime: '2026-12-11T17:00:00.000Z' },
+        h.deps,
+      ),
+    ).rejects.toThrow(/has started/);
+  });
+
+  it('P2: an early-started permit revoked by a bad gas test before its window still holds the zone', async () => {
+    const h = harness({ inProgress: ['ROB-30'] });
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-30', zoneId: 'DC_HALL_B', hazards: ['HOT_WORK'], ...early }),
+      h.storage,
+    );
+    const state = await recordGasReading({ issueKey: 'ROB-30', projectKey: P, reading: LETHAL }, h.deps);
+    expect(state.permit?.status).toBe('PENDING');
+    expect(state.permit?.workStartedAt).toBe(NOW.toISOString());
+    const all = await listProjectPermits(P, h.storage);
+    const cs = permit({
+      issueKey: 'ROB-31',
+      zoneId: 'DC_HALL_B',
+      status: 'PENDING',
+      startTime: '2026-12-10T14:05:00.000Z',
+      endTime: '2026-12-10T14:45:00.000Z',
+    });
+    const ev = evaluatePermit(cs, [...all, cs], getFacilityPreset('DATA_CENTER'), { bufferMinutes: 30 });
+    expect(ev.simopsStatus).toBe('PROHIBITED');
+  });
+
+  it('negative: with no early start, a not-yet-started ISSUED permit can still be moved', async () => {
+    const h = harness();
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-30', ...early }), h.storage);
+    const saved = await savePermitParameters(
+      { ...base, zoneId: 'DC_UPS_ROOM', hazards: ['CONFINED_SPACE'], startTime: '2026-12-11T15:00:00.000Z', endTime: '2026-12-11T17:00:00.000Z' },
+      h.deps,
+    );
+    expect(saved.permit?.status).toBe('PENDING');
+    expect(saved.permit?.revokedAt).toBeUndefined();
+    expect(saved.permit?.workStartedAt).toBeUndefined();
+  });
+
+  it('MEDIUM-1: editing the scope of a permit revoked before its start clears the old revocation (no phantom hold)', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({ issueKey: 'ROB-30', status: 'PENDING', issuedBy: undefined, revokedAt: '2026-12-10T10:00:00.000Z', ...early }),
+      h.storage,
+    );
+    const saved = await savePermitParameters(
+      { ...base, zoneId: 'DC_HALL_B', hazards: ['CONFINED_SPACE'], startTime: '2026-12-10T09:00:00.000Z', endTime: '2026-12-10T18:00:00.000Z' },
+      h.deps,
+    );
+    expect(saved.permit?.revokedAt).toBeUndefined();
+  });
+
+  it('a started permit may widen its scope (add a hazard) and keeps holding the zone', async () => {
+    const h = harness({ inProgress: ['ROB-30'] });
+    await upsertProjectPermit(P, permit({ issueKey: 'ROB-30' }), h.storage);
+    const saved = await savePermitParameters(
+      { ...base, zoneId: 'DC_UPS_ROOM', hazards: ['CONFINED_SPACE', 'ELECTRICAL_LOTO'], startTime: '2026-12-10T13:30:00.000Z', endTime: '2026-12-10T16:00:00.000Z' },
+      h.deps,
+    );
+    expect(saved.permit?.status).toBe('PENDING');
+    expect(saved.permit?.revokedAt).toBe(NOW.toISOString());
+    expect(saved.permit?.workStartedAt).toBe(NOW.toISOString());
+  });
+});

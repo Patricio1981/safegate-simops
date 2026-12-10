@@ -131,6 +131,13 @@ export interface PermitRecord {
   team?: string;
   /** Set when an ISSUED permit was revoked back to PENDING; cleared when issued again. */
   revokedAt?: string;
+  /**
+   * v3.9.0: when SafeGate first saw work under way on this permit (the workflow validator let the
+   * ticket move to In Progress, or the ticket was In Progress while the permit was ISSUED). Work
+   * can start before the window under the Flexible start policy, so "started" is the earlier of
+   * this and the window start. Cleared when the scope changes (allowed only before any start).
+   */
+  workStartedAt?: string;
   /** When the scope was last saved from the panel, and the checklist-reset notice that save produced. */
   lastSavedAt?: string;
   lastSaveResetNotice?: string;

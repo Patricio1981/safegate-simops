@@ -468,8 +468,9 @@ export function evaluateGasReadings(
   const allReadings = permit.gasReadings ?? [];
   // A reading with an unreadable time cannot be trusted: it is ignored (fail closed).
   const parsed = allReadings.filter((r) => !Number.isNaN(Date.parse(r.takenAt)));
-  // Tests taken before the last Emergency Stop cannot clear anything (they are void), but a bad
-  // one still counts as an alarm until a newer passing test clears it.
+  // Tests taken before the last Emergency Stop cannot authorize work after it (they are void for
+  // issuing and starting), but a bad one still counts as an alarm until a newer passing test
+  // clears it. A pre-stop passing test may still clear an older pre-stop bad one (history).
   const usable = parsed.filter(
     (r) => voidBeforeMs === null || Date.parse(r.takenAt) >= voidBeforeMs,
   );

@@ -15,7 +15,12 @@ import {
   validateFacilityConfig,
 } from '../core';
 import { getEffectiveFacility } from './facilityService';
-import { evaluatePermitGas, fetchInProgressFlags, revokeIssuedPermitsThatLostClearance } from './failSafe';
+import {
+  evaluatePermitGas,
+  fetchInProgressFlags,
+  revokeIssuedPermitsThatLostClearance,
+  withWorkStarted,
+} from './failSafe';
 import { boundedString, classifyGovernanceWarning, isIssuedPermitExpired } from './governance';
 import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { assertProjectPermission } from './permissions';
@@ -731,10 +736,17 @@ export async function triggerEmergencyStop(
   // so ~20 permits fit inside one Forge invocation.
   const pendingSyncs: Array<() => Promise<unknown>> = [];
   const inProgressByKey = new Map<string, boolean>();
+  // Tickets where work is under way get the invalidated flag with the REVOKED comment, and the
+  // permit keeps its start of work (it then holds its slot until re-issued or cancelled).
+  const inProgress = await fetchInProgressFlags(
+    jira,
+    issuedPermits.map((p) => p.issueKey),
+  );
+  for (const key of Object.keys(inProgress)) inProgressByKey.set(key, inProgress[key]);
   try {
     for (const permit of issuedPermits) {
       const revokedPermit: PermitRecord = {
-        ...permit,
+        ...withWorkStarted(permit, inProgressByKey.get(permit.issueKey), now.toISOString()),
         status: 'PENDING',
         revokedAt: now.toISOString(),
         lastSavedAt: undefined,
@@ -767,9 +779,6 @@ export async function triggerEmergencyStop(
     emergencyStop.revokedIssueKeys = [...revokedIssueKeys];
     await saveEmergencyStopState(normalizedProjectKey, emergencyStop, storage);
   }
-  // Tickets where work is under way get the invalidated flag with the REVOKED comment.
-  const inProgress = await fetchInProgressFlags(jira, revokedIssueKeys);
-  for (const key of Object.keys(inProgress)) inProgressByKey.set(key, inProgress[key]);
   for (let i = 0; i < pendingSyncs.length; i += EMERGENCY_STOP_SYNC_CONCURRENCY) {
     await Promise.all(pendingSyncs.slice(i, i + EMERGENCY_STOP_SYNC_CONCURRENCY).map((run) => run()));
   }

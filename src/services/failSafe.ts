@@ -4,6 +4,7 @@ import {
   FacilityConfig,
   isPermitEffectivelyExpired,
   isRevokedHold,
+  workStartMs,
   PermitRecord,
   resolveProfile,
 } from '../core';
@@ -34,12 +35,24 @@ export function hasAuthenticatedSupervisor(permit: PermitRecord): boolean {
  * would free the slot they are in, so scope changes are refused: close or cancel the permit and
  * request a new one. Unreadable start time: refuse (fail closed).
  */
-export function assertScopeChangeAllowed(existing: PermitRecord, nowMs: number): void {
-  if (existing.status !== 'ISSUED' && !isRevokedHold(existing)) return;
-  const startMs = Date.parse(existing.startTime);
-  if (!Number.isNaN(startMs) && startMs > nowMs) return;
+export function assertScopeChangeAllowed(
+  existing: PermitRecord,
+  nowMs: number,
+  workActiveInJira = false,
+  next?: Pick<PermitRecord, 'zoneId' | 'startTime' | 'endTime' | 'hazards'>,
+): { started: boolean } {
+  if (existing.status !== 'ISSUED' && !isRevokedHold(existing)) return { started: false };
+  const startMs = workStartMs(existing);
+  if (!workActiveInJira && startMs !== null && startMs > nowMs) return { started: false };
+  // A change that only widens the scope (same zone, a window that still covers the old one, no
+  // hazard removed) frees nothing: it is allowed, and the permit keeps its hold and start of work.
+  if (next && scopeCovers(next, existing)) return { started: true };
+  const since =
+    startMs !== null && startMs <= nowMs
+      ? ` (work could start from ${new Date(startMs).toISOString().slice(0, 16).replace('T', ' ')} UTC)`
+      : ' (the ticket is In Progress in Jira)';
   throw new Error(
-    `Permit ${existing.issueKey} has started (window opened at ${existing.startTime.slice(0, 16).replace('T', ' ')} UTC), so its zone, window and hazards can no longer be changed: people may still be in the zone. Close it (work completed) or Revoke / Cancel it, then request a new permit for the new scope.`,
+    `Permit ${existing.issueKey} has started${since}, so its zone, window and hazards can no longer be changed: people may still be in the zone. Close it (work completed) or Revoke / Cancel it, then request a new permit for the new scope.`,
   );
 }
 
@@ -123,10 +136,41 @@ export async function fetchInProgressFlags(
   }
 }
 
+function scopeCovers(
+  next: Pick<PermitRecord, 'zoneId' | 'startTime' | 'endTime' | 'hazards'>,
+  prev: Pick<PermitRecord, 'zoneId' | 'startTime' | 'endTime' | 'hazards'>,
+): boolean {
+  const ns = Date.parse(next.startTime);
+  const ne = Date.parse(next.endTime);
+  const ps = Date.parse(prev.startTime);
+  const pe = Date.parse(prev.endTime);
+  if ([ns, ne, ps, pe].some(Number.isNaN)) return false;
+  return (
+    next.zoneId === prev.zoneId &&
+    ns <= ps &&
+    ne >= pe &&
+    prev.hazards.every((h) => next.hazards.includes(h))
+  );
+}
+
+/** Records the start of work the first time SafeGate sees the ticket In Progress. */
+export function withWorkStarted(
+  permit: PermitRecord,
+  workActiveInJira: boolean | undefined,
+  nowIso: string,
+): PermitRecord {
+  if (!workActiveInJira || permit.workStartedAt) return permit;
+  return { ...permit, workStartedAt: nowIso };
+}
+
 /** Downgrades an ISSUED permit to PENDING (REVOKED); the checklist stays for the re-check. */
-export function toRevoked(permit: PermitRecord, nowIso: string): PermitRecord {
+export function toRevoked(
+  permit: PermitRecord,
+  nowIso: string,
+  workActiveInJira = false,
+): PermitRecord {
   return {
-    ...permit,
+    ...withWorkStarted(permit, workActiveInJira, nowIso),
     status: 'PENDING',
     issuedBy: undefined,
     revokedAt: nowIso,
@@ -162,12 +206,15 @@ export async function revokeIssuedPermitsThatLostClearance(params: {
 
   const revoked: Array<{ permit: PermitRecord; reasons: string[] }> = [];
   const failures: string[] = [];
+  // Asked up front so a revoked permit whose ticket is In Progress keeps its start of work.
+  const workActive =
+    candidates.length > 0 ? await fetchInProgressFlags(jira, candidates.map((c) => c.issueKey)) : {};
   for (const candidate of candidates) {
     try {
       const current = latest.find((p) => p.issueKey === candidate.issueKey) ?? candidate;
       const reasons = issuedPermitRevocationReasons(current, latest, facility, settings, nowMs, stop);
       if (reasons.length === 0) continue;
-      const downgraded = toRevoked(current, now.toISOString());
+      const downgraded = toRevoked(current, now.toISOString(), workActive[current.issueKey]);
       latest = await upsertProjectPermit(projectKey, downgraded, storage);
       revoked.push({ permit: downgraded, reasons });
     } catch (err) {
@@ -176,10 +223,7 @@ export async function revokeIssuedPermitsThatLostClearance(params: {
   }
 
   if (revoked.length > 0) {
-    const inProgress = await fetchInProgressFlags(
-      jira,
-      revoked.map((r) => r.permit.issueKey),
-    );
+    const inProgress = workActive;
     const zoneNameById = new Map(facility.zones.map((z) => [z.id, z.name]));
     await Promise.all(
       revoked

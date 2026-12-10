@@ -91,7 +91,13 @@ export async function savePermitParameters(
     existing.endTime !== input.endTime ||
     existing.hazards.slice().sort().join(',') !== input.hazards.slice().sort().join(',');
 
-  if (existing && scopeChanged) assertScopeChangeAllowed(existing, now.getTime());
+  // A started permit may only widen its scope; then it keeps its revocation hold and start of work.
+  const startedWidening =
+    existing && scopeChanged
+      ? assertScopeChangeAllowed(existing, now.getTime(), isWorkActiveInJira(jiraIssue), input)
+          .started
+      : false;
+  const freshScope = scopeChanged && !startedWidening;
 
   // F-19: a new or changed window that has already ended can never be issued; say so at save
   // time instead of letting the approver complete the checklist first. Saving other fields of an
@@ -211,7 +217,17 @@ export async function savePermitParameters(
     issuedBy: nextStatus === 'ISSUED' ? existing?.issuedBy : undefined,
     isDemo: existing?.isDemo,
     // A reopened CANCELLED/EXPIRED permit is a new authorization cycle: it carries no prior revocation.
-    revokedAt: nextStatus === 'ISSUED' || isReopeningTerminal ? undefined : existing?.revokedAt,
+    // A scope change is only allowed before any work started (assertScopeChangeAllowed), so the
+    // new scope is a new request: it carries no prior revocation and no start of work.
+    revokedAt:
+      nextStatus === 'ISSUED' || isReopeningTerminal || freshScope ? undefined : existing?.revokedAt,
+    workStartedAt:
+      isReopeningTerminal || freshScope
+        ? undefined
+        : (existing?.workStartedAt ??
+          (existing?.status === 'ISSUED' && isWorkActiveInJira(jiraIssue)
+            ? now.toISOString()
+            : undefined)),
     lastSavedAt: now.toISOString(),
     lastSaveResetNotice:
       invalidatePhysicalVerifications && (existing?.completedChecklistIds.length ?? 0) > 0
@@ -258,7 +274,7 @@ export async function savePermitParameters(
     updatedPermit.issuedBy = undefined;
     autoRevoked = true;
   }
-  if (autoRevoked) {
+  if (autoRevoked && !freshScope) {
     updatedPermit.revokedAt = now.toISOString();
   }
 

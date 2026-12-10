@@ -16,6 +16,7 @@ import {
   evaluatePermitGas,
   hasAuthenticatedSupervisor,
   issuedPermitRevocationReasons,
+  withWorkStarted,
 } from './failSafe';
 import { getEffectiveFacility } from './facilityService';
 import {
@@ -408,6 +409,18 @@ export async function getIssuePermitState(
     });
     let wasAutoRevoked = false;
     let autoRevokeReasons: string[] = [];
+
+    // v3.9.0: an ISSUED permit whose ticket is In Progress records the start of work once, so a
+    // later revocation or cancellation keeps the zone held even if work began before the window.
+    if (permit.status === 'ISSUED' && !permit.workStartedAt && isWorkActiveInJira(jiraIssue)) {
+      try {
+        const marked = withWorkStarted(permit, true, now.toISOString());
+        allPermits = await upsertProjectPermit(projectKey, marked, storage);
+        permit = allPermits.find((p) => p.issueKey === normalizedIssueKey) ?? marked;
+      } catch {
+        // Best effort: the validator also records it when it lets the ticket start.
+      }
+    }
 
     if (permit.status === 'ISSUED' && !isPermitEffectivelyExpired(permit, now.getTime())) {
       // v3.9.0: the same checks as every other revocation path (conflicts, authenticated

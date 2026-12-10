@@ -4,7 +4,7 @@ import {
   isPermitEffectivelyExpired,
   resolveProfile,
 } from '../core';
-import { evaluatePermitGas, hasAuthenticatedSupervisor } from './failSafe';
+import { evaluatePermitGas, hasAuthenticatedSupervisor, withWorkStarted } from './failSafe';
 import { getEffectiveFacility } from './facilityService';
 import { getStartWindowGraceMinutes, isPermitBeforeStartWindow } from './governance';
 import type { ServiceDeps } from './serviceTypes';
@@ -13,6 +13,7 @@ import {
   getEmergencyStopState,
   getProjectSettings,
   listProjectPermits,
+  upsertProjectPermit,
 } from './storage';
 
 export interface WorkflowValidatorEvent {
@@ -204,6 +205,16 @@ export async function evaluateWorkflowTransition(
           `SafeGate blocked ${issueKey}: no isolation / LOTO reference recorded on the permit.`,
         ),
       };
+    }
+
+    // v3.9.0: record the start of work (it may be before the window under the Flexible policy),
+    // so a later revocation or cancellation keeps the zone held. Best effort: never blocks.
+    if (!permit.workStartedAt) {
+      try {
+        await upsertProjectPermit(projectKey, withWorkStarted(permit, true, now.toISOString()), storage);
+      } catch {
+        // The panel also records it when it sees the ticket In Progress.
+      }
     }
 
     return { result: true };

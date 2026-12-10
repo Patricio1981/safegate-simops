@@ -102,7 +102,9 @@ export async function recordGasReading(
   // (fail safe). The work stops being authorized; the ticket is flagged if work is under way.
   const gas = evaluatePermitGas(withReading, settings, now.getTime(), stop);
   const revoke = existing.status === 'ISSUED' && gas.outOfLimits;
-  const updated: PermitRecord = revoke ? toRevoked(withReading, now.toISOString()) : withReading;
+  const updated: PermitRecord = revoke
+    ? toRevoked(withReading, now.toISOString(), isWorkActiveInJira(jiraIssue))
+    : withReading;
   const allPermits = await upsertProjectPermit(projectKey, updated, storage);
 
   let lastSync;

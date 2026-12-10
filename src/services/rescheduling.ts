@@ -5,6 +5,7 @@ import { boundedString } from './governance';
 import { buildIssueState, resyncAffectedNeighbors } from './issueState';
 import { forgeJiraSyncAdapter, formatCommentWindow, resolveActorDisplayLabel } from './jiraSync';
 import { assertScopeChangeAllowed } from './failSafe';
+import { isWorkActiveInJira } from './jiraStatus';
 import { assertIssueEditAccess } from './permissions';
 import { ApplySafeWindowInput, IssuePermitState, ServiceDeps } from './serviceTypes';
 import {
@@ -88,7 +89,17 @@ export async function applySafeWindow(
     };
   }
 
-  assertScopeChangeAllowed(existing, now.getTime());
+  const startedWidening = assertScopeChangeAllowed(
+    existing,
+    now.getTime(),
+    isWorkActiveInJira(jiraIssue),
+    {
+      zoneId: existing.zoneId,
+      hazards: existing.hazards,
+      startTime: boundedString(input.startTime, 64),
+      endTime: boundedString(input.endTime, 64),
+    },
+  ).started;
 
   const rescheduleActorId = sanitizeActorAccountId(input.actorAccountId);
   const resolvedActor = await resolveActorDisplayLabel({
@@ -127,7 +138,18 @@ export async function applySafeWindow(
       ? resolvedActor
       : existing.lastScopeEditedByDisplayName,
     scopeEditorAccountIds: Array.from(rescheduleEditorSet),
-    revokedAt: existing.status === 'ISSUED' ? now.toISOString() : existing.revokedAt,
+    // Allowed only before any work started: the new window is a new request (no hold, no tail).
+    revokedAt: startedWidening
+      ? existing.status === 'ISSUED'
+        ? now.toISOString()
+        : existing.revokedAt
+      : undefined,
+    workStartedAt: startedWidening
+      ? (existing.workStartedAt ??
+        (existing.status === 'ISSUED' && isWorkActiveInJira(jiraIssue)
+          ? now.toISOString()
+          : undefined))
+      : undefined,
     lastSavedAt: undefined,
     lastSaveResetNotice: undefined,
   };

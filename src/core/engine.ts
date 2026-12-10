@@ -83,8 +83,9 @@ export function fireWatchTailView(permit: PermitRecord): PermitRecord | null {
   if (permit.closeReason !== 'COMPLETED') {
     const wasIssued = Boolean(permit.issuedBy) || Boolean(permit.revokedAt);
     if (!wasIssued) return null;
-    // Cancelled before its window opened: no work ran under it. Unknown start: fail closed.
-    if (startMs !== null && tailEndMs <= startMs) return null;
+    // Cancelled before any work could start: nothing ran under it. Unknown start: fail closed.
+    const startedMs = workStartMs(permit);
+    if (startedMs !== null && tailEndMs <= startedMs) return null;
   }
   const tailStartMs = Math.min(startMs ?? tailEndMs - 60_000, tailEndMs - 60_000);
   return {
@@ -101,12 +102,25 @@ export function fireWatchTailView(permit: PermitRecord): PermitRecord | null {
  * configuration change) may still have people and equipment in the zone. SafeGate rule: it
  * keeps holding its slot against new requests, as if issued, until it is re-issued or cancelled.
  */
+/**
+ * When work under a permit started, or could have: the earlier of the window start and the
+ * recorded start of work (In Progress before the window under the Flexible policy). Null when
+ * neither time is readable.
+ */
+export function workStartMs(permit: PermitRecord): number | null {
+  const windowStart = parseIsoTimestampMs(permit.startTime);
+  const workStart = permit.workStartedAt ? parseIsoTimestampMs(permit.workStartedAt) : null;
+  if (windowStart === null) return workStart;
+  if (workStart === null) return windowStart;
+  return Math.min(windowStart, workStart);
+}
+
 export function isRevokedHold(permit: PermitRecord): boolean {
   if (permit.status !== 'PENDING' || !permit.revokedAt) return false;
-  // Revoked before its window opened: no work ran under it, so it holds nothing. Unreadable
+  // Revoked before any work could start: nothing ran under it, so it holds nothing. Unreadable
   // times: hold (fail closed).
   const revokedMs = parseIsoTimestampMs(permit.revokedAt);
-  const startMs = parseIsoTimestampMs(permit.startTime);
+  const startMs = workStartMs(permit);
   if (revokedMs === null || startMs === null) return true;
   return revokedMs >= startMs;
 }
