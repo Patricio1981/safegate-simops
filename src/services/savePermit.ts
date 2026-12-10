@@ -397,7 +397,8 @@ export async function saveChecklistProgress(
     existing,
   );
   // Review round 2: a scope save may have landed while this request was running; re-read the
-  // permit just before writing so old ticks never write back an old scope.
+  // permit just before writing so old ticks do not write back an old scope. This narrows the race
+  // but cannot close it: KVS has no compare-and-set.
   const latest = (await listProjectPermits(normalizedProjectKey, storage)).find(
     (p) => p.issueKey === normalizedIssueKey,
   );

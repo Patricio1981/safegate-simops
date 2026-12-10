@@ -26,7 +26,7 @@ Connect any MCP-compatible client (Claude Desktop, Claude Code, Cursor, Rovo Stu
 ## Canonical 3-Step Pre-Flight Workflow
 1. **Discover site topology & live status:** Call `get-site-safety-briefing(projectKey)` first. It returns the active facility's `zones` (with `id`, `level`, `adjacentZones`, `zonesBelow`, `zonesAbove`, `intrinsicRestrictions`), `validHazardClasses`, active conflicts, red zones, and governance alerts.
 2. **Evaluate target or proposed permit:** Call `check-permit-safety(issueKey)` for an existing Jira issue, OR `check-permit-safety(projectKey, zoneId, hazards, startTime, endTime)` for a pre-flight check using a valid `zoneId` and comma-separated `hazards` from Step 1. Inspect `verdict`, `conflicts`, `requiredChecklist`, `signOffPolicy` (Four-Eyes), `intrinsicRestrictions`, and `suggestedSafeWindows`.
-3. **Compute conflict-free reschedule windows:** If the verdict is `PROHIBITED` or `RESTRICTED`, call `find-safe-window` to obtain the earliest conflict-free UTC slots accounting for the site's mandatory safety buffer (30-min floor per OSHA 29 CFR 1910.252(a)(2)(iii)(B), or a longer site-configured buffer such as 60 min).
+3. **Compute conflict-free reschedule windows:** If the verdict is `PROHIBITED` or `RESTRICTED`, call `find-safe-window` to obtain the earliest conflict-free UTC slots accounting for the site's mandatory safety buffer (SafeGate 30-min default buffer, informed by the OSHA 29 CFR 1910.252(a)(2)(iii)(B) 30-min fire watch, or a longer site-configured buffer such as 60 min; OSHA does not require a buffer between permits).
 
 ### Valid Hazard Classes (`hazards` CSV)
 `HOT_WORK`, `FLAMMABLE_LINE`, `CONFINED_SPACE`, `ELECTRICAL_LOTO`, `OVERHEAD_CRANE`, `PRESSURE_NDT` *(unknown tokens are rejected fail-closed)*.

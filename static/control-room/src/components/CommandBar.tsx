@@ -206,7 +206,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             title={adminTooltip}
             onChange={(e) => onChangeBuffer(Number(e.target.value))}
           >
-            <option value="30">30 min (OSHA 1910.252 baseline)</option>
+            <option value="30">30 min (SafeGate default, informed by OSHA 1910.252 fire watch)</option>
             <option value="60">60 min (NFPA 51B reference, text not verified by SafeGate)</option>
             <option value="90">90 min (Extended post-work watch)</option>
             <option value="120">120 min (2h Gas-freeing / purge)</option>
