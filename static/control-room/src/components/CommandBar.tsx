@@ -20,6 +20,8 @@ interface CommandBarProps {
   seedingPreset: FacilityPresetId | null;
   /** Permits in the project; the demo seeder is only prominent while there are none (T36). */
   permitCount?: number;
+  /** Set when real permits are active: the server would refuse to seed (F-22). */
+  demoBlockedReason?: string | null;
   onRefresh: () => void;
   onOpenCustomizeZones: () => void;
   onChangePreset: (presetId: FacilityPresetId) => void;
@@ -41,6 +43,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   isUpdatingConfig,
   seedingPreset,
   permitCount = 0,
+  demoBlockedReason = null,
   onRefresh,
   onOpenCustomizeZones,
   onChangePreset,
@@ -64,7 +67,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     ? 'Demo disabled: custom topology is active. Switch to the Data Center or Energy Plant preset.'
     : !canAdministerProject
       ? 'Requires the Jira project Administrators role.'
-      : null;
+      : demoBlockedReason;
 
   const isEmpty = permitCount === 0;
   // Site settings start open only on an empty project (first setup); afterwards the daily view
@@ -86,13 +89,13 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const seeder = (
     <div className="sg-control-group sg-control-seed">
       <span className="sg-control-label">
-        {isEmpty ? '1-Click Demo Facility Seeder' : 'Demo data (adds sample permits)'}
+        {isEmpty ? '1-Click Demo Facility Seeder' : 'Demo data (replaces stored permits)'}
       </span>
       <div className="sg-seed-buttons">
         <button
           type="button"
           className={`sg-btn ${isEmpty ? 'sg-btn-primary' : 'sg-btn-subtle'}`}
-          disabled={adminDisabled || isCustomMode}
+          disabled={adminDisabled || isCustomMode || Boolean(demoBlockedReason)}
           title={seedTooltip}
           onClick={() => onSeedDemo('DATA_CENTER')}
         >
@@ -101,7 +104,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
         <button
           type="button"
           className="sg-btn sg-btn-subtle"
-          disabled={adminDisabled || isCustomMode}
+          disabled={adminDisabled || isCustomMode || Boolean(demoBlockedReason)}
           title={seedTooltip}
           onClick={() => onSeedDemo('ENERGY_PLANT')}
         >

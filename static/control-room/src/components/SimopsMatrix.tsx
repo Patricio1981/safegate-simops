@@ -26,9 +26,12 @@ import {
   MATRIX_FILTERS,
   type MatrixFilterId,
 } from '../matrixFilters';
+import { formatSeparationBuffer } from '../bufferLabel';
 
 interface SimopsMatrixProps {
   facility: FacilityConfig;
+  /** The project's configured buffer (Control Room setting), not the preset default (F-21). */
+  bufferMinutes: number;
   permits: PermitRecord[];
   evaluations: Record<string, PermitEvaluationResult>;
   redZones: string[];
@@ -64,6 +67,7 @@ function formatSpatialLinks(zone: ZoneNode): string[] {
 
 export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
   facility,
+  bufferMinutes,
   permits,
   evaluations,
   redZones,
@@ -113,7 +117,6 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
     [activePermits, evaluations, activeFilter],
   );
 
-  const bufferMinutes = facility.defaultBufferMinutes;
 
   const orderedZones = useMemo(() => {
     const sorted = facility.zones
@@ -191,8 +194,8 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
           <p className="sg-panel-subtitle">
             {scaleId === '24H' ? 'Day View' : 'Shift Window'}:{' '}
             <strong>{formatUtcDateLabel(originMs)}</strong> · {scale.slotMinutes}-min UTC slots ·
-            Safety Buffer: <strong>{bufferMinutes} min</strong> · Click any permit bar to inspect
-            conflicts
+            <strong>{formatSeparationBuffer(bufferMinutes)}</strong> (minimum gap between
+            incompatible permits, either order) · Click any permit bar to inspect conflicts
           </p>
         </div>
 
@@ -217,7 +220,7 @@ export const SimopsMatrix: React.FC<SimopsMatrixProps> = ({
             {bufferMinutes > 0 && (
               <span className="sg-legend-item">
                 <span className="sg-legend-dot sg-dot-buffer" />
-                Buffer (+{bufferMinutes}m)
+                Separation buffer ({bufferMinutes} min)
               </span>
             )}
           </div>

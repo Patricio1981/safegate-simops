@@ -201,8 +201,9 @@ export async function getControlRoomState(
     ).length,
     prohibitedPairsCount: visibleActiveConflicts.filter((c) => c.severity === 'PROHIBITED').length,
     restrictedPairsCount: visibleActiveConflicts.filter((c) => c.severity === 'RESTRICTED').length,
-    expiringWithinTwoHours: rawBriefing.expiringWithinTwoHours.filter((p) =>
-      isIssueVisibleToCaller(p.issueKey, visibleKeys),
+    // F-14: only issued work can "expire"; an unissued draft never needs a shift handover.
+    expiringWithinTwoHours: rawBriefing.expiringWithinTwoHours.filter(
+      (p) => p.status === 'ISSUED' && isIssueVisibleToCaller(p.issueKey, visibleKeys),
     ),
     overduePermits: rawBriefing.overduePermits.filter((p) =>
       isIssueVisibleToCaller(p.issueKey, visibleKeys),
@@ -224,6 +225,20 @@ export async function getControlRoomState(
   ).sort();
 
   const configAudit: PublicConfigAuditEntry[] = rawConfigAudit.slice(0, 25).map(toPublicAuditEntry);
+
+  // F-14: KPIs count issued work only. Drafts are shown separately, and an issued permit whose
+  // window ended without hand-back is a governance alert even when its Jira status looks fine.
+  const liveIssuedCount = visiblePermits.filter(
+    (p) => p.status === 'ISSUED' && !isPermitEffectivelyExpired(p, nowMs),
+  ).length;
+  const livePendingCount = visiblePermits.filter(
+    (p) => p.status === 'PENDING' && !isPermitEffectivelyExpired(p, nowMs),
+  ).length;
+  const alertedKeys = new Set(governanceAlerts.map((a) => a.issueKey));
+  const pendingHandBackKeys = visiblePermits
+    .filter((p) => p.status === 'ISSUED' && isPermitEffectivelyExpired(p, nowMs))
+    .map((p) => p.issueKey);
+  const pendingHandBackNotAlerted = pendingHandBackKeys.filter((k) => !alertedKeys.has(k)).length;
 
   return {
     projectKey: normalizedProjectKey,
@@ -252,14 +267,14 @@ export async function getControlRoomState(
     briefing,
     governanceAlerts,
     kpis: {
-      activePermits: briefing.activePermitsCount,
-      issuedPermits: visiblePermits.filter(
-        (p) => p.status === 'ISSUED' && !isPermitEffectivelyExpired(p, nowMs),
-      ).length,
+      activePermits: liveIssuedCount,
+      issuedPermits: liveIssuedCount,
+      pendingPermits: livePendingCount,
       prohibitedCollisions: briefing.prohibitedPairsCount,
       restrictedGates: briefing.restrictedPairsCount,
       expiringSoon: briefing.expiringWithinTwoHours.length,
-      governanceAlerts: governanceAlerts.length,
+      pendingHandBack: pendingHandBackKeys.length,
+      governanceAlerts: governanceAlerts.length + pendingHandBackNotAlerted,
     },
   };
 }
@@ -341,12 +356,19 @@ export async function updateFacilityConfig(
     ? await resolveActorDisplayLabel({ actorAccountId: input.actorAccountId, jira })
     : 'Project Admin';
 
+  // F-22: a save that changes nothing (e.g. re-selecting the current value) leaves no
+  // "Configuration saved | —" row in the audit log.
+  const configChanged =
+    currentSettings.presetId !== input.presetId ||
+    currentSettings.bufferMinutes !== nextBufferMinutes ||
+    previousOverride !== nextOverride ||
+    previousStartWindowPolicy !== nextStartWindowPolicy;
   await Promise.all([
     saveProjectSettings(normalizedProjectKey, input.presetId, nextBufferMinutes, storage, {
       allowSingleUserAdminOverride: nextOverride,
       startWindowPolicy: nextStartWindowPolicy,
     }),
-    appendConfigAuditEntry(
+    configChanged && appendConfigAuditEntry(
       normalizedProjectKey,
       {
         timestamp: now.toISOString(),

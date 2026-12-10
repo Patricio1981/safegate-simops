@@ -264,17 +264,22 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     };
     const deps = { storage, jira: customJira, now: FIXED_NOW };
 
-    // AUD-09: Expired window cannot be issued
-    await savePermitParameters(
+    // AUD-09: Expired window cannot be issued. Since F-19 (v3.9.0) such a window can no longer be
+    // saved, so the stored PENDING record is seeded directly (a permit whose window ran out).
+    await upsertProjectPermit(
+      'PLAT',
       {
+        id: 'PLAT-50',
         issueKey: 'PLAT-50',
-        projectKey: 'PLAT',
+        title: 'Expired hot work',
         zoneId: 'ZONE_E',
         hazards: ['HOT_WORK'],
         startTime: '2026-12-10T07:00:00.000Z',
         endTime: '2026-12-10T09:00:00.000Z', // <= FIXED_NOW (09:15Z)
+        status: 'PENDING',
+        completedChecklistIds: [],
       },
-      deps,
+      storage,
     );
     const expiredAttempt = await approveAndIssuePermit(
       {
@@ -285,7 +290,7 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
       deps,
     );
     expect(expiredAttempt.approved).toBe(false);
-    expect(expiredAttempt.evaluation?.blockReasons.join(' ')).toContain('expired');
+    expect(expiredAttempt.evaluation?.blockReasons.join(' ')).toContain('shift window ended');
 
     // AUD-14: RESTRICTED permit requires named supervisor
     await savePermitParameters(
@@ -686,16 +691,21 @@ describe('permitService — storage, deterministic gate & demo seeders', () => {
     await saveProjectSettings('PLAT', 'ENERGY_PLANT', 30, storage);
     const deps = { storage, jira: createNoopJiraSyncAdapter(), now: FIXED_NOW };
 
-    await savePermitParameters(
+    // A PENDING permit whose window already ran out (F-19: no longer savable, so seeded directly).
+    await upsertProjectPermit(
+      'PLAT',
       {
+        id: 'PLAT-70',
         issueKey: 'PLAT-70',
-        projectKey: 'PLAT',
+        title: 'Overrun hot work',
         zoneId: 'ZONE_B',
         hazards: ['HOT_WORK'],
         startTime: '2026-12-10T07:00:00.000Z',
         endTime: '2026-12-10T09:00:00.000Z',
+        status: 'PENDING',
+        completedChecklistIds: [],
       },
-      deps,
+      storage,
     );
     await savePermitParameters(
       {

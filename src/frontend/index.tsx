@@ -20,6 +20,7 @@ import { SafetyGateChecklist } from './SafetyGateChecklist';
 import { SafeWindowSuggestions } from './SafeWindowSuggestions';
 import { formatSuggestedScope } from './savePayload';
 import { useIssuePermitController } from './useIssuePermitController';
+import { buildPanelBadges, canEditPermitScope } from './panelStatus';
 
 const App = () => {
   const controller = useIssuePermitController();
@@ -101,12 +102,9 @@ const App = () => {
         facilityName={state.facility.name}
         bufferMinutes={state.settings.bufferMinutes}
         totalProjectPermits={state.totalProjectPermits}
-        isConfigured={state.isConfigured}
-        decision={evaluation?.decision}
-        permitStatus={permit?.status}
-        liveExpired={liveExpired}
+        badges={state.isConfigured ? buildPanelBadges(permit, evaluation, liveExpired) : null}
         isBusy={busyAction !== null}
-        onRefresh={() => void loadState()}
+        onRefresh={() => void loadState({ userRefresh: true })}
       />
 
       {state.governanceWarning && (
@@ -204,11 +202,13 @@ const App = () => {
 
       {state.isConfigured && evaluation && permit && (
         <Stack space="space.150">
-          <ConflictAlerts
-            evaluation={evaluation}
-            permit={permit}
-            zoneName={state.facility.zones.find((z) => z.id === permit.zoneId)?.name}
-          />
+          {permit.status !== 'CANCELLED' && (
+            <ConflictAlerts
+              evaluation={evaluation}
+              permit={permit}
+              zoneName={state.facility.zones.find((z) => z.id === permit.zoneId)?.name}
+            />
+          )}
 
           {permit.status !== 'CANCELLED' && (
             <SafeWindowSuggestions
@@ -233,6 +233,7 @@ const App = () => {
             permit={permit}
             facility={state.facility}
             showEditor={showEditor}
+            canEdit={canEditPermitScope(permit)}
             onToggleEditor={() => setShowEditor((previous) => !previous)}
           />
         </Stack>

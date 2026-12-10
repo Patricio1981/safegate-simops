@@ -13,6 +13,11 @@ export function summarizeAuditEntry(entry: PublicConfigAuditEntry): string {
   if (entry.eventType === 'SELF_APPROVAL_OVERRIDE_USED') {
     return 'Single-user admin override used to issue a permit';
   }
+  if (entry.eventType === 'DEMO_SEED') {
+    const preset = entry.nextPresetId === 'DATA_CENTER' ? 'Data Center' : 'Energy Plant';
+    const keys = entry.seededIssueKeys ?? [];
+    return `Demo dataset loaded (${preset}): ${keys.length} permits (${entry.seededIssuedCount ?? 0} seeded as ISSUED with demo evidence)${keys.length ? ` — ${keys.join(', ')}` : ''}`;
+  }
   if (entry.eventType === 'PARAMETER_CHANGE') {
     const def = entry.parameterId ? getParameterDefinition(entry.parameterId) : undefined;
     const label = def?.label ?? entry.parameterId ?? 'Parameter';

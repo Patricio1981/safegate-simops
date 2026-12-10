@@ -99,6 +99,13 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
       endTime: previewWindow.endTime,
     });
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  // F-19: a window that has already ended can never be issued; block Save and say why now,
+  // not after the approver has completed the checklist.
+  const windowAlreadyEnded =
+    previewWindow.valid &&
+    !previewWindow.sameStartAndEnd &&
+    Boolean(values.workDate) &&
+    Date.parse(previewWindow.endTime) <= Date.now();
   const teamRef = useRef(values.team);
 
   useEffect(() => {
@@ -206,6 +213,15 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
           </HelperMessage>
         )}
 
+        {windowAlreadyEnded && (
+          <SectionMessage appearance="error" title="This window has already ended">
+            <Text size="small">
+              {`The selected window ended at ${previewWindow.endTime
+                .slice(0, 16)
+                .replace('T', ' ')} UTC. Choose a date and time in the future.`}
+            </Text>
+          </SectionMessage>
+        )}
         {previewWindow.isFullDay && (
           <HelperMessage>
             This 24-hour permit ends at the same UTC time on the following day.
@@ -307,6 +323,7 @@ export const PermitScopeEditor: React.FC<PermitScopeEditorProps> = ({
               !values.workDate ||
               !previewWindow.valid ||
               previewWindow.sameStartAndEnd ||
+              windowAlreadyEnded ||
               (requiresWindowConfirmation && !confirmExtendedWindow) ||
               (revokesIssued && !confirmRevoke)
             }

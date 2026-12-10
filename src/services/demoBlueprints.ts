@@ -1,19 +1,27 @@
 import {
   BuiltInFacilityPresetId,
+  dropUnbackedGasChecks,
+  evaluateGasReadings,
   evaluatePermit,
   FacilityPresetId,
+  gasReadingsRequired,
   getRequiredChecklist,
+  GasReadingRecord,
   HazardClass,
   isBuiltInPresetId,
+  isolationReferenceRequired,
   PermitRecord,
+  resolveProfile,
 } from '../core';
+import { applyEvidenceGates } from './issueState';
 import { getControlRoomState } from './controlRoomService';
 import { roundToNextHourUtc } from './draftInference';
 import { getEffectiveFacility } from './facilityService';
-import { forgeJiraSyncAdapter } from './jiraSync';
+import { forgeJiraSyncAdapter, resolveActorDisplayLabel } from './jiraSync';
 import { assertProjectPermission } from './permissions';
 import type { SeedDemoResult, ServiceDeps } from './serviceTypes';
 import {
+  appendConfigAuditEntry,
   forgeKvsAdapter,
   getProjectSettings,
   listProjectPermits,
@@ -190,8 +198,52 @@ export const DEMO_BLUEPRINTS: Record<BuiltInFacilityPresetId, DemoPermitBlueprin
   ],
 };
 
+/** Demo identities: clearly synthetic, and never the same person as requester and issuer. */
+export const DEMO_ISSUER_LABEL = 'SafeGate Demo Issuing Authority';
+export const DEMO_TESTER_LABEL = 'SafeGate Demo Gas Tester';
+
+/**
+ * F-10: a seeded permit carries the same evidence a real one needs. Permits whose checklist is
+ * complete get a demo atmospheric test (taken at seed time, within every limit) when their
+ * hazards need one, and a demo isolation reference when they need one. Without this the seeder
+ * created ISSUED hot work with no gas test and a ticked gas item backed by nothing.
+ */
+function demoEvidence(
+  hazards: HazardClass[],
+  completeChecklist: boolean,
+  index: number,
+  takenAt: string,
+): Pick<PermitRecord, 'gasReadings' | 'isolationReference'> {
+  if (!completeChecklist) return {};
+  const evidence: Pick<PermitRecord, 'gasReadings' | 'isolationReference'> = {};
+  if (gasReadingsRequired(hazards)) {
+    const reading: GasReadingRecord = {
+      id: `demo-gas-${index + 1}`,
+      takenAt,
+      o2Pct: 20.9,
+      lelPct: 0,
+      h2sPpm: 0,
+      coPpm: 0,
+      detectorId: 'DEMO-DETECTOR-01',
+      testerName: DEMO_TESTER_LABEL,
+      recordedAt: takenAt,
+      recordedByDisplayName: DEMO_TESTER_LABEL,
+    };
+    evidence.gasReadings = [reading];
+  }
+  if (isolationReferenceRequired(hazards)) {
+    evidence.isolationReference = `DEMO lockbox LB-${String(index + 1).padStart(2, '0')} (demo data)`;
+  }
+  return evidence;
+}
+
 export async function seedDemoFacility(
-  input: { projectKey: string; presetId: FacilityPresetId; confirmReplace?: boolean },
+  input: {
+    projectKey: string;
+    presetId: FacilityPresetId;
+    confirmReplace?: boolean;
+    actorAccountId?: string;
+  },
   deps: ServiceDeps = {},
 ): Promise<SeedDemoResult> {
   const storage = deps.storage ?? forgeKvsAdapter;
@@ -308,9 +360,12 @@ export async function seedDemoFacility(
       issueKey = `${normalizedProjectKey}-DEMO-${i + 1}`;
     }
 
-    const completedChecklistIds = bp.completeChecklist
-      ? getRequiredChecklist(bp.hazards).map((item) => item.id)
-      : [];
+    const evidence = demoEvidence(bp.hazards, bp.completeChecklist, i, now.toISOString());
+    // A gas-record item is ticked only when a demo test backs it.
+    const completedChecklistIds = dropUnbackedGasChecks(
+      bp.completeChecklist ? getRequiredChecklist(bp.hazards).map((item) => item.id) : [],
+      evidence,
+    );
 
     return {
       id: issueKey,
@@ -326,20 +381,24 @@ export async function seedDemoFacility(
       requestedBy: 'safegate-demo-requester',
       requestedByAccountId: 'safegate-demo-requester',
       requestedByDisplayName: 'SafeGate Demo Requester',
-      issuedBy: bp.status === 'ISSUED' ? 'SafeGate Shift Coordinator (Demo)' : undefined,
+      issuedBy: bp.status === 'ISSUED' ? DEMO_ISSUER_LABEL : undefined,
       isDemo: true,
+      ...evidence,
       mitigationNotes: bp.mitigationNotes ?? '',
       team: bp.team,
     };
   });
 
   // Safety invariant: never seed an ISSUED permit that fails deterministic evaluation
-  // (for example, if a project has an extended 90-min buffer that causes two ISSUED shifts to overlap).
+  // (for example, if a project has an extended 90-min buffer that causes two ISSUED shifts to
+  // overlap), or the evidence gates a real issue must pass (gas test, isolation reference; F-10).
+  const profile = resolveProfile(currentSettings.parameterOverrides);
   for (const permit of createdPermits) {
     if (permit.status === 'ISSUED') {
       const check = evaluatePermit(permit, createdPermits, facility, {
         bufferMinutes: preservedBufferMinutes,
       });
+      applyEvidenceGates(check, permit, evaluateGasReadings(permit, profile, now.getTime()));
       if (!check.canApprove) {
         permit.status = 'PENDING';
         permit.issuedBy = undefined;
@@ -357,10 +416,36 @@ export async function seedDemoFacility(
         const evaluation = evaluatePermit(permit, createdPermits, facility, {
           bufferMinutes: preservedBufferMinutes,
         });
-        return jira.syncPermitState(permit.issueKey, permit, evaluation);
+        return jira.syncPermitState(permit.issueKey, permit, evaluation, {
+          nowMs: now.getTime(),
+        });
       }),
     );
   }
+
+  // F-10: replacing a project's permit dataset is a configuration event; record who did it.
+  const actorDisplayName = input.actorAccountId
+    ? await resolveActorDisplayLabel({ actorAccountId: input.actorAccountId, jira })
+    : undefined;
+  await appendConfigAuditEntry(
+    normalizedProjectKey,
+    {
+      timestamp: now.toISOString(),
+      actorAccountId: input.actorAccountId?.trim() || 'unknown-admin',
+      actorDisplayName: actorDisplayName || 'Project Admin',
+      eventType: 'DEMO_SEED',
+      previousPresetId: currentSettings.presetId,
+      nextPresetId: builtInPresetId,
+      previousBufferMinutes: preservedBufferMinutes,
+      nextBufferMinutes: preservedBufferMinutes,
+      seededIssueKeys: createdPermits.map((p) => p.issueKey),
+      seededIssuedCount: createdPermits.filter((p) => p.status === 'ISSUED').length,
+      ...(existingPermits.length > 0
+        ? { overrideReason: `Replaced ${existingPermits.length} stored permit record(s).` }
+        : {}),
+    },
+    storage,
+  );
 
   const controlRoom = await getControlRoomState({ projectKey: normalizedProjectKey }, deps);
 

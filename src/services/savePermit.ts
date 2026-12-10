@@ -1,4 +1,5 @@
 import { dropUnbackedGasChecks, evaluatePermit, getRequiredChecklist, PermitRecord } from '../core';
+import { describeSaveWindowEnded } from '../core/display';
 import { getEffectiveFacility } from './facilityService';
 import { sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
@@ -84,6 +85,18 @@ export async function savePermitParameters(
     existing.startTime !== input.startTime ||
     existing.endTime !== input.endTime ||
     existing.hazards.slice().sort().join(',') !== input.hazards.slice().sort().join(',');
+
+  // F-19: a new or changed window that has already ended can never be issued; say so at save
+  // time instead of letting the approver complete the checklist first. Saving other fields of an
+  // unchanged scope stays possible.
+  const endMsForSave = Date.parse(input.endTime);
+  if (
+    (scopeChanged || existing?.status === 'CANCELLED' || existing?.status === 'EXPIRED') &&
+    !Number.isNaN(endMsForSave) &&
+    endMsForSave <= now.getTime()
+  ) {
+    throw new Error(describeSaveWindowEnded(input.endTime));
+  }
 
   const nextStatus =
     existing?.status === 'ISSUED' && !scopeChanged ? 'ISSUED' : 'PENDING';
@@ -271,10 +284,12 @@ export async function savePermitParameters(
             note: `Permit REVOKED from ISSUED to PENDING: ${revokeDetail}`,
             isInProgressInJira: isWorkActiveInJira(jiraIssue),
             zoneName,
+            nowMs: now.getTime(),
           }
         : {
             isInProgressInJira: isWorkActiveInJira(jiraIssue),
             zoneName,
+            nowMs: now.getTime(),
           },
     ),
     resyncAffectedNeighbors(

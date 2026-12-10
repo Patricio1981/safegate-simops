@@ -9,6 +9,7 @@ import {
 } from './timeUtils';
 import { buildBaseScope, buildPermitScopePayload, buildSaveFeedback } from './savePayload';
 import { gasRecordFeedback } from './gasReadingForm';
+import { createLatestWinsSaver } from './latestWinsSaver';
 
 export interface ActionFeedback {
   appearance: 'success' | 'warning' | 'error';
@@ -103,21 +104,28 @@ export function useIssuePermitController() {
     setLabelSyncFailed(next.lastSync ? next.lastSync.labelsSynced === false : false);
   }, []);
 
-  const loadState = useCallback(async () => {
+  const loadState = useCallback(async (options: { userRefresh?: boolean } = {}) => {
     setLoading(true);
     setError(null);
     try {
       const result = (await invoke('getIssuePermitState')) as IssuePermitState;
       setState(result);
       hydrateFormFromState(result);
-      // The Jira panel reloads after a save (view.refresh); restore the result message it just cleared.
-      if (result.recentSave) setFeedback(buildSaveFeedback(result));
+      // The Jira panel reloads after a save (view.refresh); restore the result message it just
+      // cleared. Otherwise (and always on a manual Refresh) drop any earlier banner so it never
+      // contradicts the fresh state below it (F-15).
+      setFeedback(
+        result.recentSave && !options.userRefresh ? buildSaveFeedback(result) : null,
+      );
+      // F-12: this load corrected stale SafeGate labels; refresh the issue view once so the
+      // sidebar labels match the panel (the next load finds them in sync, so no loop).
+      if (result.labelsReconciledOnLoad) tryRefreshJiraView();
     } catch (err) {
       setError(cleanBridgeErrorMessage(err, 'Unable to load SafeGate permit state.'));
     } finally {
       setLoading(false);
     }
-  }, [hydrateFormFromState]);
+  }, [hydrateFormFromState, tryRefreshJiraView]);
 
   useEffect(() => {
     void loadState();
@@ -396,25 +404,37 @@ export function useIssuePermitController() {
     [state, hydrateFormFromState, tryRefreshJiraView],
   );
 
+  // F-20: ticks are saved one request at a time, newest value last, so a tick clicked while
+  // the previous one is still saving is never lost or overwritten by an older answer.
+  const checklistIdsRef = useRef<string[]>([]);
+  useEffect(() => {
+    checklistIdsRef.current = completedChecklistIds;
+  }, [completedChecklistIds]);
+  const checklistSaverRef = useRef(
+    createLatestWinsSaver<string[], unknown>(
+      (ids) => invoke('saveChecklistProgress', { completedChecklistIds: ids }),
+      (updated) => {
+        if (updated && typeof updated === 'object') {
+          setState(updated as IssuePermitState);
+        }
+      },
+      () => {
+        // Keep the on-screen selection; it is also submitted on Save / Approve.
+      },
+    ),
+  );
+
   const toggleChecklistItem = useCallback(
     (id: string) => {
-      setCompletedChecklistIds((previous) => {
-        const nextIds = previous.includes(id)
-          ? previous.filter((item) => item !== id)
-          : [...previous, id];
-        if (state?.permit && (state.permit.status === 'PENDING' || state.permit.status === 'DRAFT')) {
-          void invoke('saveChecklistProgress', { completedChecklistIds: nextIds })
-            .then((updated) => {
-              if (updated && typeof updated === 'object') {
-                setState(updated as IssuePermitState);
-              }
-            })
-            .catch(() => {
-              // Keep optimistic selection; will also be submitted on Save / Approve
-            });
-        }
-        return nextIds;
-      });
+      const previous = checklistIdsRef.current;
+      const nextIds = previous.includes(id)
+        ? previous.filter((item) => item !== id)
+        : [...previous, id];
+      checklistIdsRef.current = nextIds;
+      setCompletedChecklistIds(nextIds);
+      if (state?.permit && (state.permit.status === 'PENDING' || state.permit.status === 'DRAFT')) {
+        checklistSaverRef.current.push(nextIds);
+      }
     },
     [state],
   );

@@ -6,7 +6,11 @@ interface KpiStripProps {
   governanceAlerts?: GovernanceAlert[];
 }
 
-function summarizeGovernanceKpi(alerts: GovernanceAlert[], count: number): string {
+function summarizeGovernanceKpi(
+  alerts: GovernanceAlert[],
+  count: number,
+  pendingHandBack: number,
+): string {
   if (count === 0) return 'All Jira statuses compliant';
   const revoked = alerts.filter((a) => a.category === 'REVOKED_IN_PROGRESS').length;
   const windowEnded = alerts.filter((a) => a.category === 'WINDOW_ENDED_IN_PROGRESS').length;
@@ -19,6 +23,7 @@ function summarizeGovernanceKpi(alerts: GovernanceAlert[], count: number): strin
   if (windowEnded > 0) parts.push(`${windowEnded} window ended`);
   if (noIssued > 0) parts.push(`${noIssued} without issued permit`);
   if (early > 0) parts.push(`${early} started early`);
+  if (pendingHandBack > 0) parts.push(`${pendingHandBack} overdue, pending hand-back`);
   return parts.length > 0 ? parts.join(' · ') : 'Review governance alerts';
 }
 
@@ -26,9 +31,11 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ kpis, governanceAlerts = [] 
   return (
     <section className="sg-kpi-strip" aria-label="Control Room Key Performance Indicators">
       <article className="sg-kpi-card sg-kpi-neutral">
-        <div className="sg-kpi-label">Active Permits</div>
-        <div className="sg-kpi-value">{kpis.activePermits}</div>
-        <div className="sg-kpi-meta">{kpis.issuedPermits} issued · live shift</div>
+        <div className="sg-kpi-label">Issued Permits (Live)</div>
+        <div className="sg-kpi-value">{kpis.issuedPermits}</div>
+        <div className="sg-kpi-meta">
+          {kpis.pendingPermits ?? 0} pending approval (not authorized)
+        </div>
       </article>
 
       <article
@@ -60,7 +67,7 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ kpis, governanceAlerts = [] 
       <article
         className={`sg-kpi-card ${kpis.expiringSoon > 0 ? 'sg-kpi-info' : 'sg-kpi-neutral'}`}
       >
-        <div className="sg-kpi-label">Expiring ≤ 2h</div>
+        <div className="sg-kpi-label">Issued, Expiring ≤ 2h</div>
         <div className="sg-kpi-value">{kpis.expiringSoon}</div>
         <div className="sg-kpi-meta">
           {kpis.expiringSoon > 0 ? 'Prepare shift handover' : 'No imminent expirations'}
@@ -75,7 +82,7 @@ export const KpiStrip: React.FC<KpiStripProps> = ({ kpis, governanceAlerts = [] 
         <div className="sg-kpi-label">Governance Alerts</div>
         <div className="sg-kpi-value">{kpis.governanceAlerts}</div>
         <div className="sg-kpi-meta">
-          {summarizeGovernanceKpi(governanceAlerts, kpis.governanceAlerts)}
+          {summarizeGovernanceKpi(governanceAlerts, kpis.governanceAlerts, kpis.pendingHandBack ?? 0)}
         </div>
       </article>
     </section>

@@ -469,6 +469,7 @@ resolver.define('seedDemoFacility', async (req) => {
     projectKey,
     presetId: p.presetId,
     confirmReplace: Boolean(p.confirmReplace),
+    actorAccountId: accountId,
   });
 });
 

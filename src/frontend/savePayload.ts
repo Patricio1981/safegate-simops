@@ -146,7 +146,10 @@ export function buildSaveFeedback(next: IssuePermitState): SaveFeedback {
         : simopsStatus === 'RESTRICTED'
           ? 'warning'
           : 'success',
-    title: `Permit parameters saved — SIMOPS verdict: ${next.evaluation?.decision ?? 'EVALUATED'}`,
+    // F-20: name the SIMOPS status (matches the simops-* Jira label); checklist state is separate.
+    title: `Permit parameters saved — SIMOPS: ${simopsStatus ?? 'EVALUATED'}${
+      next.evaluation?.decision === 'INCOMPLETE' ? ' · checklist incomplete' : ''
+    }`,
     body: resetNotice ? `${resetNotice} ${baseBody}` : baseBody,
   };
 }

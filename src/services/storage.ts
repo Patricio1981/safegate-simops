@@ -351,7 +351,8 @@ export interface FacilityConfigAuditEntry {
     | 'EMERGENCY_STOP'
     | 'EMERGENCY_STOP_ACKNOWLEDGED'
     | 'SELF_APPROVAL_OVERRIDE_USED'
-    | 'PARAMETER_CHANGE';
+    | 'PARAMETER_CHANGE'
+    | 'DEMO_SEED';
   previousPresetId: FacilityPresetId;
   nextPresetId: FacilityPresetId;
   previousBufferMinutes: number;
@@ -369,6 +370,9 @@ export interface FacilityConfigAuditEntry {
   parameterId?: ProfileParameterId;
   previousValue?: number;
   nextValue?: number;
+  /** DEMO_SEED: issue keys created by the demo seeder and how many were seeded as ISSUED. */
+  seededIssueKeys?: string[];
+  seededIssuedCount?: number;
 }
 
 /**

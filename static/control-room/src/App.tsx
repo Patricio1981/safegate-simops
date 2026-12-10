@@ -25,6 +25,7 @@ import type {
 } from './types';
 import { PRODUCT_DISCLAIMER, SELF_APPROVAL_DEVIATES_DISCLOSURE } from '../../../src/core/display';
 import { cleanBridgeErrorMessage, isSyntheticDemoKey, openJiraIssue } from './utils';
+import { demoSeedBlockReason } from './demoSeedGuard';
 
 interface SeedConfirmation {
   presetId: FacilityPresetId;
@@ -360,6 +361,12 @@ export const App: React.FC = () => {
 
   const handleSeedDemo = useCallback(
     (presetId: FacilityPresetId) => {
+      // F-22: never show a "will replace" confirmation that the server is going to refuse.
+      const blocked = state ? demoSeedBlockReason(state.permits) : null;
+      if (blocked) {
+        setError(blocked);
+        return;
+      }
       if (state && state.permits.length > 0) {
         setPendingSeedPreset(presetId);
         return;
@@ -454,6 +461,7 @@ export const App: React.FC = () => {
         isUpdatingConfig={isUpdatingConfig}
         seedingPreset={seedingPreset}
         permitCount={state.permits.length}
+        demoBlockedReason={demoSeedBlockReason(state.permits)}
         onRefresh={loadControlRoom}
         onOpenCustomizeZones={() => {
           setCustomModalError(null);
@@ -745,6 +753,7 @@ export const App: React.FC = () => {
 
           <SimopsMatrix
             facility={state.facility}
+            bufferMinutes={state.settings.bufferMinutes}
             permits={state.permits}
             evaluations={state.evaluations}
             redZones={state.briefing.redZones}
@@ -788,6 +797,7 @@ export const App: React.FC = () => {
         permit={selectedPermit}
         evaluation={selectedEvaluation}
         facility={state.facility}
+        profile={state.parameterProfile}
         onClose={() => setSelectedIssueKey(null)}
         onPrint={(issueKey) => setPrintIssueKey(issueKey)}
         onSelectPermit={(issueKey) => setSelectedIssueKey(issueKey)}
