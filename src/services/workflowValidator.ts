@@ -148,6 +148,38 @@ export async function evaluateWorkflowTransition(
       bufferMinutes: settings.bufferMinutes,
     });
 
+    // v3.9.0: the slice from now to the window start was never checked when the permit was
+    // issued. Check it as a new request (that sees ISSUED permits, revoked permits still holding
+    // their slot and fire-watch tails) and refuse the early start on any pairwise conflict
+    // (SafeGate rule: start early only on a free zone; otherwise wait for the window).
+    const windowStartMs = Date.parse(permit.startTime);
+    if (permit.status === 'ISSUED' && !Number.isNaN(windowStartMs) && now.getTime() < windowStartMs) {
+      const slice = evaluatePermit(
+        {
+          ...permit,
+          status: 'PENDING',
+          revokedAt: undefined,
+          workStartedAt: undefined,
+          startTime: now.toISOString(),
+          endTime: permit.startTime,
+        },
+        allPermits,
+        facility,
+        { bufferMinutes: settings.bufferMinutes },
+      );
+      const sliceConflict = slice.conflicts.find(
+        (c) => c.source !== 'INTRINSIC_ZONE' && c.source !== 'INTRA_PERMIT',
+      );
+      if (sliceConflict) {
+        return {
+          result: false,
+          errorMessage: fitValidatorMessage(
+            `SafeGate blocked ${issueKey}: starting before the window (opens ${permit.startTime.slice(11, 16)} UTC) would overlap ${sliceConflict.conflictingIssueKey} (${sliceConflict.severity}). Wait for the window.`,
+          ),
+        };
+      }
+    }
+
     if (
       !evaluation.canApprove ||
       (evaluation.simopsStatus !== 'CLEAR' && evaluation.simopsStatus !== 'RESTRICTED')

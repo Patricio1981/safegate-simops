@@ -967,3 +967,39 @@ describe('Fifth review fix (PR #15): a permit that starts early is checked from 
     expect(res.result).toBe(true);
   });
 });
+
+describe('Sixth review fix (PR #15): an early start is checked against revoked permits still holding their slot', () => {
+  it('ES: hot work cannot start early on top of an entry revoked by an Emergency Stop while in progress', async () => {
+    const h = harness();
+    await upsertProjectPermit(
+      P,
+      permit({
+        issueKey: 'ROB-62',
+        zoneId: 'DC_HALL_B',
+        hazards: ['CONFINED_SPACE'],
+        status: 'PENDING',
+        issuedBy: undefined,
+        startTime: '2026-12-10T13:30:00.000Z',
+        endTime: '2026-12-10T14:25:00.000Z',
+        workStartedAt: '2026-12-10T13:30:00.000Z',
+        revokedAt: '2026-12-10T13:50:00.000Z',
+      }),
+      h.storage,
+    );
+    await upsertProjectPermit(
+      P,
+      permit({
+        issueKey: 'ROB-60',
+        zoneId: 'DC_HALL_B',
+        hazards: ['HOT_WORK'],
+        startTime: '2026-12-10T14:56:00.000Z',
+        endTime: '2026-12-10T17:00:00.000Z',
+      }),
+      h.storage,
+    );
+    const res = await evaluateWorkflowTransition({ issue: { key: 'ROB-60' } }, h.deps);
+    expect(res.result).toBe(false);
+    expect(res.errorMessage).toMatch(/ROB-62/);
+    expect((await stored(h.storage, 'ROB-60')).workStartedAt).toBeUndefined();
+  });
+});
