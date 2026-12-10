@@ -1,4 +1,5 @@
 import { dropUnbackedGasChecks, evaluatePermit, getRequiredChecklist, PermitRecord } from '../core';
+import { describeSaveWindowEnded } from '../core/display';
 import { getEffectiveFacility } from './facilityService';
 import { sanitizeActorAccountId } from './fourEyes';
 import { boundedString } from './governance';
@@ -84,6 +85,18 @@ export async function savePermitParameters(
     existing.startTime !== input.startTime ||
     existing.endTime !== input.endTime ||
     existing.hazards.slice().sort().join(',') !== input.hazards.slice().sort().join(',');
+
+  // F-19: a new or changed window that has already ended can never be issued; say so at save
+  // time instead of letting the approver complete the checklist first. Saving other fields of an
+  // unchanged scope stays possible.
+  const endMsForSave = Date.parse(input.endTime);
+  if (
+    (scopeChanged || existing?.status === 'CANCELLED' || existing?.status === 'EXPIRED') &&
+    !Number.isNaN(endMsForSave) &&
+    endMsForSave <= now.getTime()
+  ) {
+    throw new Error(describeSaveWindowEnded(input.endTime));
+  }
 
   const nextStatus =
     existing?.status === 'ISSUED' && !scopeChanged ? 'ISSUED' : 'PENDING';
@@ -271,10 +284,12 @@ export async function savePermitParameters(
             note: `Permit REVOKED from ISSUED to PENDING: ${revokeDetail}`,
             isInProgressInJira: isWorkActiveInJira(jiraIssue),
             zoneName,
+            nowMs: now.getTime(),
           }
         : {
             isInProgressInJira: isWorkActiveInJira(jiraIssue),
             zoneName,
+            nowMs: now.getTime(),
           },
     ),
     resyncAffectedNeighbors(
@@ -319,6 +334,8 @@ export async function saveChecklistProgress(
     projectKey: string;
     completedChecklistIds: string[];
     actorAccountId?: string;
+    /** Scope the panel was showing when the ticks were made (review R1). Required. */
+    baseScope?: SavePermitParamsInput['baseScope'];
   },
   deps: ServiceDeps = {},
 ): Promise<IssuePermitState> {
@@ -350,6 +367,28 @@ export async function saveChecklistProgress(
     );
   }
 
+  // Review R1: a tick request queued before a scope change still carries the old scope. Those
+  // ticks belong to the old scope and must not undo the checklist reset of the scope change.
+  // A request without the scope (e.g. an old cached panel) cannot be checked, so it is refused.
+  if (!input.baseScope) {
+    throw new Error('Checklist progress could not be saved. Reload the SafeGate panel and try again.');
+  }
+  if (permitScopeKey(input.baseScope) !== permitScopeKey(existing)) {
+    return buildIssueState({
+      issueKey: normalizedIssueKey,
+      projectKey: normalizedProjectKey,
+      permit: existing,
+      allPermits: existingPermits,
+      facility,
+      settings,
+      jiraIssue,
+      jira,
+      storage,
+      actorAccountId: input.actorAccountId,
+      now,
+    });
+  }
+
   const validChecklistIds = new Set(getRequiredChecklist(existing.hazards).map((item) => item.id));
   const filteredCompleted = dropUnbackedGasChecks(
     Array.from(
@@ -357,8 +396,17 @@ export async function saveChecklistProgress(
     ),
     existing,
   );
+  // Review round 2: a scope save may have landed while this request was running; re-read the
+  // permit just before writing so old ticks do not write back an old scope. This narrows the race
+  // but cannot close it: KVS has no compare-and-set.
+  const latest = (await listProjectPermits(normalizedProjectKey, storage)).find(
+    (p) => p.issueKey === normalizedIssueKey,
+  );
+  if (!latest || permitScopeKey(latest) !== permitScopeKey(existing) || latest.status !== existing.status) {
+    throw new Error('The permit changed while saving the checklist. Reload the SafeGate panel and try again.');
+  }
   const updated: PermitRecord = {
-    ...existing,
+    ...latest,
     completedChecklistIds: filteredCompleted,
   };
   const allPermits = await upsertProjectPermit(normalizedProjectKey, updated, storage);

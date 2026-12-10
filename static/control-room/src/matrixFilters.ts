@@ -13,6 +13,9 @@ export type MatrixFilterId =
   | 'HOT_WORK'
   | 'ELECTRICAL_LOTO'
   | 'FLAMMABLE_LINE'
+  | 'CONFINED_SPACE'
+  | 'OVERHEAD_CRANE'
+  | 'PRESSURE_NDT'
   | 'VERTICAL';
 
 export interface MatrixFilterOption {
@@ -27,7 +30,10 @@ export const MATRIX_FILTERS: MatrixFilterOption[] = [
   { id: 'HOT_WORK', label: 'Hot Work' },
   { id: 'ELECTRICAL_LOTO', label: 'LOTO' },
   { id: 'FLAMMABLE_LINE', label: 'Flammable' },
-  { id: 'VERTICAL', label: 'Vertical Drop' },
+  { id: 'CONFINED_SPACE', label: 'Confined Space' },
+  { id: 'OVERHEAD_CRANE', label: 'Crane / Lifting' },
+  { id: 'PRESSURE_NDT', label: 'Pressure / NDT' },
+  { id: 'VERTICAL', label: 'Vertical Conflict' },
 ];
 
 export function matchesMatrixFilter(
@@ -43,11 +49,12 @@ export function matchesMatrixFilter(
     case 'RESTRICTED':
       return evaluation?.simopsStatus === 'RESTRICTED';
     case 'HOT_WORK':
-      return permit.hazards.includes('HOT_WORK');
     case 'ELECTRICAL_LOTO':
-      return permit.hazards.includes('ELECTRICAL_LOTO');
     case 'FLAMMABLE_LINE':
-      return permit.hazards.includes('FLAMMABLE_LINE');
+    case 'CONFINED_SPACE':
+    case 'OVERHEAD_CRANE':
+    case 'PRESSURE_NDT':
+      return permit.hazards.includes(filter);
     case 'VERTICAL':
       return Boolean(
         evaluation?.conflicts.some(
@@ -81,6 +88,9 @@ export function computeMatrixFilterCounts(
     HOT_WORK: 0,
     ELECTRICAL_LOTO: 0,
     FLAMMABLE_LINE: 0,
+    CONFINED_SPACE: 0,
+    OVERHEAD_CRANE: 0,
+    PRESSURE_NDT: 0,
     VERTICAL: 0,
   };
   for (const permit of permits) {

@@ -38,6 +38,32 @@ export const RELATION_LABELS: Record<string, string> = {
 
 export const VALID_HAZARD_SET = new Set<string>(HAZARD_CLASSES);
 
+/**
+ * One name for the buffer everywhere (F-21). The engine treats two incompatible permits as
+ * overlapping unless one ends at least this long before the other starts, in either order
+ * (startA < endB + buffer and startB < endA + buffer), for every hazard pair. It is a minimum
+ * separation between permits, not only a post-hot-work fire watch.
+ */
+export function formatSeparationBuffer(bufferMinutes: number): string {
+  return `${bufferMinutes} min separation buffer`;
+}
+
+/** "2025-01-15 12:00 UTC" from an ISO timestamp (falls back to the raw value). */
+function formatUtcMinute(iso: string): string {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? iso : `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+/** Gate text for a permit whose shift window has already ended (F-19: no internal syntax). */
+export function describeWindowEnded(endTimeIso: string): string {
+  return `This permit's shift window ended at ${formatUtcMinute(endTimeIso)}. Reschedule it to a future window before issuing.`;
+}
+
+/** Save-time rejection for a window that has already ended (F-19). */
+export function describeSaveWindowEnded(endTimeIso: string): string {
+  return `This shift window already ended (${formatUtcMinute(endTimeIso)}). Choose a date and time in the future.`;
+}
+
 /** Synthetic demo records intentionally have no Jira issue behind /browse/. */
 export function isSyntheticDemoKey(issueKey: string): boolean {
   return /-DEMO-\d+$/i.test(issueKey);

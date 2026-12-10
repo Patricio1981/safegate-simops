@@ -370,6 +370,12 @@
   margin-top: 4px;
 }
 
+/* F-11: missing or out-of-limit evidence is shown in the danger colour, never as a pass. */
+.sg-evidence-bad {
+  color: var(--sg-danger);
+  font-weight: 600;
+}
+
 .sg-block-list {
   margin: 0;
   padding-left: 18px;

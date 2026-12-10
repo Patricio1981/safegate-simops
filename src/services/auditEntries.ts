@@ -24,5 +24,7 @@ export function toPublicAuditEntry(entry: FacilityConfigAuditEntry): PublicConfi
     parameterId: entry.parameterId,
     previousValue: entry.previousValue,
     nextValue: entry.nextValue,
+    seededIssueKeys: entry.seededIssueKeys,
+    seededIssuedCount: entry.seededIssuedCount,
   };
 }

@@ -4,6 +4,9 @@ import type {
   PermitEvaluationResult,
   PermitRecord,
 } from '../types';
+import type { ResolvedProfile } from '../../../../src/core/parameterProfile';
+import { buildInspectorEvidence } from '../inspectorEvidence';
+import { formatSeparationBuffer } from '../bufferLabel';
 import {
   formatLocalWindowPreview,
   formatRelationBadge,
@@ -16,12 +19,13 @@ import {
 } from '../utils';
 import { IssueKeyLink } from './IssueKeyLink';
 import { permitJiraActionLabel } from '../permitVisuals';
-import { latestGasReading } from '../../../../src/core/parameterProfile';
 
 interface PermitInspectorDrawerProps {
   permit: PermitRecord | null;
   evaluation: PermitEvaluationResult | undefined;
   facility: FacilityConfig;
+  /** Project parameter profile, to judge the latest atmospheric test (F-11). */
+  profile?: ResolvedProfile;
   onClose: () => void;
   onSelectPermit: (issueKey: string) => void;
   onPrint: (issueKey: string) => void;
@@ -31,6 +35,7 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
   permit,
   evaluation,
   facility,
+  profile,
   onClose,
   onSelectPermit,
   onPrint,
@@ -54,11 +59,19 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
   const liveExpired = isPermitLiveExpired(permit);
   const { variant, badge } = getPermitVisualVariant(permit, evaluation);
   const requiredChecklist = evaluation?.requiredChecklist ?? [];
-  const completedSet = new Set(permit.completedChecklistIds);
+  const evidence = profile
+    ? buildInspectorEvidence(permit, evaluation, profile, Date.now())
+    : null;
+  // A gas-record item ticked without a recorded test is shown as not verified (F-11).
+  const completedSet = new Set(evidence ? evidence.verifiedChecklistIds : permit.completedChecklistIds);
+  const unbackedSet = new Set(evidence?.unbackedChecklistIds ?? []);
   const completedCount = requiredChecklist.filter((c) => completedSet.has(c.id)).length;
   const conflicts = evaluation?.conflicts ?? [];
   const openLabel = permitJiraActionLabel(permit, liveExpired);
-  const latestReading = latestGasReading(permit);
+  const blockingGates = [
+    ...(evaluation?.blockReasons ?? []),
+    ...(permit.status === 'PENDING' ? (evidence?.extraBlockingGates ?? []) : []),
+  ];
 
   return (
     <aside
@@ -112,7 +125,7 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
                 {evaluation && (
                   <span className="sg-meta-sub">
                     {' '}
-                    · ±{evaluation.bufferMinutesApplied}m buffer
+                    · {formatSeparationBuffer(evaluation.bufferMinutesApplied)}
                   </span>
                 )}
                 {formatLocalWindowPreview(permit.startTime, permit.endTime) && (
@@ -132,6 +145,19 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
               <dt>Jira Assignee</dt>
               <dd>{permit.assignee || 'Unassigned'}</dd>
             </div>
+
+            {evidence && (
+              <>
+                <div className="sg-meta-item">
+                  <dt>Requested by</dt>
+                  <dd>{evidence.requester}</dd>
+                </div>
+                <div className="sg-meta-item">
+                  <dt>Issuing Authority</dt>
+                  <dd>{evidence.issuer}</dd>
+                </div>
+              </>
+            )}
           </dl>
 
           {liveExpired && (
@@ -252,15 +278,21 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
               <ul className="sg-checklist">
                 {requiredChecklist.map((item) => {
                   const done = completedSet.has(item.id);
+                  const unbacked = unbackedSet.has(item.id);
                   return (
                     <li
                       key={item.id}
                       className={`sg-checklist-item ${done ? 'sg-check-done' : 'sg-check-missing'}`}
                     >
                       <span className="sg-check-icon" aria-hidden="true">
-                        {done ? '✓' : '○'}
+                        {done ? '✓' : unbacked ? '!' : '○'}
                       </span>
-                      <span>{item.label}</span>
+                      <span>
+                        {item.label}
+                        {unbacked && (
+                          <strong> — ticked, but no atmospheric test is recorded</strong>
+                        )}
+                      </span>
                     </li>
                   );
                 })}
@@ -296,42 +328,50 @@ export const PermitInspectorDrawer: React.FC<PermitInspectorDrawerProps> = ({
             </div>
           )}
 
-          {(permit.isolationReference ||
-            (permit.gasReadings?.length ?? 0) > 0 ||
-            permit.closeReason) && (
-            <div className="sg-drawer-section">
-              <h3 className="sg-drawer-section-title">Evidence &amp; Close-out</h3>
-              {permit.isolationReference && (
+          <div className="sg-drawer-section">
+            <h3 className="sg-drawer-section-title">Evidence &amp; Close-out</h3>
+            {evidence ? (
+              <>
+                <div
+                  className={`sg-mitigation-note ${
+                    evidence.gas.status === 'MISSING' || evidence.gas.status === 'OUT_OF_LIMITS'
+                      ? 'sg-evidence-bad'
+                      : ''
+                  }`}
+                >
+                  <strong>Atmospheric test:</strong> {evidence.gas.text}
+                </div>
+                <div
+                  className={`sg-mitigation-note ${
+                    evidence.isolation.status === 'MISSING' ? 'sg-evidence-bad' : ''
+                  }`}
+                >
+                  <strong>Isolation / LOTO reference:</strong> {evidence.isolation.text}
+                </div>
+              </>
+            ) : (
+              permit.isolationReference && (
                 <div className="sg-mitigation-note">
                   <strong>Isolation / LOTO reference:</strong> {permit.isolationReference}
                 </div>
-              )}
-              {latestReading && (
-                <div className="sg-mitigation-note">
-                  <strong>Latest atmospheric test:</strong>{' '}
-                  {latestReading.takenAt.slice(0, 16).replace('T', ' ')} UTC · O2{' '}
-                  {latestReading.o2Pct} % · LEL {latestReading.lelPct} % · H2S{' '}
-                  {latestReading.h2sPpm} ppm · CO {latestReading.coPpm} ppm · tester{' '}
-                  {latestReading.testerName} · detector {latestReading.detectorId}
-                </div>
-              )}
-              {permit.closeReason && (
-                <div className="sg-mitigation-note">
-                  <strong>{permit.closeReason === 'COMPLETED' ? 'Closed (work completed)' : 'Cancelled / revoked'}:</strong>{' '}
-                  {permit.closedAt ? `${permit.closedAt.slice(0, 16).replace('T', ' ')} UTC` : ''}
-                  {permit.closedByDisplayName ? ` by ${permit.closedByDisplayName}` : ''}
-                  {permit.closeNote ? ` — ${permit.closeNote}` : ''}
-                </div>
-              )}
-            </div>
-          )}
+              )
+            )}
+            {permit.closeReason && (
+              <div className="sg-mitigation-note">
+                <strong>{permit.closeReason === 'COMPLETED' ? 'Closed (work completed)' : 'Cancelled / revoked'}:</strong>{' '}
+                {permit.closedAt ? `${permit.closedAt.slice(0, 16).replace('T', ' ')} UTC` : ''}
+                {permit.closedByDisplayName ? ` by ${permit.closedByDisplayName}` : ''}
+                {permit.closeNote ? ` — ${permit.closeNote}` : ''}
+              </div>
+            )}
+          </div>
 
           {/* Block Reasons */}
-          {evaluation && evaluation.blockReasons.length > 0 && (
+          {blockingGates.length > 0 && (
             <div className="sg-drawer-section">
               <h3 className="sg-drawer-section-title">Blocking Gates</h3>
               <ul className="sg-block-list">
-                {evaluation.blockReasons.map((reason, idx) => (
+                {blockingGates.map((reason, idx) => (
                   <li key={idx}>{reason}</li>
                 ))}
               </ul>

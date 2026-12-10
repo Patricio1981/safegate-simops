@@ -20,6 +20,7 @@ import { SafetyGateChecklist } from './SafetyGateChecklist';
 import { SafeWindowSuggestions } from './SafeWindowSuggestions';
 import { formatSuggestedScope } from './savePayload';
 import { useIssuePermitController } from './useIssuePermitController';
+import { buildPanelBadges, canEditPermitScope } from './panelStatus';
 
 const App = () => {
   const controller = useIssuePermitController();
@@ -101,12 +102,9 @@ const App = () => {
         facilityName={state.facility.name}
         bufferMinutes={state.settings.bufferMinutes}
         totalProjectPermits={state.totalProjectPermits}
-        isConfigured={state.isConfigured}
-        decision={evaluation?.decision}
-        permitStatus={permit?.status}
-        liveExpired={liveExpired}
+        badges={state.isConfigured ? buildPanelBadges(permit, evaluation, liveExpired) : null}
         isBusy={busyAction !== null}
-        onRefresh={() => void loadState()}
+        onRefresh={() => void loadState({ userRefresh: true })}
       />
 
       {state.governanceWarning && (
@@ -129,7 +127,7 @@ const App = () => {
       {hasHotWorkWithShortBuffer && (
         <SectionMessage appearance="information" title="Post-hot-work fire watch">
           <Text size="small">
-            {`Active site buffer is ${state.settings.bufferMinutes} min, the OSHA 29 CFR 1910.252(a)(2)(iii)(B) minimum ("at least a half hour"). If your site follows NFPA 51B, a Project Admin can set the buffer to 60 min in the Control Room (NFPA 51B reference, text not verified by SafeGate).`}
+            {`Active site buffer is ${state.settings.bufferMinutes} min: the SafeGate default buffer, informed by the OSHA 29 CFR 1910.252(a)(2)(iii)(B) 30-min fire watch (OSHA does not require a buffer between permits). If your site follows NFPA 51B, a Project Admin can set the buffer to 60 min in the Control Room (NFPA 51B reference, text not verified by SafeGate).`}
           </Text>
         </SectionMessage>
       )}
@@ -204,11 +202,13 @@ const App = () => {
 
       {state.isConfigured && evaluation && permit && (
         <Stack space="space.150">
-          <ConflictAlerts
-            evaluation={evaluation}
-            permit={permit}
-            zoneName={state.facility.zones.find((z) => z.id === permit.zoneId)?.name}
-          />
+          {permit.status !== 'CANCELLED' && (
+            <ConflictAlerts
+              evaluation={evaluation}
+              permit={permit}
+              zoneName={state.facility.zones.find((z) => z.id === permit.zoneId)?.name}
+            />
+          )}
 
           {permit.status !== 'CANCELLED' && (
             <SafeWindowSuggestions
@@ -233,6 +233,7 @@ const App = () => {
             permit={permit}
             facility={state.facility}
             showEditor={showEditor}
+            canEdit={canEditPermitScope(permit)}
             onToggleEditor={() => setShowEditor((previous) => !previous)}
           />
         </Stack>

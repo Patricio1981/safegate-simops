@@ -9,6 +9,8 @@ import {
 } from './timeUtils';
 import { buildBaseScope, buildPermitScopePayload, buildSaveFeedback } from './savePayload';
 import { gasRecordFeedback } from './gasReadingForm';
+import { createLatestWinsSaver } from './latestWinsSaver';
+import { shouldRefreshAfterLabelFix } from './panelStatus';
 
 export interface ActionFeedback {
   appearance: 'success' | 'warning' | 'error';
@@ -47,6 +49,29 @@ export function useIssuePermitController() {
   const [allowSelfApprovalOverride, setAllowSelfApprovalOverride] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [showJiraReloadHint, setShowJiraReloadHint] = useState(false);
+
+  // F-20: ticks are saved one request at a time, newest value last, so a tick clicked while
+  // the previous one is still saving is never lost or overwritten by an older answer.
+  const checklistIdsRef = useRef<string[]>([]);
+  useEffect(() => {
+    checklistIdsRef.current = completedChecklistIds;
+  }, [completedChecklistIds]);
+  const checklistSaverRef = useRef(
+    createLatestWinsSaver<{ ids: string[]; baseScope: ReturnType<typeof buildBaseScope> }, unknown>(
+      // Review R1: each tick carries the scope it was made on; the server ignores ticks of a
+      // scope that is no longer the stored one.
+      ({ ids, baseScope }) =>
+        invoke('saveChecklistProgress', { completedChecklistIds: ids, baseScope }),
+      (updated) => {
+        if (updated && typeof updated === 'object') {
+          setState(updated as IssuePermitState);
+        }
+      },
+      () => {
+        // Keep the on-screen selection; it is also submitted on Save / Approve.
+      },
+    ),
+  );
 
   const tryRefreshJiraView = useCallback(() => {
     void view
@@ -103,21 +128,31 @@ export function useIssuePermitController() {
     setLabelSyncFailed(next.lastSync ? next.lastSync.labelsSynced === false : false);
   }, []);
 
-  const loadState = useCallback(async () => {
+  const loadState = useCallback(async (options: { userRefresh?: boolean } = {}) => {
+    checklistSaverRef.current.cancel();
     setLoading(true);
     setError(null);
     try {
       const result = (await invoke('getIssuePermitState')) as IssuePermitState;
       setState(result);
       hydrateFormFromState(result);
-      // The Jira panel reloads after a save (view.refresh); restore the result message it just cleared.
-      if (result.recentSave) setFeedback(buildSaveFeedback(result));
+      // The Jira panel reloads after a save (view.refresh); restore the result message it just
+      // cleared. Otherwise (and always on a manual Refresh) drop any earlier banner so it never
+      // contradicts the fresh state below it (F-15).
+      setFeedback(
+        result.recentSave && !options.userRefresh ? buildSaveFeedback(result) : null,
+      );
+      // F-12: this load corrected stale SafeGate labels; refresh the issue view once so the
+      // sidebar labels match the panel (the next load finds them in sync, so no loop).
+      if (result.labelsReconciledOnLoad && shouldRefreshAfterLabelFix(result.issueKey)) {
+        tryRefreshJiraView();
+      }
     } catch (err) {
       setError(cleanBridgeErrorMessage(err, 'Unable to load SafeGate permit state.'));
     } finally {
       setLoading(false);
     }
-  }, [hydrateFormFromState]);
+  }, [hydrateFormFromState, tryRefreshJiraView]);
 
   useEffect(() => {
     void loadState();
@@ -131,6 +166,7 @@ export function useIssuePermitController() {
     async (useSuggestedDraft = false, overrides: Partial<PermitFormValues> = {}) => {
       if (!state || actionInFlight.current) return;
       actionInFlight.current = true;
+      checklistSaverRef.current.cancel();
       setBusyAction('save');
       setFeedback(null);
       setError(null);
@@ -180,6 +216,7 @@ export function useIssuePermitController() {
     async (startTime: string, endTime: string) => {
       if (!state || actionInFlight.current) return;
       actionInFlight.current = true;
+      checklistSaverRef.current.cancel();
       setBusyAction(`window:${startTime}`);
       setFeedback(null);
       setError(null);
@@ -221,6 +258,7 @@ export function useIssuePermitController() {
   const handleApprovePermit = useCallback(async () => {
     if (!state || actionInFlight.current) return;
     actionInFlight.current = true;
+    checklistSaverRef.current.cancel();
     setBusyAction('approve');
     setFeedback(null);
     setError(null);
@@ -280,6 +318,7 @@ export function useIssuePermitController() {
     async (customReason?: string) => {
       if (!state || actionInFlight.current) return;
       actionInFlight.current = true;
+      checklistSaverRef.current.cancel();
       setBusyAction('cancel');
       setFeedback(null);
       setError(null);
@@ -373,6 +412,7 @@ export function useIssuePermitController() {
     async (note: string) => {
       if (!state || actionInFlight.current) return;
       actionInFlight.current = true;
+      checklistSaverRef.current.cancel();
       setBusyAction('close');
       setFeedback(null);
       setError(null);
@@ -398,23 +438,15 @@ export function useIssuePermitController() {
 
   const toggleChecklistItem = useCallback(
     (id: string) => {
-      setCompletedChecklistIds((previous) => {
-        const nextIds = previous.includes(id)
-          ? previous.filter((item) => item !== id)
-          : [...previous, id];
-        if (state?.permit && (state.permit.status === 'PENDING' || state.permit.status === 'DRAFT')) {
-          void invoke('saveChecklistProgress', { completedChecklistIds: nextIds })
-            .then((updated) => {
-              if (updated && typeof updated === 'object') {
-                setState(updated as IssuePermitState);
-              }
-            })
-            .catch(() => {
-              // Keep optimistic selection; will also be submitted on Save / Approve
-            });
-        }
-        return nextIds;
-      });
+      const previous = checklistIdsRef.current;
+      const nextIds = previous.includes(id)
+        ? previous.filter((item) => item !== id)
+        : [...previous, id];
+      checklistIdsRef.current = nextIds;
+      setCompletedChecklistIds(nextIds);
+      if (state?.permit && (state.permit.status === 'PENDING' || state.permit.status === 'DRAFT')) {
+        checklistSaverRef.current.push({ ids: nextIds, baseScope: buildBaseScope(state.permit) });
+      }
     },
     [state],
   );
